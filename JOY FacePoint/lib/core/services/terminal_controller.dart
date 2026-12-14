@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
 import '../models/terminal_models.dart';
 import 'face_matcher.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
 import 'punch_payload.dart';
+import 'roster_service.dart';
 
 class TerminalController extends ChangeNotifier {
   static const String _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
@@ -17,17 +21,11 @@ class TerminalController extends ChangeNotifier {
   final OfflineQueueService _queue = OfflineQueueService();
   StreamSubscription<List<ConnectivityResult>>? _connSub;
 
-  TerminalConfig config = const TerminalConfig(
-    organizationId: 'c2946ee3-a16b-4691-8192-4f5a56ca5005',
-    organizationName: 'Jawin Technocrafts',
-    terminalId: 'FP-TERM-01',
-    serialNumber: 'FACEPOINT-KOTLIN-01',
-    workLocationName: 'Coimbatore Main Entrance',
-    mode: TerminalMode.factoryKiosk,
-  );
+  TerminalConfig config = const TerminalConfig();
+  RosterService? _rosterService;
+  Roster? roster;
 
-  // Filled by roster sync; nothing can match until it is.
-  List<ScopedEmployeeTemplate> scopedRoster = const [];
+  List<ScopedEmployeeTemplate> get scopedRoster => roster?.employees ?? const [];
 
   bool isOnline = true;
   bool isKioskLocked = false;
@@ -44,19 +42,71 @@ class TerminalController extends ChangeNotifier {
     events = await _queue.listAllEvents();
     final conn = await Connectivity().checkConnectivity();
     isOnline = !conn.contains(ConnectivityResult.none);
-    _connSub = Connectivity().onConnectivityChanged.listen((results) {
+    _connSub = Connectivity().onConnectivityChanged.listen((results) async {
+      final wasOnline = isOnline;
       isOnline = !results.contains(ConnectivityResult.none);
       notifyListeners();
+      if (isOnline && !wasOnline) await syncPendingQueue();
     });
+    notifyListeners();
+    await _openRoster();
+  }
+
+  Future<void> _openRoster() async {
+    if (!hasCloudCredentials) {
+      statusBanner = 'Terminal is not credentialed';
+      notifyListeners();
+      return;
+    }
+    final service = _rosterService = RosterService(
+      http.Client(),
+      seal: NativeBiometricBridge.seal,
+      open: NativeBiometricBridge.open,
+      cache: File(p.join(await getDatabasesPath(), 'facepoint_roster.bin')),
+      url: _supabaseUrl,
+      anonKey: _supabaseAnonKey,
+      deviceToken: _deviceToken,
+    );
+    _apply(await service.load());
+    if (isOnline) await refreshRoster();
+  }
+
+  Future<void> refreshRoster() async {
+    final service = _rosterService;
+    if (service == null) return;
+    final fresh = await service.refresh();
+    // On failure fall back to the cache; a rejected token has already deleted it.
+    _apply(fresh ?? await service.load());
+    if (fresh == null) {
+      statusBanner = service.lastError;
+      notifyListeners();
+    }
+  }
+
+  void _apply(Roster? next) {
+    roster = next;
+    config = next == null
+        ? const TerminalConfig()
+        : TerminalConfig(
+            organizationId: next.organizationId,
+            organizationName: next.organizationName,
+            terminalId: next.terminalId,
+            serialNumber: next.serialNumber,
+            workLocationName: next.workLocationName,
+            mode: next.assignedEmployeeId == null ? TerminalMode.factoryKiosk : TerminalMode.assignedDevice,
+          );
     notifyListeners();
   }
 
-  void setMode(TerminalMode mode) {
-    config = config.copyWith(
-      mode: mode,
-      assignedEmployeeCode: mode == TerminalMode.assignedDevice ? scopedRoster.firstOrNull?.employeeCode : null,
-    );
-    notifyListeners();
+  /// Why no one can be matched right now, or null.
+  String? get rosterProblem {
+    if (!hasCloudCredentials) return 'Terminal is not credentialed';
+    final current = roster;
+    if (current == null) return 'No roster yet: connect to the internet and sync';
+    if (rosterExpired(current.fetchedAt, DateTime.now().toUtc())) {
+      return 'Roster is older than 7 days: connect and sync';
+    }
+    return null;
   }
 
   Future<void> toggleKioskLock(bool enable) async {
@@ -75,6 +125,13 @@ class TerminalController extends ChangeNotifier {
     required Uint8List imageBytes,
     required AttendanceAction action,
   }) async {
+    final problem = rosterProblem;
+    if (problem != null) {
+      statusBanner = problem;
+      notifyListeners();
+      return;
+    }
+
     final eval = await NativeBiometricBridge.evaluateFrame(imageBytes);
     final faceCount = (eval['faceCount'] as int?) ?? 0;
     final qualityOk = (eval['qualityOk'] as bool?) ?? false;
@@ -97,12 +154,8 @@ class TerminalController extends ChangeNotifier {
       return;
     }
 
-    final searchPool = config.mode == TerminalMode.assignedDevice && config.assignedEmployeeCode != null
-        ? scopedRoster.where((e) => e.employeeCode == config.assignedEmployeeCode).toList()
-        : scopedRoster;
-
     // Templates from another model version are not comparable.
-    final match = matchFace(embedding, searchPool.where((e) => e.modelVersion == modelVersion).toList());
+    final match = matchFace(embedding, scopedRoster.where((e) => e.modelVersion == modelVersion).toList());
     final employee = match.employee;
     if (employee == null) {
       statusBanner = match.refusal;
@@ -208,6 +261,7 @@ class TerminalController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    await refreshRoster();
     for (final ev in events.where((e) => e.syncStatus == SyncStatus.pending).toList().reversed) {
       await _sendAndStore(ev);
     }

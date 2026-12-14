@@ -54,6 +54,21 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "seal", "open" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (bytes == null) {
+                            result.error("INVALID_BYTES", "bytes required", null)
+                        } else {
+                            inferenceExecutor.execute {
+                                try {
+                                    val out = if (call.method == "seal") TemplateVault.seal(bytes) else TemplateVault.open(bytes)
+                                    runOnUiThread { result.success(out) }
+                                } catch (e: Exception) {
+                                    runOnUiThread { result.error("VAULT_ERROR", e.message, null) }
+                                }
+                            }
+                        }
+                    }
                     "checkDeviceIntegrity" -> {
                         val isRooted = checkRootIndicators()
                         val isEmulator = Build.FINGERPRINT.contains("generic") ||

@@ -51,6 +51,12 @@ class NativeBiometricBridge {
     }
   }
 
+  static Future<Uint8List> seal(Uint8List bytes) async =>
+      (await _bioChannel.invokeMethod<Uint8List>('seal', {'bytes': bytes}))!;
+
+  static Future<Uint8List> open(Uint8List bytes) async =>
+      (await _bioChannel.invokeMethod<Uint8List>('open', {'bytes': bytes}))!;
+
   static Future<bool> setKioskLock(bool enable) async {
     try {
       final ok = await _kioskChannel.invokeMethod<bool>('setKioskLock', {'enable': enable});

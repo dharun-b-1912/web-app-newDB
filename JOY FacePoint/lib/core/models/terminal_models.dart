@@ -35,42 +35,18 @@ class TerminalConfig {
   final String workLocationName;
   final TerminalMode mode;
   final bool livenessRequired;
-  final bool offlineModeEnabled;
   final double livenessThreshold;
-  final String? assignedEmployeeCode;
 
   const TerminalConfig({
-    required this.organizationId,
-    required this.organizationName,
-    required this.terminalId,
-    required this.serialNumber,
-    required this.workLocationName,
+    this.organizationId = '',
+    this.organizationName = 'Terminal not set up',
+    this.terminalId = '',
+    this.serialNumber = '',
+    this.workLocationName = 'No work location',
     this.mode = TerminalMode.factoryKiosk,
     this.livenessRequired = true,
-    this.offlineModeEnabled = true,
     this.livenessThreshold = 0.80,
-    this.assignedEmployeeCode,
   });
-
-  TerminalConfig copyWith({
-    TerminalMode? mode,
-    bool? livenessRequired,
-    bool? offlineModeEnabled,
-    String? assignedEmployeeCode,
-  }) {
-    return TerminalConfig(
-      organizationId: organizationId,
-      organizationName: organizationName,
-      terminalId: terminalId,
-      serialNumber: serialNumber,
-      workLocationName: workLocationName,
-      mode: mode ?? this.mode,
-      livenessRequired: livenessRequired ?? this.livenessRequired,
-      offlineModeEnabled: offlineModeEnabled ?? this.offlineModeEnabled,
-      livenessThreshold: livenessThreshold,
-      assignedEmployeeCode: assignedEmployeeCode ?? this.assignedEmployeeCode,
-    );
-  }
 }
 
 class ScopedEmployeeTemplate {

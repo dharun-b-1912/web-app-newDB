@@ -60,7 +60,7 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 children: [
                   const Text('JOY FacePoint Terminal', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   Text(
-                    '${_ctrl.config.organizationName} • ${_ctrl.config.terminalId}',
+                    '${_ctrl.config.organizationName} • ${_ctrl.config.workLocationName}',
                     style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
                   ),
                 ],
@@ -182,15 +182,7 @@ class _FaceScanScreenState extends State<_FaceScanScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Operating Mode', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                SegmentedButton<TerminalMode>(
-                  segments: TerminalMode.values
-                      .map((m) => ButtonSegment(value: m, label: Text(m == TerminalMode.factoryKiosk ? 'Mode A: Kiosk' : 'Mode B: Assigned')))
-                      .toList(),
-                  selected: {c.config.mode},
-                  onSelectionChanged: (s) => c.setMode(s.first),
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 Text(c.config.mode.label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
               ],
             ),
