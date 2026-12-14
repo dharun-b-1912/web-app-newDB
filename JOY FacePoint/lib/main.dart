@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import 'core/models/terminal_models.dart';
@@ -25,6 +24,7 @@ import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/live_detection_screen.dart';
+import 'ui/liveness_screen.dart';
 import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
 import 'ui/preview_data.dart';
@@ -120,8 +120,29 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               onCancel: () => Navigator.of(context).popUntil((route) => route.isFirst),
             );
           },
-          // Screen 18: the existing capture page until it is rebuilt. It checks liveness, matches and records.
-          '/liveness-challenge': (context) => _ScanPage(
+          '/liveness-challenge': (context) {
+            final action =
+                ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
+            return LivenessScreen(
+              action: action.label,
+              location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+              preview: widget.preview,
+              required: _ctrl.config.livenessRequired,
+              threshold: _ctrl.config.livenessThreshold,
+              camera: DeviceFaceCamera.new,
+              evaluate: NativeBiometricBridge.evaluateFrame,
+              onAccepted: (evidence) {
+                _ctrl.holdLiveness(evidence);
+                Navigator.of(context).pushReplacementNamed('/identity-verification-progress', arguments: action);
+              },
+              onCancel: () {
+                _ctrl.discardLiveness();
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            );
+          },
+          // Screen 19 until it is built: matches the held face, records and shows the result.
+          '/identity-verification-progress': (context) => _ScanPage(
                 ctrl: _ctrl,
                 action: ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn,
                 location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
@@ -414,39 +435,12 @@ class _ScanPage extends StatefulWidget {
 }
 
 class _ScanPageState extends State<_ScanPage> {
-  CameraController? _camera;
-  bool _cameraFailed = false;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    if (!widget.preview) _initCamera();
-  }
-
-  Future<void> _initCamera() async {
-    try {
-      final cameras = await availableCameras();
-      final front = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras.first,
-      );
-      final camera = CameraController(front, ResolutionPreset.medium, enableAudio: false);
-      await camera.initialize();
-      if (!mounted) {
-        await camera.dispose();
-        return;
-      }
-      setState(() => _camera = camera);
-    } catch (_) {
-      if (mounted) setState(() => _cameraFailed = true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _camera?.dispose();
-    super.dispose();
+    if (!widget.preview) _capture();
   }
 
   Future<void> _capture([ScanResult? sample]) async {
@@ -456,10 +450,7 @@ class _ScanPageState extends State<_ScanPage> {
     try {
       result = widget.preview
           ? sample ?? previewResult(widget.action)
-          : await widget.ctrl.verifyCapturedFrameAndRecord(
-              imageBytes: await readAndDelete(await _camera!.takePicture()),
-              action: widget.action,
-            );
+          : await widget.ctrl.recordVerified(widget.action);
     } catch (_) {
       result = ScanResult.refused(widget.action, 'The scan could not be completed. Please try again.', DateTime.now());
     }
@@ -469,16 +460,8 @@ class _ScanPageState extends State<_ScanPage> {
         result: result,
         location: widget.location,
         onDone: () => Navigator.of(resultContext).pop(),
-        onRetry: () => Navigator.of(resultContext).pushReplacement(
-          MaterialPageRoute<void>(
-            builder: (_) => _ScanPage(
-              ctrl: widget.ctrl,
-              action: widget.action,
-              location: widget.location,
-              preview: widget.preview,
-            ),
-          ),
-        ),
+        onRetry: () =>
+            Navigator.of(resultContext).pushReplacementNamed('/live-face-detection', arguments: widget.action),
       ),
     ));
   }
@@ -501,40 +484,17 @@ class _ScanPageState extends State<_ScanPage> {
     );
   }
 
-  Widget _preview() {
-    final size = _camera?.value.previewSize;
-    if (size == null) {
-      return ColoredBox(
-        color: const Color(0xFF17406B),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Flexible(child: FittedBox(child: Icon(Icons.person, size: 180, color: Colors.white24))),
-            Text(
-              widget.preview ? 'Preview: no camera' : (_cameraFailed ? 'Camera unavailable' : 'Starting camera...'),
-              style: const TextStyle(color: Colors.white70),
-            ),
-          ],
-        ),
-      );
-    }
-    // previewSize is reported in sensor (landscape) orientation.
-    return ClipRect(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(width: size.height, height: size.width, child: CameraPreview(_camera!)),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => PopScope(
         canPop: !_busy,
         child: ScanScreen(
           action: widget.action,
-          camera: _preview(),
+          camera: const ColoredBox(
+            color: Color(0xFF17406B),
+            child: Center(child: Icon(Icons.person, size: 140, color: Colors.white24)),
+          ),
           busy: _busy,
-          onCapture: widget.preview || _camera != null ? () => _capture() : null,
+          onCapture: widget.preview ? () => _capture() : null,
           extra: widget.preview ? _samples() : null,
           onClose: () => Navigator.of(context).pop(),
         ),

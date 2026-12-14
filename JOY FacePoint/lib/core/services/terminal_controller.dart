@@ -10,6 +10,7 @@ import 'package:sqflite/sqflite.dart';
 import '../models/terminal_models.dart';
 import 'enrollment_service.dart';
 import 'face_matcher.dart';
+import 'liveness_check.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
 import 'punch_payload.dart';
@@ -303,33 +304,28 @@ class TerminalController extends ChangeNotifier {
   bool get hasCloudCredentials =>
       _supabaseUrl.isNotEmpty && _supabaseAnonKey.isNotEmpty && _deviceToken.isNotEmpty;
 
-  /// Verifies one camera frame and, if it is a known live face, records the punch.
-  Future<ScanResult> verifyCapturedFrameAndRecord({
-    required Uint8List imageBytes,
-    required AttendanceAction action,
-  }) async {
+  LivenessEvidence? _liveness;
+
+  /// Keeps a passed liveness check for the identity step. It never travels in a route argument.
+  void holdLiveness(LivenessEvidence evidence) => _liveness = evidence;
+
+  void discardLiveness() => _liveness = null;
+
+  /// Matches the held live face and records the punch. The check is used up either way.
+  Future<ScanResult> recordVerified(AttendanceAction action) async {
     ScanResult refused(String reason, [Refusal kind = Refusal.other]) =>
         ScanResult.refused(action, reason, DateTime.now(), refusal: kind);
 
+    final live = _liveness;
+    _liveness = null;
+    if (live == null || !isFresh(live, DateTime.now())) {
+      return refused('The liveness check has expired. Please scan again.');
+    }
     final problem = rosterProblem;
     if (problem != null) return refused(problem);
 
-    final eval = await NativeBiometricBridge.evaluateFrame(imageBytes);
-    final faceCount = (eval['faceCount'] as int?) ?? 0;
-    final qualityOk = (eval['qualityOk'] as bool?) ?? false;
-    final livenessScore = (eval['livenessScore'] as num?)?.toDouble() ?? 0.0;
-    final embedding = (eval['embedding'] as List?)?.map((e) => (e as num).toDouble()).toList() ?? const <double>[];
-    final modelVersion = (eval['modelVersion'] as String?) ?? '';
-
-    if (!qualityOk || faceCount != 1 || embedding.isEmpty) {
-      return refused((eval['error'] as String?) ?? 'Exactly one face must be in the frame', Refusal.quality);
-    }
-    if (config.livenessRequired && livenessScore < config.livenessThreshold) {
-      return refused('Liveness check failed. Look at the camera with your real face.', Refusal.liveness);
-    }
-
     // Templates from another model version are not comparable.
-    final match = matchFace(embedding, scopedRoster.where((e) => e.modelVersion == modelVersion).toList());
+    final match = matchFace(live.embedding, scopedRoster.where((e) => e.modelVersion == live.modelVersion).toList());
     final employee = match.employee;
     if (employee == null) return refused(match.refusal!, Refusal.unknownFace);
 
@@ -337,9 +333,9 @@ class TerminalController extends ChangeNotifier {
       candidate: employee,
       action: action,
       similarityScore: match.score,
-      livenessScore: livenessScore,
-      modelVersion: modelVersion,
-      challengePrompt: 'YuNet + MiniFASNetV2 + SFace (live frame)',
+      livenessScore: live.score,
+      modelVersion: live.modelVersion,
+      challengePrompt: 'YuNet + MiniFASNetV2 + SFace (on device)',
     );
   }
 

@@ -36,7 +36,8 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 14 | Enrollment Review | approved; submits through facepoint-roster enroll, not run against a live server |
 | 15 | Enrollment Success | approved; success only after the server reports an active enrollment |
 | 16 | Kiosk Ready | approved; admin access needs the server to accept the admin PIN (function not deployed) |
-| 17 | Live Face Detection | built, awaiting approval; YuNet on live frames, not yet run on a phone |
+| 17 | Live Face Detection | built, not yet run on a phone |
+| 18 | Liveness Challenge | built, awaiting approval; on-device model only, not verified or recorded by the server |
 | 19 | Verifying | built |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
 | 20-24, 27-29 | Results and refusals | built; breaks are preview only |
