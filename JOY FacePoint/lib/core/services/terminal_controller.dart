@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/terminal_models.dart';
+import 'face_matcher.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
 import 'punch_payload.dart';
@@ -100,29 +101,19 @@ class TerminalController extends ChangeNotifier {
         ? scopedRoster.where((e) => e.employeeCode == config.assignedEmployeeCode).toList()
         : scopedRoster;
 
-    ScopedEmployeeTemplate? bestCandidate;
-    double bestSim = -1.0;
-    for (final candidate in searchPool) {
-      if (candidate.sfaceEmbedding.length != embedding.length) continue;
-      final sim = await NativeBiometricBridge.cosineSimilarity(embedding, candidate.sfaceEmbedding);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestCandidate = candidate;
-      }
-    }
-
-    if (bestCandidate == null || bestSim < config.similarityThreshold) {
-      statusBanner = bestCandidate == null
-          ? 'Enrolled 128-D SFace template not yet synced for roster'
-          : 'Unknown identity rejected (best=${bestSim.toStringAsFixed(2)})';
+    // Templates from another model version are not comparable.
+    final match = matchFace(embedding, searchPool.where((e) => e.modelVersion == modelVersion).toList());
+    final employee = match.employee;
+    if (employee == null) {
+      statusBanner = match.refusal;
       notifyListeners();
       return;
     }
 
     await _recordVerifiedEvidence(
-      candidate: bestCandidate,
+      candidate: employee,
       action: action,
-      similarityScore: bestSim,
+      similarityScore: match.score,
       livenessScore: livenessScore,
       modelVersion: modelVersion,
       challengePrompt: 'YuNet + MiniFASNetV2 + SFace (Live Frame)',
@@ -141,7 +132,7 @@ class TerminalController extends ChangeNotifier {
       employeeId: candidate.employeeId,
       employeeCode: candidate.employeeCode,
       employeeName: candidate.displayName,
-      punchPin: candidate.employeeCode,
+      punchPin: candidate.punchPin,
       shiftName: candidate.shiftName,
       shiftTiming: candidate.shiftTiming,
       similarityScore: similarityScore,

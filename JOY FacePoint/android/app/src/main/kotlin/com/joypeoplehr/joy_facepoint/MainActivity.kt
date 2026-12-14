@@ -11,7 +11,6 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
-import kotlin.math.sqrt
 
 class MainActivity : FlutterActivity() {
     private val BIOMETRIC_CHANNEL = "com.joypeoplehr.joy_facepoint/biometric"
@@ -53,24 +52,6 @@ class MainActivity : FlutterActivity() {
                                     }
                                 }
                             }
-                        }
-                    }
-                    "cosineSimilarity" -> {
-                        val a = call.argument<List<Double>>("a") ?: emptyList()
-                        val b = call.argument<List<Double>>("b") ?: emptyList()
-                        if (a.isEmpty() || a.size != b.size) {
-                            result.error("INVALID_EMBEDDING", "Embedding vectors must be non-empty and equal length", null)
-                        } else {
-                            var dot = 0.0
-                            var normA = 0.0
-                            var normB = 0.0
-                            for (i in a.indices) {
-                                dot += a[i] * b[i]
-                                normA += a[i] * a[i]
-                                normB += b[i] * b[i]
-                            }
-                            val denom = sqrt(normA) * sqrt(normB)
-                            result.success(if (denom > 0.0) dot / denom else 0.0)
                         }
                     }
                     "checkDeviceIntegrity" -> {

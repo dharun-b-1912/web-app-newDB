@@ -36,7 +36,6 @@ class TerminalConfig {
   final TerminalMode mode;
   final bool livenessRequired;
   final bool offlineModeEnabled;
-  final double similarityThreshold;
   final double livenessThreshold;
   final String? assignedEmployeeCode;
 
@@ -49,7 +48,6 @@ class TerminalConfig {
     this.mode = TerminalMode.factoryKiosk,
     this.livenessRequired = true,
     this.offlineModeEnabled = true,
-    this.similarityThreshold = 0.62,
     this.livenessThreshold = 0.80,
     this.assignedEmployeeCode,
   });
@@ -69,7 +67,6 @@ class TerminalConfig {
       mode: mode ?? this.mode,
       livenessRequired: livenessRequired ?? this.livenessRequired,
       offlineModeEnabled: offlineModeEnabled ?? this.offlineModeEnabled,
-      similarityThreshold: similarityThreshold,
       livenessThreshold: livenessThreshold,
       assignedEmployeeCode: assignedEmployeeCode ?? this.assignedEmployeeCode,
     );
@@ -80,20 +77,46 @@ class ScopedEmployeeTemplate {
   final String employeeId;
   final String employeeCode;
   final String displayName;
+  final String punchPin;
   final String shiftName;
   final String shiftTiming;
   final String modelVersion;
-  final List<double> sfaceEmbedding;
+  final List<List<double>> embeddings;
 
   const ScopedEmployeeTemplate({
     required this.employeeId,
     required this.employeeCode,
     required this.displayName,
+    required this.punchPin,
     required this.shiftName,
     required this.shiftTiming,
     required this.modelVersion,
-    required this.sfaceEmbedding,
+    required this.embeddings,
   });
+
+  factory ScopedEmployeeTemplate.fromJson(Map<String, dynamic> j) => ScopedEmployeeTemplate(
+        employeeId: j['employeeId'] as String,
+        employeeCode: j['employeeCode'] as String,
+        displayName: j['displayName'] as String,
+        punchPin: j['punchPin'] as String,
+        shiftName: j['shiftName'] as String,
+        shiftTiming: j['shiftTiming'] as String,
+        modelVersion: j['modelVersion'] as String,
+        embeddings: [
+          for (final e in j['embeddings'] as List) [for (final n in e as List) (n as num).toDouble()],
+        ],
+      );
+
+  Map<String, dynamic> toJson() => {
+        'employeeId': employeeId,
+        'employeeCode': employeeCode,
+        'displayName': displayName,
+        'punchPin': punchPin,
+        'shiftName': shiftName,
+        'shiftTiming': shiftTiming,
+        'modelVersion': modelVersion,
+        'embeddings': embeddings,
+      };
 }
 
 class FaceVerificationEvidence {

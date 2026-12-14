@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'package:flutter/services.dart';
 
 class NativeBiometricBridge {
@@ -50,22 +49,6 @@ class NativeBiometricBridge {
         'androidSdk': 0,
       };
     }
-  }
-
-  static Future<double> cosineSimilarity(List<double> a, List<double> b) async {
-    try {
-      final sim = await _bioChannel.invokeMethod<double>('cosineSimilarity', {'a': a, 'b': b});
-      if (sim != null) return sim;
-    } catch (_) {}
-    if (a.isEmpty || a.length != b.length) return 0.0;
-    double dot = 0, na = 0, nb = 0;
-    for (int i = 0; i < a.length; i++) {
-      dot += a[i] * b[i];
-      na += a[i] * a[i];
-      nb += b[i] * b[i];
-    }
-    final denom = sqrt(na) * sqrt(nb);
-    return denom > 0 ? dot / denom : 0.0;
   }
 
   static Future<bool> setKioskLock(bool enable) async {
