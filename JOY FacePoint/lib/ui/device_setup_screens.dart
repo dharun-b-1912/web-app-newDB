@@ -38,19 +38,19 @@ class VerifyDeviceScreen extends StatelessWidget {
       );
 }
 
-/// Route `/shift-policy-setup`, screen 07, not built yet.
-class ShiftPolicyScreen extends StatelessWidget {
+/// Route `/sync-review`, screen 08, not built yet.
+class SyncReviewScreen extends StatelessWidget {
   final bool preview;
   final VoidCallback onDone;
-  const ShiftPolicyScreen({super.key, required this.preview, required this.onDone});
+  const SyncReviewScreen({super.key, required this.preview, required this.onDone});
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Shift & Policy Setup')),
+        appBar: AppBar(title: const Text('Sync Settings & Review')),
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const Text('Shift and policy setup is not built yet. The device is registered and can be used.'),
+            const Text('Sync settings and review is not built yet. The device is registered and can be used.'),
             const SizedBox(height: 16),
             FilledButton(onPressed: onDone, child: Text(preview ? 'Continue to kiosk preview' : 'Go to kiosk')),
           ],

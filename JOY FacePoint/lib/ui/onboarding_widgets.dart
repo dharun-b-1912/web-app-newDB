@@ -7,73 +7,83 @@ import 'theme.dart';
 
 /// Back, brand and an animated "Step n of 4" bar.
 class OnboardingHeader extends StatelessWidget {
-  final int step;
+  /// Null once registration steps are done: no bar.
+  final int? step;
   final String? label;
 
   /// Off once going back could repeat something.
   final bool back;
   static const steps = 4;
-  const OnboardingHeader({super.key, required this.step, this.label, this.back = true});
+  const OnboardingHeader({super.key, this.step, this.label, this.back = true});
 
   @override
   Widget build(BuildContext context) => Column(
+    children: [
+      Row(
         children: [
-          Row(
+          if (back)
+            IconButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              tooltip: 'Back',
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+            )
+          else
+            const SizedBox(width: 48, height: 48),
+          const SizedBox(width: 4),
+          const Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                children: [
+                  FaceMark(size: 24, color: FacePointColors.cyan),
+                  SizedBox(width: 8),
+                  Text(
+                    'JOY FacePoint',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 52),
+        ],
+      ),
+      if (label != null)
+        Text(
+          label!,
+          style: const TextStyle(
+            fontSize: 11,
+            letterSpacing: 2,
+            fontWeight: FontWeight.w700,
+            color: FacePointColors.cyan,
+          ),
+        ),
+      if (step case final step?)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+          child: Row(
             children: [
-              if (back)
-                IconButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  tooltip: 'Back',
-                  icon: const Icon(Icons.arrow_back, color: Colors.white),
-                )
-              else
-                const SizedBox(width: 48, height: 48),
-              const SizedBox(width: 4),
-              const Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    children: [
-                      FaceMark(size: 24, color: FacePointColors.cyan),
-                      SizedBox(width: 8),
-                      Text('JOY FacePoint',
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
-                    ],
+              Expanded(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: (reducedMotion(context) ? step : step - 1) / steps, end: step / steps),
+                  duration: const Duration(milliseconds: 600),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, value, _) => LinearProgressIndicator(
+                    value: value,
+                    minHeight: 6,
+                    borderRadius: BorderRadius.circular(3),
+                    color: FacePointColors.cyan,
+                    backgroundColor: Colors.white12,
                   ),
                 ),
               ),
-              const SizedBox(width: 52),
+              const SizedBox(width: 12),
+              Text('Step $step of $steps', style: const TextStyle(fontSize: 12, color: FacePointColors.supporting)),
             ],
           ),
-          if (label != null)
-            Text(label!,
-                style: const TextStyle(
-                    fontSize: 11, letterSpacing: 2, fontWeight: FontWeight.w700, color: FacePointColors.cyan)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: (reducedMotion(context) ? step : step - 1) / steps, end: step / steps),
-                    duration: const Duration(milliseconds: 600),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, value, _) => LinearProgressIndicator(
-                      value: value,
-                      minHeight: 6,
-                      borderRadius: BorderRadius.circular(3),
-                      color: FacePointColors.cyan,
-                      backgroundColor: Colors.white12,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text('Step $step of $steps', style: const TextStyle(fontSize: 12, color: FacePointColors.supporting)),
-              ],
-            ),
-          ),
-        ],
-      );
+        ),
+    ],
+  );
 }
 
 /// Primary onboarding action; muted until [onPressed] is set.
@@ -85,10 +95,7 @@ class ContinueButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final button = FilledButton(
       onPressed: onPressed,
-      style: FilledButton.styleFrom(
-        disabledBackgroundColor: Colors.white12,
-        disabledForegroundColor: Colors.white38,
-      ),
+      style: FilledButton.styleFrom(disabledBackgroundColor: Colors.white12, disabledForegroundColor: Colors.white38),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -104,4 +111,146 @@ class ContinueButton extends StatelessWidget {
     );
     return onPressed == null ? button : PressScale(child: button);
   }
+}
+
+class SetupCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final List<Widget> children;
+  const SetupCard({super.key, required this.icon, required this.title, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 12),
+    color: Colors.white,
+    elevation: 1,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 20, color: FacePointColors.blue),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: FacePointColors.text),
+                ),
+              ),
+            ],
+          ),
+          if (children.isNotEmpty) const SizedBox(height: 10),
+          ...children,
+        ],
+      ),
+    ),
+  );
+}
+
+class SetupRow extends StatelessWidget {
+  final String label;
+  final String? value;
+  const SetupRow(this.label, this.value, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(label, style: const TextStyle(color: FacePointColors.textMuted, fontSize: 13)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            (value ?? '').isEmpty ? 'Not available' : value!,
+            textAlign: TextAlign.right,
+            style: const TextStyle(color: FacePointColors.text, fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class SetupHint extends StatelessWidget {
+  final String text;
+  const SetupHint(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(text, style: const TextStyle(color: FacePointColors.textMuted, fontSize: 12.5, height: 1.4));
+}
+
+class SetupNote extends StatelessWidget {
+  final String text;
+  final Color color;
+  const SetupNote(this.text, this.color, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Color.alphaBlend(color.withValues(alpha: 0.85), Colors.black)),
+      ),
+    ),
+  );
+}
+
+/// Navy header with back and progress over a light, scrolling page. [step] null hides the bar.
+class SetupScaffold extends StatelessWidget {
+  final int? step;
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+  const SetupScaffold({super.key, this.step, required this.title, required this.subtitle, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: FacePointColors.background,
+    body: Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.only(bottom: 14),
+          color: FacePointColors.navy,
+          child: SafeArea(bottom: false, child: OnboardingHeader(step: step)),
+        ),
+        Expanded(
+          child: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.text),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(subtitle, style: const TextStyle(color: FacePointColors.textMuted)),
+                      const SizedBox(height: 14),
+                      ...children,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

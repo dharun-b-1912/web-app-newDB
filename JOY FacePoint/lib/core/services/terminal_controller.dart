@@ -14,6 +14,7 @@ import 'offline_queue_service.dart';
 import 'punch_payload.dart';
 import 'registration_service.dart';
 import 'roster_service.dart';
+import 'setup_service.dart';
 import 'sync_loop.dart';
 import 'token_store.dart';
 
@@ -125,7 +126,9 @@ class TerminalController extends ChangeNotifier {
   }
 
   /// Null when the build has no server configured.
-  Fetch? get _check => _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
+  Fetch? get _check => _send('roster');
+
+  Fetch? _send(String action) => _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
       ? null
       : (key) async {
           final client = http.Client();
@@ -139,7 +142,7 @@ class TerminalController extends ChangeNotifier {
               url: _supabaseUrl,
               anonKey: _supabaseAnonKey,
               deviceToken: key,
-            ).call({'action': 'roster'});
+            ).call({'action': action});
           } finally {
             client.close();
           }
@@ -166,6 +169,11 @@ class TerminalController extends ChangeNotifier {
         cached: _cached,
         cachedLocation: roster?.workLocation,
         now: DateTime.now().toUtc(),
+      );
+
+  Future<SetupData> currentSetup() async => (
+        factory: await currentFactory(),
+        setup: await attendanceSetup(_deviceToken, fetch: _send('setup')),
       );
 
   Confirmed? get _cached {

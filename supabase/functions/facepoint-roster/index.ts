@@ -55,6 +55,7 @@ function supabaseRepo(db: any): Repo {
           longitude: location.longitude,
           geofenceRadiusMeters: location.geofence_radius_meters,
           isActive: location.is_active,
+          timezone: location.timezone,
         },
         biometricDeviceId: t.biometric_device_id,
         assignedEmployeeId: t.assigned_employee_id,
@@ -98,12 +99,17 @@ function supabaseRepo(db: any): Repo {
     async shifts(employeeIds, date) {
       if (employeeIds.length === 0) return {};
       const rows = await run(db.from('shift_rosters')
-        .select('employee_id, shift_name, shift_code, start_time, end_time')
+        .select('*')
         .in('employee_id', employeeIds).eq('roster_date', date));
       return Object.fromEntries(rows.map((r: any) => [r.employee_id, {
         name: r.shift_name || r.shift_code || 'Rostered shift',
         timing: r.start_time && r.end_time ? `${r.start_time} - ${r.end_time}` : '',
       }]));
+    },
+    async activePolicies(organizationId, date) {
+      const rows = await run(db.from('attendance_policies').select('*')
+        .eq('organization_id', organizationId).eq('status', 'ACTIVE').order('policy_name'));
+      return rows.filter((r: any) => (!r.effective_from || r.effective_from <= date) && (!r.effective_to || r.effective_to >= date));
     },
     async punchPins(organizationId) {
       const rows = await all((from, to) => db.from('biometric_device_users')

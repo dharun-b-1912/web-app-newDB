@@ -10,3 +10,8 @@ order by 1, ordinal_position;
 
 Must confirm: `biometric_device_users.mapped_employee_id` exists. No repo migration creates it,
 yet `biometric-punch-ingestion` selects it and `facepoint-roster` relies on it.
+
+Also confirm before deploying: `shift_rosters` has `roster_date`, `start_time` and `end_time`.
+Two migrations create that table differently (`20260827` uses `work_date`, `20261016` uses
+`roster_date` without times); `facepoint-roster` follows the deployed shift engine (`roster_date`).
+Also `attendance_policies` (`status`, `effective_from`, rule columns) and `work_locations.timezone`.

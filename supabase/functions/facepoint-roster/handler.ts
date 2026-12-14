@@ -32,6 +32,8 @@ export interface Repo {
   activeTemplates(organizationId: string): Promise<StoredTemplate[]>;
   withdrawnConsent(organizationId: string): Promise<string[]>;
   shifts(employeeIds: string[], date: string): Promise<Record<string, { name: string; timing: string }>>;
+  /** Rows of attendance_policies in force on this date. */
+  activePolicies(organizationId: string, date: string): Promise<Record<string, unknown>[]>;
   punchPins(organizationId: string): Promise<{ pin: string; employeeId: string | null }[]>;
   addPunchPin(terminal: Terminal, pin: string, employee: Employee): Promise<void>;
   replaceTemplate(row: NewTemplate): Promise<void>;
@@ -54,6 +56,7 @@ export async function handle(body: Record<string, unknown>, token: string | null
   };
 
   if (body.action === 'roster') return ok(await roster(terminal, await inScope(), today, repo, key));
+  if (body.action === 'setup') return ok(await setup(terminal, await inScope(), today, repo));
   if (body.action !== 'enroll' && body.action !== 'revoke') return fail(400, 'Unknown action');
 
   if (!(await repo.claimPinAttempt(terminal.id))) return fail(423, 'Enrollment is locked after 5 wrong PINs');
@@ -140,5 +143,44 @@ async function roster(terminal: Terminal, staff: Employee[], today: string, repo
       embeddings: await decrypt(key, templates.get(e.id)!.embeddingsEncrypted),
     }))),
     assignable: staff.map((e) => ({ employeeId: e.id, employeeCode: e.code, displayName: e.name })),
+  };
+}
+
+// Pay rates and late deductions stay on the server: anyone can walk up to a kiosk.
+const RULES = ['general_rules', 'check_in_rules', 'check_out_rules', 'break_rules', 'overtime_rules', 'missing_punch_rules'];
+const OVERTIME = ['enabled', 'min_threshold_minutes', 'max_daily_minutes', 'requires_approval'];
+
+function publicPolicy(row: any) {
+  const rules: Record<string, unknown> = {};
+  for (const group of RULES) {
+    if (!row[group]) continue;
+    rules[group] = group === 'overtime_rules'
+      ? Object.fromEntries(Object.entries(row[group]).filter(([k]) => OVERTIME.includes(k)))
+      : row[group];
+  }
+  return {
+    name: row.policy_name,
+    description: row.description ?? null,
+    effectiveFrom: row.effective_from ?? null,
+    appliesTo: row.applies_to?.type ?? null,
+    rules,
+  };
+}
+
+/** Today's rostered shifts at this location and the organization's policies. Changes nothing. */
+async function setup(terminal: Terminal, staff: Employee[], today: string, repo: Repo) {
+  const groups = new Map<string, { name: string; timing: string; employees: number }>();
+  for (const shift of Object.values(await repo.shifts(staff.map((e) => e.id), today))) {
+    const id = `${shift.name}|${shift.timing}`;
+    const group = groups.get(id) ?? { ...shift, employees: 0 };
+    group.employees++;
+    groups.set(id, group);
+  }
+  return {
+    timezone: terminal.workLocation?.timezone ?? null,
+    date: today,
+    staff: staff.length,
+    shifts: [...groups.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    policies: (await repo.activePolicies(terminal.organizationId, today)).map(publicPolicy),
   };
 }

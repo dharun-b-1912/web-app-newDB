@@ -53,6 +53,8 @@ void main() {
     await tapVisible(tester, find.text('Continue to Factory Setup'));
     expect(find.text('Factory Setup'), findsOneWidget);
     await tapVisible(tester, find.text('Confirm & Continue'));
+    expect(find.text('Shift & Policy Setup'), findsOneWidget);
+    await tapVisible(tester, find.text('Confirm & Continue'));
     await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));

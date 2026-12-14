@@ -19,6 +19,7 @@ import 'ui/preview_data.dart';
 import 'ui/registration_success_screen.dart';
 import 'ui/result_screen.dart';
 import 'ui/scan_screen.dart';
+import 'ui/shift_policy_screen.dart';
 import 'ui/theme.dart';
 import 'ui/tools_screen.dart';
 import 'ui/welcome_screen.dart';
@@ -108,8 +109,13 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 onContinue: () => Navigator.of(context).pushNamed('/shift-policy-setup'),
                 onLater: () => _finishSetup(context),
               ),
-          '/shift-policy-setup': (context) =>
-              ShiftPolicyScreen(preview: widget.preview, onDone: () => _finishSetup(context)),
+          '/shift-policy-setup': (context) => ShiftPolicyScreen(
+                load: widget.preview ? () async => previewSetup() : _ctrl.currentSetup,
+                preview: widget.preview,
+                onContinue: () => Navigator.of(context).pushNamed('/sync-review'),
+                onLater: () => _finishSetup(context),
+              ),
+          '/sync-review': (context) => SyncReviewScreen(preview: widget.preview, onDone: () => _finishSetup(context)),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,

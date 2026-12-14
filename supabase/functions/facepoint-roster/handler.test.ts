@@ -32,6 +32,8 @@ async function world() {
     templates: [] as { organizationId: string; employeeId: string; embeddingsEncrypted: string; modelVersion: string; revoked: boolean }[],
     withdrawn: [] as string[],
     pins: [] as { pin: string; employeeId: string | null }[],
+    shifts: {} as Record<string, { name: string; timing: string }>,
+    policies: [] as Record<string, unknown>[],
   };
   const repo: Repo = {
     terminalByTokenHash: async (hash) => tokens.get(hash) ?? null,
@@ -40,7 +42,8 @@ async function world() {
     assignedEmployees: async (org, location) => state.staff[`${org}/${location}`] ?? [],
     activeTemplates: async (org) => state.templates.filter((t) => t.organizationId === org && !t.revoked),
     withdrawnConsent: async () => state.withdrawn,
-    shifts: async () => ({}),
+    shifts: async () => state.shifts,
+    activePolicies: async () => state.policies,
     punchPins: async () => state.pins,
     addPunchPin: async (_t, pin, employee) => { state.pins.push({ pin, employeeId: employee.id }); },
     replaceTemplate: async (row) => {
@@ -154,4 +157,26 @@ test('roster describes only the work location of this terminal', async () => {
   w.state.terminal.workLocation = { code: 'PLANT-1', isActive: true };
   const reply = await w.call({ action: 'roster', workLocationId: 'loc2' });
   assert.deepEqual(reply.body.workLocation, { code: 'PLANT-1', isActive: true });
+});
+
+test('setup lists today shifts of this location and policies without pay rates', async () => {
+  const w = await world();
+  w.state.terminal.workLocation = { timezone: 'Asia/Kolkata' };
+  w.state.shifts = { e1: { name: 'Night', timing: '22:00 - 06:00' }, e2: { name: 'Night', timing: '22:00 - 06:00' } };
+  w.state.policies = [{
+    policy_name: 'P', description: null, effective_from: '2026-01-01', applies_to: { type: 'ORGANIZATION', ids: ['x'] },
+    check_in_rules: { grace_minutes: 10 },
+    overtime_rules: { enabled: true, weekday_rate: 1.5, requires_approval: true },
+    late_deduction_rules: { deduction_amount_days: 0.5 },
+  }];
+  const reply = await w.call({ action: 'setup' });
+  assert.equal(reply.status, 200);
+  assert.equal(reply.body.timezone, 'Asia/Kolkata');
+  assert.equal(reply.body.staff, 2);
+  assert.deepEqual(reply.body.shifts, [{ name: 'Night', timing: '22:00 - 06:00', employees: 2 }]);
+  assert.deepEqual(reply.body.policies, [{
+    name: 'P', description: null, effectiveFrom: '2026-01-01', appliesTo: 'ORGANIZATION',
+    rules: { check_in_rules: { grace_minutes: 10 }, overtime_rules: { enabled: true, requires_approval: true } },
+  }]);
+  assert.equal((await w.call({ action: 'setup' }, 'nope')).status, 401);
 });

@@ -1,4 +1,5 @@
 import '../core/services/registration_service.dart';
+import '../core/services/setup_service.dart';
 // Sample data for preview mode and screenshots only. Production screens never read this file.
 import '../core/models/terminal_models.dart';
 
@@ -49,5 +50,29 @@ FactoryAssignment previewFactory() => (
         'country': 'India',
         'geofenceRadiusMeters': 150,
         'isActive': true,
+      }),
+    );
+
+/// Screen 07 in preview. Not real shifts or policies.
+SetupData previewSetup() => (
+      factory: previewFactory(),
+      setup: const AttendanceSetup({
+        'timezone': 'Asia/Kolkata',
+        'staff': 12,
+        'shifts': [
+          {'name': 'Sample General Shift', 'timing': '09:00 AM - 06:00 PM', 'employees': 8},
+          {'name': 'Sample Night Shift', 'timing': '10:00 PM - 06:00 AM', 'employees': 4},
+        ],
+        'policies': [
+          {
+            'name': 'Sample Attendance Policy',
+            'effectiveFrom': '2026-01-01',
+            'appliesTo': 'ORGANIZATION',
+            'rules': {
+              'check_in_rules': {'grace_minutes': 15, 'late_threshold_minutes': 30},
+              'overtime_rules': {'enabled': true, 'requires_approval': true},
+            },
+          },
+        ],
       }),
     );
