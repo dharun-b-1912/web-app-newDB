@@ -38,7 +38,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 16 | Kiosk Ready | approved; admin access needs the server to accept the admin PIN (function not deployed) |
 | 17 | Live Face Detection | built, not yet run on a phone |
 | 18 | Liveness Challenge | built, awaiting approval; on-device model only, not verified or recorded by the server |
-| 19 | Identity Verification | built, awaiting approval; on-device match against the terminal roster, not verified by the server |
+| 19 | Identity Verification | approved; on-device match against the terminal roster, not verified by the server |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
 | 20-24, 27-29 | Results and refusals | built; breaks are preview only |
 | 25-26 | Late arrival, early departure | not built; needs the server's attendance rules |
