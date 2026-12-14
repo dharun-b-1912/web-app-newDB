@@ -26,7 +26,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 04 | QR Registration Scanner | approved; server code check pending, nothing is accepted |
 | 05 | Registration Success | approved; server sends no device name or registration date |
 | 06 | Factory Setup | approved; assignment is read-only (fixed at provisioning), no gates, function change not deployed |
-| 07 | Shift & Policy Setup | built, awaiting approval; read-only (rosters and policies stay in JOY PeopleHR), function change not deployed |
+| 07 | Shift & Policy Setup | approved; read-only (rosters and policies stay in JOY PeopleHR), function change not deployed |
 | 08 | Sync review | not built |
 | 09-15 | Enrollment | one older screen covers the function; not restyled |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
