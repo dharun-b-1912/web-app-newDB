@@ -39,24 +39,24 @@ class VerifyDeviceScreen extends StatelessWidget {
       );
 }
 
-/// Route `/multi-angle-capture`, screen 13, not built yet.
-class MultiAngleCaptureScreen extends StatelessWidget {
+/// Route `/enrollment-review`, screen 14, not built yet.
+class EnrollmentReviewScreen extends StatelessWidget {
   final StaffMember member;
   final VoidCallback onDone;
-  const MultiAngleCaptureScreen({super.key, required this.member, required this.onDone});
+  const EnrollmentReviewScreen({super.key, required this.member, required this.onDone});
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Multi-Angle Face Capture')),
+        appBar: AppBar(title: const Text('Enrollment Review')),
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
             Text('${member.name} (${member.code})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
-            const Text('Angle capture is not built yet. Nothing has been enrolled. '
+            const Text('Review and submission are not built yet. Nothing has been enrolled. '
                 'Enroll from the kiosk tools for now.'),
             const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back to front capture')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back to captures')),
             TextButton(onPressed: onDone, child: const Text('Go to kiosk')),
           ],
         ),

@@ -17,8 +17,8 @@ import 'ui/device_setup_screens.dart';
 import 'ui/employee_verification_screen.dart';
 import 'ui/enrollment_home_screen.dart';
 import 'ui/enrollment_preparation_screen.dart';
+import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
-import 'ui/front_capture_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
@@ -188,19 +188,36 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
           },
           '/front-face-capture': (context) {
             final args = _selected(context);
-            return FrontCaptureScreen(
+            return FaceCaptureScreen(
               member: args.member,
               camera: widget.preview ? PreviewFaceCamera.new : DeviceFaceCamera.new,
               evaluate: widget.preview ? previewEvaluation : NativeBiometricBridge.evaluateFrame,
               verify: args.verify,
               preview: widget.preview,
-              onAccepted: (front) => Navigator.of(context)
-                  .pushNamed('/multi-angle-capture', arguments: (selected: args, front: front)),
+              onDone: (templates) => Navigator.of(context)
+                  .pushNamed('/multi-angle-face-capture', arguments: (selected: args, front: templates.single)),
             );
           },
-          '/multi-angle-capture': (context) {
-            final passed = ModalRoute.of(context)!.settings.arguments as ({VerificationArgs selected, FrontCapture front})?;
-            return MultiAngleCaptureScreen(
+          '/multi-angle-face-capture': (context) {
+            final passed =
+                ModalRoute.of(context)!.settings.arguments as ({VerificationArgs selected, FaceTemplate front})?;
+            // Without screen 12's result only a preview gets through _selected.
+            final args = passed?.selected ?? _selected(context);
+            return FaceCaptureScreen(
+              member: args.member,
+              front: passed?.front ?? (embedding: const [1.0], modelVersion: 'sample'),
+              camera: widget.preview ? PreviewFaceCamera.new : DeviceFaceCamera.new,
+              evaluate: widget.preview ? previewEvaluation : NativeBiometricBridge.evaluateFrame,
+              verify: args.verify,
+              preview: widget.preview,
+              onDone: (templates) => Navigator.of(context)
+                  .pushNamed('/enrollment-review', arguments: (selected: args, templates: templates)),
+            );
+          },
+          '/enrollment-review': (context) {
+            final passed = ModalRoute.of(context)!.settings.arguments
+                as ({VerificationArgs selected, List<FaceTemplate> templates})?;
+            return EnrollmentReviewScreen(
               member: passed?.selected.member ?? previewStaff.members[1],
               onDone: () => _finishSetup(context),
             );

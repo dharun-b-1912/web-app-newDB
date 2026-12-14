@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/core/services/camera_check.dart';
 import 'package:joy_facepoint/core/services/enrollment_service.dart';
 import 'package:joy_facepoint/core/services/roster_service.dart';
-import 'package:joy_facepoint/ui/front_capture_screen.dart';
+import 'package:joy_facepoint/ui/face_capture_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
 const StaffMember _member = (id: 'e1', code: 'E1', name: 'Asha Raman', status: EnrollStatus.pending, enrolledAt: null);
@@ -54,18 +54,18 @@ Widget app(Widget child) => MaterialApp(
   home: child,
 );
 
-FrontCaptureScreen screen({
+FaceCaptureScreen screen({
   required FakeCamera Function() camera,
   Map<String, dynamic> Function()? eval,
   Future<Eligibility> Function()? verify,
-  void Function(FrontCapture)? onAccepted,
-}) => FrontCaptureScreen(
+  void Function(FaceTemplate)? onAccepted,
+}) => FaceCaptureScreen(
   member: _member,
   camera: camera,
   evaluate: (_) async => eval?.call() ?? _good,
   verify: verify ?? () async => eligibilityFrom({'checkedAt': '2026-12-14T09:30:00Z'}),
   preview: false,
-  onAccepted: onAccepted ?? (_) {},
+  onDone: (all) => onAccepted?.call(all.single),
 );
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
@@ -173,7 +173,7 @@ void main() {
   });
 
   testWidgets('an accepted photo continues only after the server answers', (tester) async {
-    FrontCapture? accepted;
+    FaceTemplate? accepted;
     var asks = 0;
     await tester.pumpWidget(
       app(

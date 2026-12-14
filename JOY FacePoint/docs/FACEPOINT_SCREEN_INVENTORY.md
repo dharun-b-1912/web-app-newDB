@@ -31,8 +31,9 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 09 | Enrollment Home | approved; enrolled, pending and consent-withdrawn only; function change not deployed |
 | 10 | Employee Verification | approved; identity is an unrecorded administrator check, consent is recorded at enrollment; function change not deployed |
 | 11 | Enrollment Preparation | approved; real camera check, no preview or enrollment session |
-| 12 | Front Face Capture | built, awaiting approval; consent then capture, checks on the photo only, nothing uploaded |
-| 13-15 | Enrollment | one older screen covers the function; not restyled |
+| 12 | Front Face Capture | approved; consent then capture, checks on the photo only, nothing uploaded |
+| 13 | Multi-Angle Face Capture | built, awaiting approval; left and right, head angle not measured, nothing uploaded |
+| 14-15 | Enrollment | one older screen covers the function; not restyled |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
 | 20-24, 27-29 | Results and refusals | built; breaks are preview only |

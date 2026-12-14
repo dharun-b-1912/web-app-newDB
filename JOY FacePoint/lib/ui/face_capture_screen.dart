@@ -10,16 +10,49 @@ import 'motion.dart';
 import 'onboarding_widgets.dart';
 import 'theme.dart';
 
-/// What screen 12 hands on. The photo itself is not kept or sent; this is its face template.
-typedef FrontCapture = ({List<double> embedding, String modelVersion});
+/// One capture's face template. The photo itself is not kept or sent.
+typedef FaceTemplate = ({List<double> embedding, String modelVersion});
 
-enum _Step { consent, starting, live, capturing, review, submitting }
+/// The server enrolls exactly three templates.
+enum FaceAngle {
+  front(
+    'Front View',
+    'Position your face inside the frame.',
+    'Look straight at the camera and hold still while your photo is taken.',
+    Icons.face,
+  ),
+  left(
+    'Left View',
+    'Turn Your Face Slightly Left',
+    'Slowly turn your head to the left while keeping your face inside the frame.',
+    Icons.arrow_back,
+  ),
+  right(
+    'Right View',
+    'Turn Your Face Slightly Right',
+    'Slowly turn your head to the right and keep your face within the frame.',
+    Icons.arrow_forward,
+  );
 
-/// Screen 12, route `/front-face-capture`.
+  final String label;
+  final String instruction;
+  final String help;
+  final IconData icon;
+  const FaceAngle(this.label, this.instruction, this.help, this.icon);
+}
+
+enum _Step { consent, starting, live, capturing, review, submitting, summary }
+
+/// Screen 12, route `/front-face-capture`, and with [front] set screen 13, route
+/// `/multi-angle-face-capture`.
 ///
-/// Checks run on the captured photo, not on the live preview: the engine has no live detection.
-class FrontCaptureScreen extends StatefulWidget {
+/// Checks run on the captured photo, not on the live preview: the engine has no live detection and no
+/// head-angle estimate.
+class FaceCaptureScreen extends StatefulWidget {
   final StaffMember member;
+
+  /// The template from screen 12. Null on screen 12 itself.
+  final FaceTemplate? front;
   final FaceCamera Function() camera;
 
   /// The on-device face engine.
@@ -28,23 +61,26 @@ class FrontCaptureScreen extends StatefulWidget {
   /// Asks the server about this employee. Throws [RosterException].
   final Future<Eligibility> Function() verify;
   final bool preview;
-  final void Function(FrontCapture capture) onAccepted;
 
-  const FrontCaptureScreen({
+  /// The front template alone on screen 12; front, left and right on screen 13.
+  final void Function(List<FaceTemplate> templates) onDone;
+
+  const FaceCaptureScreen({
     super.key,
     required this.member,
+    this.front,
     required this.camera,
     required this.evaluate,
     required this.verify,
     required this.preview,
-    required this.onAccepted,
+    required this.onDone,
   });
 
   @override
-  State<FrontCaptureScreen> createState() => _FrontCaptureScreenState();
+  State<FaceCaptureScreen> createState() => _FaceCaptureScreenState();
 }
 
-class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBindingObserver {
+class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindingObserver {
   _Step _step = _Step.consent;
   FaceCamera? _camera;
   CameraStatus? _problem;
@@ -54,11 +90,18 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
   String? _notice;
   bool _agreed = false;
   bool _suspended = false;
+  final Map<FaceAngle, FaceTemplate> _accepted = {};
+  late FaceAngle _angle = widget.front == null ? FaceAngle.front : FaceAngle.left;
+
+  bool get _angles => widget.front != null;
+  FaceAngle? get _pending => [FaceAngle.left, FaceAngle.right].where((a) => !_accepted.containsKey(a)).firstOrNull;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Consent and permission were both given for the front view.
+    if (_angles) _start();
   }
 
   @override
@@ -156,19 +199,53 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
       _notice = problem;
     });
     if (problem != null) return;
-    widget.onAccepted((
+    final template = (
       embedding: [for (final n in _result['embedding'] as List) (n as num).toDouble()],
       modelVersion: '${_result['modelVersion']}',
-    ));
+    );
+    if (!_angles) return widget.onDone([template]);
+    setState(() {
+      _accepted[_angle] = template;
+      _photo = null;
+      _step = _Step.summary;
+    });
+  }
+
+  void _take(FaceAngle angle) {
+    _angle = angle;
+    _start();
+  }
+
+  Future<void> _leave() async {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard the captured angles?'),
+        content: const Text('They have not been submitted and will be lost.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep capturing')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Discard')),
+        ],
+      ),
+    );
+    if (discard == true && mounted) Navigator.of(context).pop();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(
+    canPop: _accepted.isEmpty,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _leave();
+    },
+    child: _screen(context),
+  );
+
+  Widget _screen(BuildContext context) => Scaffold(
     backgroundColor: FacePointColors.navy,
     appBar: AppBar(
       backgroundColor: FacePointColors.navy,
       foregroundColor: Colors.white,
-      title: const Text('Front Face Capture'),
+      title: Text(_angles ? 'Multi-Angle Face Capture' : 'Front Face Capture'),
       actions: [IconButton(tooltip: 'Camera help', icon: const Icon(Icons.help_outline), onPressed: _help)],
     ),
     body: SafeArea(
@@ -186,10 +263,12 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                   ),
-                  const Text(
-                    'Step 1 of 3: front, then angles, then review',
+                  Text(
+                    _angles
+                        ? 'Follow the guidance to capture the required facial views.'
+                        : 'Step 1 of 3: front, then angles, then review',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: FacePointColors.supporting, fontSize: 12.5),
+                    style: const TextStyle(color: FacePointColors.supporting, fontSize: 12.5),
                   ),
                   if (widget.preview)
                     const SetupNote('Preview sample: no camera and no photo.', FacePointColors.warning),
@@ -198,11 +277,16 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
                     duration: reducedMotion(context) ? Duration.zero : const Duration(milliseconds: 300),
                     child: _step == _Step.consent
                         ? _consent()
+                        : _step == _Step.summary
+                        ? _summary()
                         : KeyedSubtree(
-                            key: ValueKey(_photo == null),
-                            child: _photo == null ? _live(box.maxHeight * 0.62) : _review(box.maxHeight * 0.45),
+                            key: ValueKey((_angle, _photo == null)),
+                            child: _photo == null
+                                ? _live(box.maxHeight * (_angles ? 0.52 : 0.62))
+                                : _review(box.maxHeight * 0.45),
                           ),
                   ),
+                  if (_angles && _step != _Step.summary) _progress(),
                 ],
               ),
             ),
@@ -217,7 +301,7 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
               child: Center(
                 heightFactor: 1,
                 child: IconButton.filled(
-                  tooltip: 'Capture Photo',
+                  tooltip: _angles ? 'Capture ${_angle.label}' : 'Capture Photo',
                   iconSize: 34,
                   padding: const EdgeInsets.all(16),
                   onPressed: _step == _Step.live ? _capture : null,
@@ -297,6 +381,7 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
         ),
         const SizedBox(height: 10),
         if (problem == null) ...[
+          if (_angles) Icon(_angle.icon, color: FacePointColors.cyan, size: 36, semanticLabel: _angle.instruction),
           Semantics(
             liveRegion: true,
             child: Text(
@@ -304,16 +389,17 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
                   ? 'Preparing front camera…'
                   : _step == _Step.capturing
                   ? 'Capturing image…'
-                  : 'Position your face inside the frame.',
+                  : _angle.instruction,
               textAlign: TextAlign.center,
               style: _white.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
-          const Text(
-            'Look straight at the camera and hold still while your photo is taken.',
+          Text(
+            _angle.help,
             textAlign: TextAlign.center,
-            style: TextStyle(color: FacePointColors.supporting, fontSize: 13),
+            style: const TextStyle(color: FacePointColors.supporting, fontSize: 13),
           ),
+          if (_angles) Text('Capture ${_angle.label}', style: _white),
         ],
         if (_notice != null) SetupNote(_notice!, FacePointColors.warning),
       ],
@@ -321,7 +407,12 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
   }
 
   Widget _review(double height) {
-    final problem = captureProblem(_result, const []);
+    final front = widget.front;
+    final problem = captureProblem(_result, [
+      if (front != null) front.embedding,
+      for (final MapEntry(:key, :value) in _accepted.entries)
+        if (key != _angle) value.embedding,
+    ]);
     final faces = _result['faceCount'] as int? ?? 0;
     final liveness = (_result['livenessScore'] as num?) ?? 0;
     final busy = _step == _Step.submitting;
@@ -330,14 +421,16 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Review Your Photo',
+          _angles ? 'Review This Capture' : 'Review Your Photo',
           textAlign: TextAlign.center,
           style: _white.copyWith(fontSize: 20, fontWeight: FontWeight.w800),
         ),
-        const Text(
-          'Make sure your face is clearly visible and positioned correctly.',
+        Text(
+          _angles
+              ? '${_angle.label}: check that your face is clear and positioned correctly.'
+              : 'Make sure your face is clearly visible and positioned correctly.',
           textAlign: TextAlign.center,
-          style: TextStyle(color: FacePointColors.supporting),
+          style: const TextStyle(color: FacePointColors.supporting),
         ),
         const SizedBox(height: 10),
         SizedBox(
@@ -359,6 +452,7 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
             if (problem != null) Text(problem, style: const TextStyle(color: FacePointColors.error)),
             SetupRow('Taken', '${clockText(at)} · JPEG · ${(_photo!.length / 1024).ceil()} KB'),
             const SetupHint('This is not yet an enrollment. The photo stays in memory and is not uploaded.'),
+            if (_angles) const SetupHint('The head angle is not measured: check it in the photo.'),
           ],
         ),
         if (_notice != null) SetupNote(_notice!, FacePointColors.warning),
@@ -367,7 +461,7 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
             onPressed: busy ? null : _accept,
             child: busy
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
-                : const Text('Continue to Multi-Angle Capture', textAlign: TextAlign.center),
+                : Text(_angles ? 'Use This Photo' : 'Continue to Multi-Angle Capture', textAlign: TextAlign.center),
           ),
         const SizedBox(height: 8),
         OutlinedButton(
@@ -375,6 +469,41 @@ class _FrontCaptureScreenState extends State<FrontCaptureScreen> with WidgetsBin
           onPressed: busy ? null : _start,
           child: const Text('Retake Photo'),
         ),
+      ],
+    );
+  }
+
+  Widget _progress() => SetupCard(
+    icon: Icons.checklist,
+    title: 'Capture Progress',
+    children: [
+      for (final a in FaceAngle.values)
+        CheckRow(
+          a.label,
+          a == FaceAngle.front || _accepted.containsKey(a) ? CheckState.completed : CheckState.pending,
+          note: a == _angle && _step != _Step.summary ? 'Current' : null,
+        ),
+    ],
+  );
+
+  Widget _summary() {
+    final next = _pending;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _progress(),
+        FilledButton(
+          onPressed: next != null
+              ? () => _take(next)
+              : () => widget.onDone([widget.front!, _accepted[FaceAngle.left]!, _accepted[FaceAngle.right]!]),
+          child: Text(next != null ? 'Continue to Next Angle' : 'Review All Captures'),
+        ),
+        for (final a in _accepted.keys)
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: () => _take(a),
+            child: Text('Retake ${a.label}'),
+          ),
       ],
     );
   }
