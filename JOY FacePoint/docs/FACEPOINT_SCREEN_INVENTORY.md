@@ -27,7 +27,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 05 | Registration Success | approved; server sends no device name or registration date |
 | 06 | Factory Setup | approved; assignment is read-only (fixed at provisioning), no gates, function change not deployed |
 | 07 | Shift & Policy Setup | approved; read-only (rosters and policies stay in JOY PeopleHR), function change not deployed |
-| 08 | Sync Settings & Review | built, awaiting approval; sync behavior is fixed, no server activation step exists |
+| 08 | Sync Settings & Review | approved; sync behavior is fixed, no server activation step exists |
 | 09-15 | Enrollment | one older screen covers the function; not restyled |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
