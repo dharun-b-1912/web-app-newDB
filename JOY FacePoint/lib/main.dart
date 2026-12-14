@@ -4,12 +4,15 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import 'core/models/terminal_models.dart';
+import 'core/services/qr_camera.dart';
+import 'core/services/qr_validation.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
+import 'ui/qr_scanner_screen.dart';
 import 'ui/preview_data.dart';
 import 'ui/result_screen.dart';
 import 'ui/scan_screen.dart';
@@ -68,14 +71,19 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               register: (key) => _ctrl.register(key, mode!),
               preview: widget.preview,
               device: _ctrl.deviceIntegrity,
-              onQr: () => Navigator.of(context).pushNamed('/qr-registration'),
+              onQr: () => Navigator.of(context).pushNamed('/qr-registration', arguments: mode?.value),
               // Preview hands back to the welcome screen; a real device is already home.
               onDone: () => widget.preview
                   ? Navigator.of(context).pop(true)
                   : Navigator.of(context).popUntil((route) => route.isFirst),
             );
           },
-          '/qr-registration': (_) => const QrRegistrationScreen(),
+          '/qr-registration': (context) => QrScannerScreen(
+                mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
+                camera: DeviceQrCamera.new,
+                validate: pendingValidator,
+                preview: widget.preview,
+              ),
           '/verify-device': (_) => VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview),
         },
       );

@@ -11,6 +11,9 @@ import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
 import 'package:joy_facepoint/ui/result_screen.dart';
 import 'package:joy_facepoint/ui/scan_screen.dart';
 import 'package:joy_facepoint/ui/device_mode_screen.dart';
+import 'package:joy_facepoint/ui/qr_scanner_screen.dart';
+import 'package:joy_facepoint/core/services/qr_camera.dart';
+import 'package:joy_facepoint/core/services/qr_validation.dart';
 import 'package:joy_facepoint/ui/device_registration_screen.dart';
 import 'package:joy_facepoint/core/services/registration_service.dart';
 import 'package:joy_facepoint/ui/theme.dart';
@@ -72,6 +75,8 @@ void main() {
         onQr: () {},
         onDone: () {},
       ),
+      '0d-qr-scanner': QrScannerScreen(
+          mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),
       '1-kiosk-home': home(),
       '2-face-scan': ScanScreen(
         action: AttendanceAction.checkIn,

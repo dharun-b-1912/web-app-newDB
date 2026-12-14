@@ -22,8 +22,9 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 |---|--------|-------|
 | 01 | Welcome | approved |
 | 02 | Choose Setup Mode | approved |
-| 03 | Device Registration | built, awaiting approval; terminal key only (no organization code, device name or QR on the server) |
-| 04-08 | QR, success, factory, shift and policy, sync review | not built |
+| 03 | Device Registration | approved; terminal key only (no organization code, device name or QR on the server) |
+| 04 | QR Registration Scanner | built, awaiting approval; server code check pending, nothing is accepted |
+| 05-08 | Success, factory, shift and policy, sync review | not built |
 | 09-15 | Enrollment | one older screen covers the function; not restyled |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |

@@ -215,7 +215,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
                       Text('Register using QR Code',
                           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                       SizedBox(height: 2),
-                      Text('Not configured on the server yet',
+                      Text('The server cannot check codes yet',
                           style: TextStyle(color: FacePointColors.supporting, fontSize: 12)),
                     ],
                   ),

@@ -37,21 +37,3 @@ class VerifyDeviceScreen extends StatelessWidget {
         ),
       );
 }
-
-/// Route `/qr-registration`. The server issues no registration codes to scan yet.
-class QrRegistrationScreen extends StatelessWidget {
-  const QrRegistrationScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('QR Registration')),
-        body: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            const Text('QR registration is not configured. Enter the registration key instead.'),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back')),
-          ],
-        ),
-      );
-}
