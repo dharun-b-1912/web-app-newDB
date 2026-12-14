@@ -60,13 +60,16 @@ export async function handle(body: Record<string, unknown>, token: string | null
 
   if (body.action === 'roster') return ok(await roster(terminal, await inScope(), today, repo, key));
   if (body.action === 'setup') return ok(await setup(terminal, await inScope(), today, repo));
-  if (!['eligibility', 'enroll', 'revoke'].includes(body.action as string)) return fail(400, 'Unknown action');
+  if (!['unlock', 'eligibility', 'enroll', 'revoke'].includes(body.action as string)) return fail(400, 'Unknown action');
 
   if (!(await repo.claimPinAttempt(terminal.id))) return fail(423, 'Enrollment is locked after 5 wrong PINs');
   if (typeof body.adminPin !== 'string' || !(await verifyPin(body.adminPin, terminal.adminPinHash))) {
     return fail(403, 'Wrong admin PIN');
   }
   await repo.resetPinAttempts(terminal.id);
+
+  // Opens the terminal's admin tools.
+  if (body.action === 'unlock') return ok({ ok: true });
 
   const employee = (await inScope()).find((e) => e.id === body.employeeId);
   if (!employee) return fail(403, 'Employee is not assigned to this terminal');

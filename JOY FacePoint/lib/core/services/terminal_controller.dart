@@ -188,6 +188,13 @@ class TerminalController extends ChangeNotifier {
     return eligibilityFrom(await send(_deviceToken));
   }
 
+  /// Has the server check the admin PIN. Throws [RosterException] unless it accepts it.
+  Future<void> unlockAdmin(String adminPin) async {
+    final send = _send('unlock', {'adminPin': adminPin});
+    if (send == null) throw const RosterException(0, 'No server is configured');
+    if ((await send(_deviceToken))['ok'] != true) throw const RosterException(502, 'Not confirmed');
+  }
+
   SyncState get syncSummary =>
       syncState(events, online: isOnline, rosterAt: roster?.fetchedAt, offlineProblem: rosterProblem);
 

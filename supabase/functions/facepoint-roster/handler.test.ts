@@ -201,3 +201,14 @@ test('eligibility checks the PIN, scope and consent without changing anything', 
   assert.equal(listed.find((e) => e.employeeId === 'e2')!.consentWithdrawn, false);
   assert.equal(w.state.templates.length, 0);
 });
+
+test('unlock checks only the PIN, under the same five-attempt lock', async () => {
+  const w = await world();
+  const unlock = (adminPin?: string) => w.call({ action: 'unlock', adminPin });
+  assert.deepEqual((await unlock(PIN)).body, { ok: true });
+  assert.equal((await w.call({ action: 'unlock', adminPin: PIN }, 'nope')).status, 401);
+  assert.equal((await unlock()).status, 403);
+  for (let i = 0; i < 4; i++) assert.equal((await unlock('000000')).status, 403);
+  assert.equal((await unlock(PIN)).status, 423);
+  assert.equal(w.state.templates.length, 0);
+});

@@ -12,6 +12,7 @@ import 'core/services/enrollment_service.dart';
 import 'core/services/native_biometric_bridge.dart';
 import 'core/services/terminal_controller.dart';
 import 'enrollment_screen.dart' show consentNotice;
+import 'ui/admin_pin_dialog.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
@@ -377,7 +378,12 @@ class _KioskState extends State<_Kiosk> {
             breaksEnabled: preview,
             checkCamera: preview ? () async => CameraStatus.ready : checkFrontCamera,
             onStart: (action) => Navigator.of(context).pushNamed('/live-face-detection', arguments: action),
-            onAdmin: () => _push(ToolsScreen(ctrl: c)),
+            // Preview has no server, so any PIN opens it there.
+            onAdmin: () async {
+              if (await askAdminPin(context, preview ? (_) async {} : c.unlockAdmin) && mounted) {
+                _push(ToolsScreen(ctrl: c));
+              }
+            },
           );
   }
 }

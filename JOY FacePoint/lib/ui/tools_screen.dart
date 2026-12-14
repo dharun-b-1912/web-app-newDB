@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/services/terminal_controller.dart';
 import '../enrollment_screen.dart';
 
-/// Terminal tools behind the gear icon.
-// shortcut: not PIN-protected; lock it with the kiosk and admin work (Phase 7).
+/// Terminal tools. The kiosk asks for the admin PIN first; the welcome screen of an unregistered or
+/// rejected terminal cannot, since there is no accepted key to check it with.
 class ToolsScreen extends StatefulWidget {
   final TerminalController ctrl;
   const ToolsScreen({super.key, required this.ctrl});
