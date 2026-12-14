@@ -22,6 +22,7 @@ import 'ui/enrollment_review_screen.dart';
 import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
+import 'ui/identity_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/live_detection_screen.dart';
 import 'ui/liveness_screen.dart';
@@ -136,13 +137,31 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 Navigator.of(context).pushReplacementNamed('/identity-verification-progress', arguments: action);
               },
               onCancel: () {
-                _ctrl.discardLiveness();
+                _ctrl.discardVerification();
                 Navigator.of(context).popUntil((route) => route.isFirst);
               },
             );
           },
-          // Screen 19 until it is built: matches the held face, records and shows the result.
-          '/identity-verification-progress': (context) => _ScanPage(
+          '/identity-verification-progress': (context) {
+            final action =
+                ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
+            return IdentityScreen(
+              action: action.label,
+              location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+              preview: widget.preview,
+              identify: () async => _ctrl.identifyHeld(),
+              onAccepted: () =>
+                  Navigator.of(context).pushReplacementNamed('/verification-success', arguments: action),
+              onRetry: () =>
+                  Navigator.of(context).pushReplacementNamed('/live-face-detection', arguments: action),
+              onCancel: () {
+                _ctrl.discardVerification();
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            );
+          },
+          // Screen 20 until it is built: records the punch for the matched person and shows the result.
+          '/verification-success': (context) => _ScanPage(
                 ctrl: _ctrl,
                 action: ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn,
                 location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
@@ -450,7 +469,7 @@ class _ScanPageState extends State<_ScanPage> {
     try {
       result = widget.preview
           ? sample ?? previewResult(widget.action)
-          : await widget.ctrl.recordVerified(widget.action);
+          : await widget.ctrl.recordIdentified(widget.action);
     } catch (_) {
       result = ScanResult.refused(widget.action, 'The scan could not be completed. Please try again.', DateTime.now());
     }

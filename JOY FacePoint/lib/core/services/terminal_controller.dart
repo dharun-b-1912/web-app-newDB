@@ -10,6 +10,7 @@ import 'package:sqflite/sqflite.dart';
 import '../models/terminal_models.dart';
 import 'enrollment_service.dart';
 import 'face_matcher.dart';
+import 'identity_check.dart';
 import 'liveness_check.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
@@ -309,32 +310,42 @@ class TerminalController extends ChangeNotifier {
   /// Keeps a passed liveness check for the identity step. It never travels in a route argument.
   void holdLiveness(LivenessEvidence evidence) => _liveness = evidence;
 
-  void discardLiveness() => _liveness = null;
+  ({ScopedEmployeeTemplate employee, double score, LivenessEvidence live})? _identified;
 
-  /// Matches the held live face and records the punch. The check is used up either way.
-  Future<ScanResult> recordVerified(AttendanceAction action) async {
-    ScanResult refused(String reason, [Refusal kind = Refusal.other]) =>
-        ScanResult.refused(action, reason, DateTime.now(), refusal: kind);
+  /// Forgets the face and the match of an abandoned scan.
+  void discardVerification() {
+    _liveness = null;
+    _identified = null;
+  }
 
+  /// Matches the held live face. Records nothing.
+  Identification identifyHeld() {
     final live = _liveness;
     _liveness = null;
-    if (live == null || !isFresh(live, DateTime.now())) {
-      return refused('The liveness check has expired. Please scan again.');
+    final found = identify(live, rosterProblem, scopedRoster, DateTime.now());
+    final employee = found.employee;
+    _identified = employee == null ? null : (employee: employee, score: found.score, live: live!);
+    return found;
+  }
+
+  /// Records the punch for the person just identified. The match is used up either way.
+  Future<ScanResult> recordIdentified(AttendanceAction action) async {
+    ScanResult refused(String reason) => ScanResult.refused(action, reason, DateTime.now());
+
+    final held = _identified;
+    _identified = null;
+    if (held == null || !isFresh(held.live, DateTime.now())) {
+      return refused('The verification has expired. Please scan again.');
     }
     final problem = rosterProblem;
     if (problem != null) return refused(problem);
 
-    // Templates from another model version are not comparable.
-    final match = matchFace(live.embedding, scopedRoster.where((e) => e.modelVersion == live.modelVersion).toList());
-    final employee = match.employee;
-    if (employee == null) return refused(match.refusal!, Refusal.unknownFace);
-
     return _recordVerifiedEvidence(
-      candidate: employee,
+      candidate: held.employee,
       action: action,
-      similarityScore: match.score,
-      livenessScore: live.score,
-      modelVersion: live.modelVersion,
+      similarityScore: held.score,
+      livenessScore: held.live.score,
+      modelVersion: held.live.modelVersion,
       challengePrompt: 'YuNet + MiniFASNetV2 + SFace (on device)',
     );
   }
