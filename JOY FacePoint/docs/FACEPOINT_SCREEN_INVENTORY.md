@@ -34,7 +34,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 12 | Front Face Capture | approved; consent then capture, checks on the photo only, nothing uploaded |
 | 13 | Multi-Angle Face Capture | approved; left and right, head angle not measured, nothing uploaded |
 | 14 | Enrollment Review | approved; submits through facepoint-roster enroll, not run against a live server |
-| 15 | Enrollment Success | built, awaiting approval; success only after the server reports an active enrollment |
+| 15 | Enrollment Success | approved; success only after the server reports an active enrollment |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
 | 20-24, 27-29 | Results and refusals | built; breaks are preview only |
