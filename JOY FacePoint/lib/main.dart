@@ -23,6 +23,7 @@ import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/identity_screen.dart';
+import 'ui/verification_success_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/live_detection_screen.dart';
 import 'ui/liveness_screen.dart';
@@ -31,7 +32,6 @@ import 'ui/qr_scanner_screen.dart';
 import 'ui/preview_data.dart';
 import 'ui/registration_success_screen.dart';
 import 'ui/result_screen.dart';
-import 'ui/scan_screen.dart';
 import 'ui/shift_policy_screen.dart';
 import 'ui/sync_review_screen.dart';
 import 'ui/theme.dart';
@@ -160,13 +160,36 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               },
             );
           },
-          // Screen 20 until it is built: records the punch for the matched person and shows the result.
-          '/verification-success': (context) => _ScanPage(
-                ctrl: _ctrl,
-                action: ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn,
-                location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
-                preview: widget.preview,
-              ),
+          '/verification-success': (context) {
+            final action =
+                ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
+            final location = widget.preview ? previewLocation : _ctrl.config.workLocationName;
+            void show(ScanResult result) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+                  builder: (resultContext) => ResultScreen(
+                    result: result,
+                    location: location,
+                    onDone: () => Navigator.of(resultContext).pop(),
+                    onRetry: () =>
+                        Navigator.of(resultContext).pushReplacementNamed('/live-face-detection', arguments: action),
+                  ),
+                ));
+            return VerificationSuccessScreen(
+              action: action,
+              organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
+              location: location,
+              terminal: widget.preview ? previewStaff.device : _ctrl.config.serialNumber,
+              preview: widget.preview,
+              person: widget.preview ? previewPerson : _ctrl.verifiedPerson(DateTime.now()),
+              record: () async => widget.preview ? previewResult(action) : _ctrl.recordIdentified(action),
+              onRecorded: show,
+              onPreviewOffline: () => show(previewResult(action, offline: true)),
+              onRetry: () => Navigator.of(context).pushReplacementNamed('/live-face-detection', arguments: action),
+              onCancel: () {
+                _ctrl.discardVerification();
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            );
+          },
           '/device-mode-selection': (context) => DeviceModeScreen(
                 onContinue: (mode) async {
                   await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);
@@ -440,82 +463,4 @@ class _KioskState extends State<_Kiosk> {
             },
           );
   }
-}
-
-class _ScanPage extends StatefulWidget {
-  final TerminalController ctrl;
-  final AttendanceAction action;
-  final String location;
-  final bool preview;
-  const _ScanPage({required this.ctrl, required this.action, required this.location, required this.preview});
-
-  @override
-  State<_ScanPage> createState() => _ScanPageState();
-}
-
-class _ScanPageState extends State<_ScanPage> {
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.preview) _capture();
-  }
-
-  Future<void> _capture([ScanResult? sample]) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    ScanResult result;
-    try {
-      result = widget.preview
-          ? sample ?? previewResult(widget.action)
-          : await widget.ctrl.recordIdentified(widget.action);
-    } catch (_) {
-      result = ScanResult.refused(widget.action, 'The scan could not be completed. Please try again.', DateTime.now());
-    }
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-      builder: (resultContext) => ResultScreen(
-        result: result,
-        location: widget.location,
-        onDone: () => Navigator.of(resultContext).pop(),
-        onRetry: () =>
-            Navigator.of(resultContext).pushReplacementNamed('/live-face-detection', arguments: widget.action),
-      ),
-    ));
-  }
-
-  /// Preview only: open the other result screens without a camera.
-  Widget _samples() {
-    Widget chip(String label, ScanResult sample) =>
-        ActionChip(label: Text(label, style: const TextStyle(fontSize: 12)), onPressed: () => _capture(sample));
-    ScanResult refused(Refusal kind, String why) =>
-        ScanResult.refused(widget.action, why, DateTime.now(), refusal: kind);
-    return Wrap(
-      spacing: 6,
-      alignment: WrapAlignment.center,
-      children: [
-        chip('Not recognised', refused(Refusal.unknownFace, 'We could not match your face with any enrolled employee.')),
-        chip('Photo used', refused(Refusal.liveness, 'It looks like a photo or screen was used.')),
-        chip('Too dark', refused(Refusal.quality, 'Your face is not clear. Improve the lighting and try again.')),
-        chip('Offline', previewResult(widget.action, offline: true)),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-        canPop: !_busy,
-        child: ScanScreen(
-          action: widget.action,
-          camera: const ColoredBox(
-            color: Color(0xFF17406B),
-            child: Center(child: Icon(Icons.person, size: 140, color: Colors.white24)),
-          ),
-          busy: _busy,
-          onCapture: widget.preview ? () => _capture() : null,
-          extra: widget.preview ? _samples() : null,
-          onClose: () => Navigator.of(context).pop(),
-        ),
-      );
 }

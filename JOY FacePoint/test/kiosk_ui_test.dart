@@ -6,7 +6,6 @@ import 'package:joy_facepoint/core/models/terminal_models.dart';
 import 'package:joy_facepoint/core/services/camera_check.dart';
 import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
 import 'package:joy_facepoint/ui/result_screen.dart';
-import 'package:joy_facepoint/ui/scan_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
 Widget app(Widget child) => MaterialApp(theme: facePointTheme(), home: child);
@@ -162,25 +161,6 @@ void main() {
     }
   });
 
-  testWidgets('scan screen disables capture while a frame is being checked', (tester) async {
-    var captures = 0;
-    Widget scan(bool busy) => app(
-      ScanScreen(
-        action: AttendanceAction.checkIn,
-        camera: const ColoredBox(color: Colors.black),
-        busy: busy,
-        onCapture: () => captures++,
-        onClose: () {},
-      ),
-    );
-    await tester.pumpWidget(scan(false));
-    await tester.tap(find.byKey(const Key('capture')));
-    await tester.pumpWidget(scan(true));
-    await tester.tap(find.byKey(const Key('capture')), warnIfMissed: false);
-    expect(captures, 1);
-    expect(find.text('Verifying Identity...'), findsOneWidget);
-  });
-
   testWidgets('a confirmed check-in closes by itself after 5 seconds', (tester) async {
     var done = 0;
     await tester.pumpWidget(app(result(accepted, () => done++)));
@@ -241,13 +221,6 @@ void main() {
       tester.view.physicalSize = size;
       for (final screen in [
         home(problem: 'Roster is older than 7 days: connect and sync', preview: true),
-        ScanScreen(
-          action: AttendanceAction.checkIn,
-          camera: const SizedBox(),
-          busy: false,
-          onCapture: () {},
-          onClose: () {},
-        ),
         result(accepted, () {}),
       ]) {
         await tester.pumpWidget(app(screen));

@@ -9,7 +9,6 @@ import 'package:joy_facepoint/core/models/terminal_models.dart';
 import 'package:joy_facepoint/ui/preview_data.dart';
 import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
 import 'package:joy_facepoint/ui/result_screen.dart';
-import 'package:joy_facepoint/ui/scan_screen.dart';
 import 'package:joy_facepoint/ui/device_mode_screen.dart';
 import 'package:joy_facepoint/ui/qr_scanner_screen.dart';
 import 'package:joy_facepoint/core/services/qr_camera.dart';
@@ -171,16 +170,6 @@ void main() {
       '0d-qr-scanner': QrScannerScreen(
           mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),
       '1-kiosk-home': home(),
-      '2-face-scan': ScanScreen(
-        action: AttendanceAction.checkIn,
-        camera: const ColoredBox(
-          color: FacePointColors.navy2,
-          child: Icon(Icons.person, size: 200, color: Colors.white24),
-        ),
-        busy: false,
-        onCapture: () {},
-        onClose: () {},
-      ),
       '3-check-in': ResultScreen(result: previewResult(AttendanceAction.checkIn), location: previewLocation, onDone: () {}),
     };
     for (final entry in screens.entries) {

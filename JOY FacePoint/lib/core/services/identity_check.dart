@@ -32,3 +32,18 @@ Identification identify(
   }
   return (status: IdentityStatus.accepted, detail: null, employee: match.employee, score: match.score);
 }
+
+/// What the kiosk may say about the matched person before recording anything.
+typedef VerifiedPerson = ({String name, String code, String shift, String? earlier, Duration remaining});
+
+/// The latest punch this terminal holds for them today. It knows nothing of other terminals or the server.
+OfflineAttendanceEvent? lastToday(List<OfflineAttendanceEvent> events, String employeeId, DateTime now) {
+  DateTime at(OfflineAttendanceEvent e) => DateTime.parse(e.capturedAtIso).toLocal();
+  OfflineAttendanceEvent? last;
+  for (final e in events) {
+    final when = at(e);
+    if (e.employeeId != employeeId || when.year != now.year || when.month != now.month || when.day != now.day) continue;
+    if (last == null || when.isAfter(at(last))) last = e;
+  }
+  return last;
+}

@@ -1,3 +1,4 @@
+import '../core/services/identity_check.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -15,6 +16,9 @@ const previewOrganization = 'Sample Factory';
 const previewLocation = 'Main Plant, Gate 01';
 const previewShift = '09:00 AM - 06:00 PM';
 final previewNow = DateTime(2026, 5, 1, 9, 2);
+
+const VerifiedPerson previewPerson =
+    (name: 'Sample Asha', code: 'SAMPLE-101', shift: previewShift, earlier: null, remaining: Duration(seconds: 30));
 
 ScanResult previewResult(AttendanceAction action, {bool offline = false}) => ScanResult(
       action: action,

@@ -328,6 +328,24 @@ class TerminalController extends ChangeNotifier {
     return found;
   }
 
+  /// Who was just matched, or null. Reading it records nothing.
+  VerifiedPerson? verifiedPerson(DateTime now) {
+    final held = _identified;
+    if (held == null || !isFresh(held.live, now)) return null;
+    final e = held.employee;
+    final last = lastToday(events, e.employeeId, now);
+    final time = last == null ? null : DateTime.parse(last.capturedAtIso).toLocal();
+    return (
+      name: e.displayName,
+      code: e.employeeCode,
+      shift: '${e.shiftName} ${e.shiftTiming}'.trim(),
+      earlier: last == null
+          ? null
+          : '${last.action.label} at ${time!.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+      remaining: evidenceLife - now.difference(held.live.at),
+    );
+  }
+
   /// Records the punch for the person just identified. The match is used up either way.
   Future<ScanResult> recordIdentified(AttendanceAction action) async {
     ScanResult refused(String reason) => ScanResult.refused(action, reason, DateTime.now());

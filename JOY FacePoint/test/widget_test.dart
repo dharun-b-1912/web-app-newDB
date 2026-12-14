@@ -67,7 +67,7 @@ void main() {
     await tapVisible(tester, find.text('Continue (preview)'));
     await tapVisible(tester, find.text('Continue (preview)'));
     await tapVisible(tester, find.text('Continue (preview)'));
-    await tapVisible(tester, find.byTooltip('Capture'));
+    await tapVisible(tester, find.text('Continue to Check-In'));
     expect(find.text('Check-In Successful'), findsOneWidget);
     expect(find.text('Preview only: nothing was recorded'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));

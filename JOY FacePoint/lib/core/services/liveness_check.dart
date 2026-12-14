@@ -8,7 +8,9 @@ typedef LivenessEvidence = ({List<double> embedding, double score, String modelV
 
 enum LivenessState { checking, noFace, accepted, rejected, unavailable }
 
-bool isFresh(LivenessEvidence evidence, DateTime now) => now.difference(evidence.at) <= const Duration(seconds: 30);
+const evidenceLife = Duration(seconds: 30);
+
+bool isFresh(LivenessEvidence evidence, DateTime now) => now.difference(evidence.at) <= evidenceLife;
 
 class LivenessCheck {
   /// False only when the terminal's policy turns liveness off.
