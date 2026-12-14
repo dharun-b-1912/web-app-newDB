@@ -2,6 +2,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'core/models/terminal_models.dart';
 import 'core/services/terminal_controller.dart';
+import 'enrollment_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -388,6 +389,14 @@ class _DeviceHealthScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        FilledButton.icon(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => EnrollmentScreen(ctrl: ctrl)),
+          ),
+          icon: const Icon(Icons.person_add),
+          label: const Text('Enroll employee'),
+        ),
+        const SizedBox(height: 8),
         Card(
           child: SwitchListTile(
             title: const Text('Mode A — Android Kiosk Lock'),
