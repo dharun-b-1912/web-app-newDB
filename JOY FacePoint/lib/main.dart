@@ -94,6 +94,8 @@ class _KioskState extends State<_Kiosk> {
             pendingCount: c.pendingCount,
             problem: preview ? null : c.rosterProblem,
             preview: preview,
+            breaksEnabled: preview,
+            shift: preview ? previewShift : '',
             onAction: (action) => _push(_ScanPage(ctrl: c, action: action, location: location, preview: preview)),
             onAdmin: () => _push(ToolsScreen(ctrl: c)),
           );
@@ -148,13 +150,13 @@ class _ScanPageState extends State<_ScanPage> {
     super.dispose();
   }
 
-  Future<void> _capture() async {
+  Future<void> _capture([ScanResult? sample]) async {
     if (_busy) return;
     setState(() => _busy = true);
     ScanResult result;
     try {
       result = widget.preview
-          ? previewResult(widget.action)
+          ? sample ?? previewResult(widget.action)
           : await widget.ctrl.verifyCapturedFrameAndRecord(
               imageBytes: await (await _camera!.takePicture()).readAsBytes(),
               action: widget.action,
@@ -168,17 +170,52 @@ class _ScanPageState extends State<_ScanPage> {
         result: result,
         location: widget.location,
         onDone: () => Navigator.of(resultContext).pop(),
+        onRetry: () => Navigator.of(resultContext).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => _ScanPage(
+              ctrl: widget.ctrl,
+              action: widget.action,
+              location: widget.location,
+              preview: widget.preview,
+            ),
+          ),
+        ),
       ),
     ));
+  }
+
+  /// Preview only: open the other result screens without a camera.
+  Widget _samples() {
+    Widget chip(String label, ScanResult sample) =>
+        ActionChip(label: Text(label, style: const TextStyle(fontSize: 12)), onPressed: () => _capture(sample));
+    ScanResult refused(Refusal kind, String why) =>
+        ScanResult.refused(widget.action, why, DateTime.now(), refusal: kind);
+    return Wrap(
+      spacing: 6,
+      alignment: WrapAlignment.center,
+      children: [
+        chip('Not recognised', refused(Refusal.unknownFace, 'We could not match your face with any enrolled employee.')),
+        chip('Photo used', refused(Refusal.liveness, 'It looks like a photo or screen was used.')),
+        chip('Too dark', refused(Refusal.quality, 'Your face is not clear. Improve the lighting and try again.')),
+        chip('Offline', previewResult(widget.action, offline: true)),
+      ],
+    );
   }
 
   Widget _preview() {
     final size = _camera?.value.previewSize;
     if (size == null) {
-      return Center(
-        child: Text(
-          widget.preview ? 'Preview: no camera' : (_cameraFailed ? 'Camera unavailable' : 'Starting camera...'),
-          style: const TextStyle(color: Colors.white70),
+      return ColoredBox(
+        color: const Color(0xFF17406B),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Flexible(child: FittedBox(child: Icon(Icons.person, size: 180, color: Colors.white24))),
+            Text(
+              widget.preview ? 'Preview: no camera' : (_cameraFailed ? 'Camera unavailable' : 'Starting camera...'),
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ],
         ),
       );
     }
@@ -198,7 +235,8 @@ class _ScanPageState extends State<_ScanPage> {
           action: widget.action,
           camera: _preview(),
           busy: _busy,
-          onCapture: widget.preview || _camera != null ? _capture : null,
+          onCapture: widget.preview || _camera != null ? () => _capture() : null,
+          extra: widget.preview ? _samples() : null,
           onClose: () => Navigator.of(context).pop(),
         ),
       );

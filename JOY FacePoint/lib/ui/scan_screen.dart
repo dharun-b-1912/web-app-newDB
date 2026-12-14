@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../core/models/terminal_models.dart';
+import 'brand.dart';
 import 'theme.dart';
 
-/// Live scan: the camera fills the screen behind a face frame.
+/// Live scan: camera with a face frame, then the verifying view while the frame is checked.
 class ScanScreen extends StatelessWidget {
   final AttendanceAction action;
   final Widget camera;
   final bool busy;
   final VoidCallback? onCapture;
   final VoidCallback onClose;
+
+  /// Preview-mode controls; null on a real terminal.
+  final Widget? extra;
 
   const ScanScreen({
     super.key,
@@ -18,6 +22,7 @@ class ScanScreen extends StatelessWidget {
     required this.busy,
     required this.onCapture,
     required this.onClose,
+    this.extra,
   });
 
   @override
@@ -25,108 +30,163 @@ class ScanScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: FacePointColors.navy,
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: busy ? null : onClose,
-                    tooltip: 'Cancel',
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
-                  Expanded(
-                    child: Text(
-                      action.label,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white),
-                    ),
-                  ),
-                  const SizedBox(width: 48),
-                ],
-              ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              children: [
+                _header(),
+                Expanded(child: busy ? _verifying() : _camera()),
+                _bottom(),
+              ],
             ),
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  camera,
-                  Center(
-                    child: FractionallySizedBox(
-                      widthFactor: 0.66,
-                      heightFactor: 0.7,
-                      child: CustomPaint(painter: _CornersPainter(busy ? FacePointColors.cyan : FacePointColors.success)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      busy ? 'Verifying identity...' : 'Look at the camera. Only your face in the frame.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 15),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 72,
-                    width: 72,
-                    child: busy
-                        ? const Padding(
-                            key: Key('capture'),
-                            padding: EdgeInsets.all(12),
-                            child: CircularProgressIndicator(color: FacePointColors.cyan),
-                          )
-                        : IconButton.filled(
-                            key: const Key('capture'),
-                            onPressed: onCapture,
-                            tooltip: 'Capture',
-                            iconSize: 34,
-                            icon: const Icon(Icons.camera_alt),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
+
+  Widget _header() => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+        child: Row(
+          children: [
+            IconButton(
+              onPressed: busy ? null : onClose,
+              tooltip: 'Cancel',
+              icon: const Icon(Icons.close, color: Colors.white),
+            ),
+            Expanded(
+              child: Column(
+                children: [
+                  const Text('Face Verification',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+                  Text('${action.label}: position your face inside the frame',
+                      textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: Colors.white70)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 48),
+          ],
+        ),
+      );
+
+  Widget _camera() => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              camera,
+              const Center(
+                child: FractionallySizedBox(
+                  widthFactor: 0.7,
+                  heightFactor: 0.68,
+                  child: CustomPaint(painter: BracketPainter(Color(0xFF22E06B), stroke: 7)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  // The native check is one call, so no step is ticked before the result is known.
+  Widget _verifying() => LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: box.maxHeight),
+            child: const Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox.square(
+                  dimension: 150,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    alignment: Alignment.center,
+                    children: [
+                      CircularProgressIndicator(color: FacePointColors.cyan, strokeWidth: 6),
+                      Center(child: FaceMark(size: 76, color: FacePointColors.cyan)),
+                    ],
+                  ),
+                ),
+                SizedBox(height: 22),
+                Text('Verifying Identity...',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+                SizedBox(height: 14),
+                _Step('Face quality'),
+                _Step('Liveness (anti-spoof)'),
+                _Step('Matching with employee records'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _bottom() => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(
+          children: [
+            if (!busy)
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0x80102C4C),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: const Row(
+                  children: [
+                    _Tip(Icons.center_focus_weak, 'Keep face\ncentered'),
+                    _Tip(Icons.wb_sunny_outlined, 'Good\nlighting'),
+                    _Tip(Icons.person_outline, 'Only\nyour face'),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 12),
+            SizedBox.square(
+              dimension: 72,
+              child: busy
+                  ? const SizedBox(key: Key('capture'))
+                  : IconButton.filled(
+                      key: const Key('capture'),
+                      onPressed: onCapture,
+                      tooltip: 'Capture',
+                      iconSize: 34,
+                      style: IconButton.styleFrom(side: const BorderSide(color: Colors.white, width: 3)),
+                      icon: const Icon(Icons.camera_alt),
+                    ),
+            ),
+            if (extra != null && !busy) Padding(padding: const EdgeInsets.only(top: 8), child: extra),
+          ],
+        ),
+      );
 }
 
-class _CornersPainter extends CustomPainter {
-  final Color color;
-  const _CornersPainter(this.color);
+class _Step extends StatelessWidget {
+  final String label;
+  const _Step(this.label);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 5;
-    final arm = size.shortestSide * 0.18;
-    for (final (x, dx) in [(0.0, arm), (size.width, -arm)]) {
-      for (final (y, dy) in [(0.0, arm), (size.height, -arm)]) {
-        canvas.drawPath(
-          Path()
-            ..moveTo(x + dx, y)
-            ..lineTo(x, y)
-            ..lineTo(x, y + dy),
-          paint,
-        );
-      }
-    }
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 14)),
+      );
+}
+
+class _Tip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const _Tip(this.icon, this.label);
 
   @override
-  bool shouldRepaint(_CornersPainter old) => old.color != color;
+  Widget build(BuildContext context) => Expanded(
+        child: Column(
+          children: [
+            Icon(icon, color: Colors.white, size: 26),
+            const SizedBox(height: 6),
+            Text(label, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 12)),
+          ],
+        ),
+      );
 }

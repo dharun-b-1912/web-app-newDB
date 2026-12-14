@@ -216,6 +216,9 @@ class OfflineAttendanceEvent {
 }
 
 /// What one scan produced. [status] is null when nothing was recorded.
+/// Why a scan recorded nothing.
+enum Refusal { unknownFace, liveness, quality, other }
+
 class ScanResult {
   final AttendanceAction action;
   final SyncStatus? status;
@@ -224,6 +227,9 @@ class ScanResult {
   final String name;
   final String code;
   final String shift;
+  final String department;
+  final List<(String, String)> extra;
+  final Refusal refusal;
 
   const ScanResult({
     required this.action,
@@ -233,11 +239,24 @@ class ScanResult {
     this.name = '',
     this.code = '',
     this.shift = '',
+    this.department = '',
+    this.extra = const [],
+    this.refusal = Refusal.other,
   });
 
-  const ScanResult.refused(AttendanceAction action, String message, DateTime at)
-      : this(action: action, status: null, message: message, at: at);
+  const ScanResult.refused(AttendanceAction action, String message, DateTime at, {Refusal refusal = Refusal.other})
+      : this(action: action, status: null, message: message, at: at, refusal: refusal);
 
   ScanResult withStatus(SyncStatus status, String message) =>
-      ScanResult(action: action, status: status, message: message, at: at, name: name, code: code, shift: shift);
+      ScanResult(
+        action: action,
+        status: status,
+        message: message,
+        at: at,
+        name: name,
+        code: code,
+        shift: shift,
+        department: department,
+        extra: extra,
+      );
 }

@@ -35,12 +35,14 @@ final accepted = ScanResult(
 );
 
 void main() {
-  testWidgets('home shows the clock and only the actions the server supports', (tester) async {
+  testWidgets('home shows four actions and keeps breaks off until the server takes them', (tester) async {
     AttendanceAction? tapped;
     await tester.pumpWidget(app(home(onAction: (a) => tapped = a)));
     expect(find.text('09:00 AM'), findsOneWidget);
     expect(find.text('Fri, 1 May 2026'), findsOneWidget);
-    expect(find.text('Start Break'), findsNothing);
+    await tester.tap(find.text('Start Break'), warnIfMissed: false);
+    expect(tapped, isNull);
+    expect(find.text('Breaks are not available yet'), findsOneWidget);
     await tester.tap(find.text('Check-Out'));
     expect(tapped, AttendanceAction.checkOut);
   });
@@ -72,7 +74,7 @@ void main() {
     await tester.pumpWidget(scan(true));
     await tester.tap(find.byKey(const Key('capture')), warnIfMissed: false);
     expect(captures, 1);
-    expect(find.text('Verifying identity...'), findsOneWidget);
+    expect(find.text('Verifying Identity...'), findsOneWidget);
   });
 
   testWidgets('a confirmed check-in closes by itself after 5 seconds', (tester) async {
@@ -87,7 +89,7 @@ void main() {
 
   testWidgets('offline, flagged and refused results stay until dismissed', (tester) async {
     final cases = {
-      'Saved on this device': accepted.withStatus(SyncStatus.pending, 'Queued offline'),
+      'Attendance Saved (Offline)': accepted.withStatus(SyncStatus.pending, 'Queued offline'),
       'Needs HR review': accepted.withStatus(SyncStatus.flagged, 'Stored, but not linked to an employee'),
       'Not recorded': ScanResult.refused(AttendanceAction.checkIn, 'Unknown face', DateTime(2026)),
     };
@@ -98,6 +100,28 @@ void main() {
       expect(find.textContaining('Successful'), findsNothing);
       await tester.pump(const Duration(seconds: 6));
       expect(done, 0);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('each refusal has its own screen with a way to retry', (tester) async {
+    const titles = {
+      Refusal.unknownFace: 'Face Not Recognized',
+      Refusal.liveness: 'Liveness Check Failed',
+      Refusal.quality: 'Camera Quality Issue',
+      Refusal.other: 'Not recorded',
+    };
+    for (final entry in titles.entries) {
+      var retries = 0;
+      await tester.pumpWidget(app(ResultScreen(
+        result: ScanResult.refused(AttendanceAction.checkIn, 'why', DateTime(2026), refusal: entry.key),
+        location: 'Gate',
+        onDone: () {},
+        onRetry: () => retries++,
+      )));
+      expect(find.text(entry.value), findsOneWidget);
+      await tester.tap(find.text('Retry Face Scan'));
+      expect(retries, 1);
       await tester.pumpWidget(const SizedBox());
     }
   });

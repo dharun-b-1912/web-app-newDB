@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/models/terminal_models.dart';
+import 'brand.dart';
 import 'theme.dart';
 
 /// Idle screen of the factory kiosk. Holds no state: everything shown is passed in.
@@ -11,10 +12,12 @@ class KioskHomeScreen extends StatelessWidget {
   final DateTime now;
   final int todayCount;
   final int pendingCount;
+  final String shift;
 
   /// Why nobody can be matched right now; scanning is disabled while set.
   final String? problem;
   final bool preview;
+  final bool breaksEnabled;
   final void Function(AttendanceAction) onAction;
   final VoidCallback onAdmin;
 
@@ -28,107 +31,60 @@ class KioskHomeScreen extends StatelessWidget {
     required this.pendingCount,
     required this.onAction,
     required this.onAdmin,
+    this.shift = '',
     this.problem,
     this.preview = false,
+    this.breaksEnabled = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final landscape = MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
+    final screen = MediaQuery.sizeOf(context);
+    final landscape = screen.width > screen.height;
     final clock = Column(
-      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: landscape ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
         Text(clockText(now), style: const TextStyle(fontSize: 46, fontWeight: FontWeight.w800, color: Colors.white)),
         Text(dateText(now), style: const TextStyle(fontSize: 16, color: Colors.white70)),
       ],
     );
-    final scanTarget = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 148,
-          height: 148,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(32),
-            border: Border.all(color: FacePointColors.cyan, width: 3),
-            color: FacePointColors.cyan.withValues(alpha: 0.08),
-          ),
-          child: const Icon(Icons.person, size: 92, color: FacePointColors.cyan),
-        ),
-        const SizedBox(height: 16),
-        const Text(
-          'Scan your face\nfor attendance',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white),
-        ),
-      ],
-    );
-    final actions = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (problem != null) _Notice(problem!),
-        // Break buttons stay out until the server accepts break punches.
-        Row(
-          children: [
-            _action(AttendanceAction.checkIn, Icons.login, FacePointColors.success),
-            const SizedBox(width: 12),
-            _action(AttendanceAction.checkOut, Icons.logout, FacePointColors.blue),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Text(
-          'Today: $todayCount punches  •  Pending sync: $pendingCount',
-          style: const TextStyle(fontSize: 13, color: Colors.white70),
-        ),
-        const SizedBox(height: 4),
-        const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: Colors.white54)),
-      ],
-    );
 
     return Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [FacePointColors.navy2, FacePointColors.navy],
-          ),
-        ),
+      backgroundColor: FacePointColors.navy,
+      body: FactoryBackdrop(
         child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, box) => SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: box.maxHeight - 40),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: landscape ? 1100 : 480),
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  padding: const EdgeInsets.all(18),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight - 36),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _header(),
-                        if (preview)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 6),
-                            child: Text('Preview: sample data', style: TextStyle(fontSize: 12, color: FacePointColors.warning)),
-                          ),
-                        const SizedBox(height: 14),
-                        _siteBar(),
+                        Column(children: [_header(), const SizedBox(height: 14), _siteBar()]),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: landscape
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                  children: [clock, _scanTile()],
+                                )
+                              : Column(children: [clock, const SizedBox(height: 18), _scanTile()]),
+                        ),
+                        Column(
+                          children: [
+                            if (problem != null) _notice(problem!),
+                            _actions(),
+                            const SizedBox(height: 12),
+                            _footer(),
+                          ],
+                        ),
                       ],
                     ),
-                    if (landscape)
-                      Row(
-                        children: [
-                          Expanded(child: Column(children: [clock, const SizedBox(height: 24), actions])),
-                          Expanded(child: scanTarget),
-                        ],
-                      )
-                    else ...[
-                      Padding(padding: const EdgeInsets.symmetric(vertical: 20), child: clock),
-                      scanTarget,
-                      Padding(padding: const EdgeInsets.only(top: 24), child: actions),
-                    ],
-                    const SizedBox.shrink(),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -140,32 +96,35 @@ class KioskHomeScreen extends StatelessWidget {
 
   Widget _header() => Row(
         children: [
-          const Icon(Icons.center_focus_strong, color: FacePointColors.cyan, size: 36),
-          const SizedBox(width: 10),
-          const Expanded(
+          const FaceMark(size: 40, color: FacePointColors.cyan),
+          const SizedBox(width: 12),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('JOY FacePoint', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-                Text('Factory Attendance Terminal', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                const Text('JOY FacePoint',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+                const Text('Factory Attendance Terminal', style: TextStyle(fontSize: 13, color: Colors.white70)),
+                if (preview)
+                  const Text('Preview: sample data', style: TextStyle(fontSize: 11, color: FacePointColors.warning)),
               ],
             ),
           ),
           IconButton(
             onPressed: onAdmin,
             tooltip: 'Terminal tools',
-            icon: const Icon(Icons.settings, color: Colors.white),
+            style: IconButton.styleFrom(backgroundColor: Colors.white12),
+            icon: const Icon(Icons.settings_outlined, color: Colors.white),
           ),
         ],
       );
 
-  Widget _siteBar() => Container(
+  Widget _siteBar() => _glass(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(12)),
         child: Row(
           children: [
-            const Icon(Icons.location_on_outlined, size: 20, color: Colors.white70),
-            const SizedBox(width: 8),
+            const Icon(Icons.apartment, size: 22, color: Colors.white),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -175,38 +134,141 @@ class KioskHomeScreen extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(Icons.circle, size: 10, color: online ? FacePointColors.success : FacePointColors.warning),
+            Icon(Icons.circle, size: 11, color: online ? const Color(0xFF22E06B) : FacePointColors.warning),
             const SizedBox(width: 6),
             Text(online ? 'Online' : 'Offline', style: const TextStyle(color: Colors.white, fontSize: 13)),
           ],
         ),
       );
 
-  Widget _action(AttendanceAction action, IconData icon, Color color) => Expanded(
-        child: FilledButton(
-          onPressed: problem == null ? () => onAction(action) : null,
-          style: FilledButton.styleFrom(
-            backgroundColor: color,
-            disabledBackgroundColor: Colors.white12,
-            disabledForegroundColor: Colors.white38,
-            minimumSize: const Size.fromHeight(84),
+  Widget _scanTile() => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 176,
+            height: 176,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(34),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xCC1565C0), Color(0xCC0B2E57)],
+              ),
+              border: Border.all(color: const Color(0xFF4FC3FF), width: 2),
+              boxShadow: const [BoxShadow(color: Color(0x8833A8FF), blurRadius: 34, spreadRadius: 3)],
+            ),
+            child: const FaceMark(size: 104),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [Icon(icon, size: 28), const SizedBox(height: 6), Text(action.label)],
+          const SizedBox(height: 18),
+          const Text(
+            'Scan your face\nfor attendance',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 23, height: 1.25, fontWeight: FontWeight.w700, color: Colors.white),
+          ),
+        ],
+      );
+
+  Widget _actions() => Column(
+        children: [
+          Row(
+            children: [
+              _action(AttendanceAction.checkIn, 'Check-In', Icons.login, const Color(0xFF22E06B)),
+              const SizedBox(width: 8),
+              _action(AttendanceAction.checkOut, 'Check-Out', Icons.logout, const Color(0xFF4FA8FF)),
+              const SizedBox(width: 8),
+              _action(AttendanceAction.breakStart, 'Start Break', Icons.coffee, FacePointColors.warning),
+              const SizedBox(width: 8),
+              _action(AttendanceAction.breakEnd, 'End Break', Icons.coffee_outlined, const Color(0xFFB794F6)),
+            ],
+          ),
+          if (!breaksEnabled)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('Breaks are not available yet', style: TextStyle(fontSize: 11, color: Colors.white54)),
+            ),
+        ],
+      );
+
+  Widget _action(AttendanceAction action, String label, IconData icon, Color color) {
+    final isBreak = action == AttendanceAction.breakStart || action == AttendanceAction.breakEnd;
+    final enabled = problem == null && (!isBreak || breaksEnabled);
+    return Expanded(
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.4,
+          child: Material(
+            color: const Color(0x991B3A5E),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: Color(0x554FA8FF)),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: enabled ? () => onAction(action) : null,
+              child: SizedBox(
+                height: 82,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 28, color: color),
+                    const SizedBox(height: 8),
+                    FittedBox(
+                      child: Text(label,
+                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _footer() => Column(
+        children: [
+          _glass(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              children: [
+                const Icon(Icons.info, size: 18, color: FacePointColors.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    [
+                      if (shift.isNotEmpty) 'Shift: $shift',
+                      'Today: $todayCount punches',
+                      'Pending sync: $pendingCount',
+                    ].join('  |  '),
+                    style: const TextStyle(fontSize: 12, color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: Colors.white54)),
+        ],
       );
-}
 
-class _Notice extends StatelessWidget {
-  final String text;
-  const _Notice(this.text);
-
-  @override
-  Widget build(BuildContext context) => Container(
+  Widget _glass({required Widget child, required EdgeInsets padding}) => Container(
         width: double.infinity,
-        margin: const EdgeInsets.only(bottom: 12),
+        padding: padding,
+        decoration: BoxDecoration(
+          color: const Color(0x80102C4C),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white12),
+        ),
+        child: child,
+      );
+
+  Widget _notice(String text) => Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: FacePointColors.warning, borderRadius: BorderRadius.circular(12)),
         child: Text(text, style: const TextStyle(color: FacePointColors.text, fontWeight: FontWeight.w600)),

@@ -176,7 +176,8 @@ class TerminalController extends ChangeNotifier {
     required Uint8List imageBytes,
     required AttendanceAction action,
   }) async {
-    ScanResult refused(String reason) => ScanResult.refused(action, reason, DateTime.now());
+    ScanResult refused(String reason, [Refusal kind = Refusal.other]) =>
+        ScanResult.refused(action, reason, DateTime.now(), refusal: kind);
 
     final problem = rosterProblem;
     if (problem != null) return refused(problem);
@@ -189,16 +190,16 @@ class TerminalController extends ChangeNotifier {
     final modelVersion = (eval['modelVersion'] as String?) ?? '';
 
     if (!qualityOk || faceCount != 1 || embedding.isEmpty) {
-      return refused((eval['error'] as String?) ?? 'Exactly one face must be in the frame');
+      return refused((eval['error'] as String?) ?? 'Exactly one face must be in the frame', Refusal.quality);
     }
     if (config.livenessRequired && livenessScore < config.livenessThreshold) {
-      return refused('Liveness check failed. Look at the camera with your real face.');
+      return refused('Liveness check failed. Look at the camera with your real face.', Refusal.liveness);
     }
 
     // Templates from another model version are not comparable.
     final match = matchFace(embedding, scopedRoster.where((e) => e.modelVersion == modelVersion).toList());
     final employee = match.employee;
-    if (employee == null) return refused(match.refusal!);
+    if (employee == null) return refused(match.refusal!, Refusal.unknownFace);
 
     return _recordVerifiedEvidence(
       candidate: employee,

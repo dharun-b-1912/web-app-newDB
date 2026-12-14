@@ -3,14 +3,27 @@ import '../core/models/terminal_models.dart';
 
 const previewOrganization = 'Sample Factory';
 const previewLocation = 'Main Plant, Gate 01';
+const previewShift = '09:00 AM - 06:00 PM';
 final previewNow = DateTime(2026, 5, 1, 9, 2);
 
-ScanResult previewResult(AttendanceAction action) => ScanResult(
+ScanResult previewResult(AttendanceAction action, {bool offline = false}) => ScanResult(
       action: action,
-      status: SyncStatus.synced,
+      status: offline ? SyncStatus.pending : SyncStatus.synced,
       message: 'Preview only: nothing was recorded',
-      at: previewNow,
+      at: switch (action) {
+        AttendanceAction.checkIn => previewNow,
+        AttendanceAction.checkOut => DateTime(2026, 5, 1, 18, 8),
+        AttendanceAction.breakStart => DateTime(2026, 5, 1, 11),
+        AttendanceAction.breakEnd => DateTime(2026, 5, 1, 11, 30),
+      },
       name: 'Ramesh Kumar',
       code: 'EMP10234',
-      shift: '09:00 AM - 06:00 PM',
+      department: 'Production - Line A',
+      shift: action == AttendanceAction.checkIn ? previewShift : '',
+      extra: switch (action) {
+        AttendanceAction.checkIn => const [],
+        AttendanceAction.checkOut => const [('Total work', '09 hrs 06 mins')],
+        AttendanceAction.breakStart => const [('Break type', 'Lunch break')],
+        AttendanceAction.breakEnd => const [('Break duration', '30 minutes')],
+      },
     );

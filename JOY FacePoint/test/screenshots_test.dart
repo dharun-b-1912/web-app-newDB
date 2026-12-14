@@ -41,6 +41,8 @@ void main() {
           todayCount: 128,
           pendingCount: 0,
           preview: true,
+          breaksEnabled: true,
+          shift: previewShift,
           onAction: (_) {},
           onAdmin: () {},
         );
