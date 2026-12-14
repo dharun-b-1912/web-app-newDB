@@ -214,3 +214,30 @@ class OfflineAttendanceEvent {
     );
   }
 }
+
+/// What one scan produced. [status] is null when nothing was recorded.
+class ScanResult {
+  final AttendanceAction action;
+  final SyncStatus? status;
+  final String message;
+  final DateTime at;
+  final String name;
+  final String code;
+  final String shift;
+
+  const ScanResult({
+    required this.action,
+    required this.status,
+    required this.message,
+    required this.at,
+    this.name = '',
+    this.code = '',
+    this.shift = '',
+  });
+
+  const ScanResult.refused(AttendanceAction action, String message, DateTime at)
+      : this(action: action, status: null, message: message, at: at);
+
+  ScanResult withStatus(SyncStatus status, String message) =>
+      ScanResult(action: action, status: status, message: message, at: at, name: name, code: code, shift: shift);
+}

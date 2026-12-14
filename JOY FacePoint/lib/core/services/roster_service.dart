@@ -59,6 +59,7 @@ class RosterService {
   final String anonKey;
   final String deviceToken;
   String? lastError;
+  bool rejected = false;
 
   RosterService(
     this.client, {
@@ -104,10 +105,14 @@ class RosterService {
       final roster = Roster.fromJson(json, now);
       final plain = utf8.encode(jsonEncode({'fetchedAt': now.toIso8601String(), 'roster': json}));
       await cache.writeAsBytes(await seal(plain), flush: true);
+      rejected = false;
       return roster;
     } on RosterException catch (e) {
       lastError = e.message;
-      if (e.status == 401) await _drop();
+      if (e.status == 401) {
+        rejected = true;
+        await _drop();
+      }
     } catch (_) {
       lastError = 'The roster could not be saved';
     }

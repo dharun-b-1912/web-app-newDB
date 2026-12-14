@@ -42,6 +42,13 @@ void main() {
     expect(rosterExpired(t, t.subtract(const Duration(hours: 1))), isTrue);
   });
 
+  test('winding the clock back is noticed even after the fetch time', () {
+    final seen = DateTime.utc(2026, 1, 15);
+    final fetched = DateTime.utc(2026, 1, 10);
+    expect(rosterExpired(fetched, DateTime.utc(2026, 1, 12), seen), isTrue);
+    expect(rosterExpired(fetched, seen.subtract(const Duration(minutes: 2)), seen), isFalse);
+  });
+
   test('templates survive a JSON round trip', () {
     final back = ScopedEmployeeTemplate.fromJson(emp('a', [v(10)]).toJson());
     expect(back.employeeId, 'a');

@@ -11,10 +11,11 @@ void main() {
   });
 
   test('only a stored, linked punch counts as synced', () {
-    expect(syncOutcome(201, {'status': 'SUCCESS', 'employee_id': 'e1'}).status, SyncStatus.synced);
-    expect(syncOutcome(201, {'status': 'SUCCESS', 'employee_id': null}).status, SyncStatus.flagged);
-    expect(syncOutcome(200, {'status': 'DEDUPLICATED'}).status, SyncStatus.flagged);
-    expect(syncOutcome(500, {}).status, SyncStatus.pending);
-    expect(syncOutcome(200, {}).status, SyncStatus.pending);
+    expect(syncOutcome(201, {'status': 'SUCCESS', 'employee_id': 'e1'}, 'e1').status, SyncStatus.synced);
+    expect(syncOutcome(201, {'status': 'SUCCESS', 'employee_id': null}, 'e1').status, SyncStatus.flagged);
+    expect(syncOutcome(200, {'status': 'DEDUPLICATED'}, 'e1').status, SyncStatus.flagged);
+    expect(syncOutcome(500, {}, 'e1').status, SyncStatus.pending);
+    expect(syncOutcome(200, {}, 'e1').status, SyncStatus.pending);
+    expect(syncOutcome(201, {'status': 'SUCCESS', 'employee_id': 'e2'}, 'e1').status, SyncStatus.flagged);
   });
 }

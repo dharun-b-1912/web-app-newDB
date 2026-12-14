@@ -1,6 +1,5 @@
 // Sample data for preview mode and screenshots only. Production screens never read this file.
 import '../core/models/terminal_models.dart';
-import 'result_screen.dart';
 
 const previewOrganization = 'Sample Factory';
 const previewLocation = 'Main Plant, Gate 01';

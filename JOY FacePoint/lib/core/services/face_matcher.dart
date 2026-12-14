@@ -41,8 +41,10 @@ MatchResult matchFace(List<double> probe, List<ScopedEmployeeTemplate> pool) {
   return (employee: best, score: bestScore, refusal: null);
 }
 
-/// A negative age means the clock was moved back, so the roster cannot be trusted.
-bool rosterExpired(DateTime fetchedAt, DateTime now) {
+/// Expired when too old, or when the clock is behind a time this terminal has already seen.
+bool rosterExpired(DateTime fetchedAt, DateTime now, [DateTime? lastSeen]) {
+  // Five minutes of slack for ordinary network time corrections.
+  if (lastSeen != null && now.isBefore(lastSeen.subtract(const Duration(minutes: 5)))) return true;
   final age = now.difference(fetchedAt);
   return age.isNegative || age > rosterMaxAge;
 }

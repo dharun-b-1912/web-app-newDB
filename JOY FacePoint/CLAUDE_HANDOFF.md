@@ -25,13 +25,19 @@
   - `flutter test`: `All tests passed!` (1/1)
   - `flutter build apk --debug`: `Built build\app\outputs\flutter-apk\app-debug.apk` (exit code 0)
 
-## 3. Next Steps to Execute
-1. **Real 128-D SFace Enrollment & Scoped Template Sync:**
-   - Replace the 8-element prototype embeddings in `TerminalController.scopedRoster` with real 128-D SFace enrollment (front/left/right angles, duplicate identity check, encrypted local storage) synced from JOY PeopleHR for the assigned terminal.
-2. **Physical Android Hardware & Tensor Verification:**
-   - Run on an Android device and verify YuNet output tensor decoding, MiniFASNetV2 class index (`0=spoof` vs `1=real`), and SFace `112x112` alignment/normalization.
-   - Run a consenting-employee pilot measuring FAR, FRR, APCER, BPCER, latency, and low-light accuracy; benchmark SFace against a commercially licensed MobileFaceNet or AdaFace candidate.
-3. **Geofence, Clock-Drift & Device-Owner Kiosk Hardening:**
-   - Add GPS geofence + Wi-Fi BSSID / BLE / NFC location evidence, server-time offset / clock-drift flagging, and Android Enterprise device-owner kiosk provisioning.
-4. **Live Supabase Reconciliation:**
-   - Supply `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `FACEPOINT_DEVICE_TOKEN` via `--dart-define` and validate online + offline-to-online punch ingestion with `biometric-punch-ingestion`.
+## 3. State on 2026-12-14 (branch feat/facepoint-enrollment)
+Sections 2 above describe the earlier prototype. Current design and status: `docs/`.
+
+Before a pilot, in order:
+1. Run the live schema query in `docs/superpowers/notes/live-schema.md`.
+2. On a physical Android phone: detection, alignment, match scores, photo/screen spoof.
+3. With explicit approval: apply migration `20261214_203`, set the `FACEPOINT_TEMPLATE_KEY` secret, deploy `facepoint-roster`.
+4. Register each terminal: set `FACEPOINT_ADMIN_PIN`, run `node scripts/provision-terminal.mjs`, apply the SQL,
+   then type the printed key on the device (gear, Health, Terminal key). Build with only
+   `--dart-define=SUPABASE_URL=...` and `SUPABASE_ANON_KEY=...`; the terminal key is never built in.
+
+Unlock enrollment after 5 wrong PINs:
+`UPDATE public.facepoint_terminals SET failed_pin_count = 0 WHERE id = '<terminal id>';`
+Revoke a terminal: `UPDATE public.facepoint_terminals SET revoked_at = now() WHERE id = '<terminal id>';`
+
+See the screens without a backend: `flutter run --dart-define=FACEPOINT_PREVIEW=true`.

@@ -122,6 +122,16 @@ class OfflineQueueService {
     return rows.map(OfflineAttendanceEvent.fromDbMap).toList();
   }
 
+  Future<bool> isPending(String eventId) async {
+    final db = await _getDb();
+    final rows = await db.query(
+      _table,
+      where: 'event_id = ? AND sync_status = ?',
+      whereArgs: [eventId, SyncStatus.pending.code],
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<void> setResult(String eventId, SyncStatus status, String note) async {
     final db = await _getDb();
     await db.update(

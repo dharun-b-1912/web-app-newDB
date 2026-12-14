@@ -4,7 +4,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { checkRateLimit } from '../_shared/rateLimiter.ts';
 import { handle, type Repo } from './handler.ts';
-import { importKey } from './logic.ts';
+import { importKey, isActive } from './logic.ts';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -57,10 +57,10 @@ function supabaseRepo(db: any): Repo {
     },
     async assignedEmployees(organizationId, workLocationId, date) {
       const rows = await all((from, to) => db.from('employee_work_location_assignments')
-        .select('effective_from, effective_to, employees(id, organization_id, employee_code, display_name, first_name, last_name)')
+        .select('effective_from, effective_to, employees(id, organization_id, employment_status, employee_code, display_name, first_name, last_name)')
         .eq('work_location_id', workLocationId).eq('is_active', true).order('employee_id').range(from, to));
       return rows
-        .filter((r) => r.employees && String(r.employees.organization_id) === organizationId &&
+        .filter((r) => r.employees && String(r.employees.organization_id) === organizationId && isActive(r.employees.employment_status) &&
           r.effective_from <= date && (!r.effective_to || r.effective_to >= date))
         .map((r) => ({
           id: r.employees.id,

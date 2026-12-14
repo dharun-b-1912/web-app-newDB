@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/terminal_models.dart';
 import 'face_matcher.dart';
@@ -12,11 +13,22 @@ import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
 import 'punch_payload.dart';
 import 'roster_service.dart';
+import 'sync_loop.dart';
+import 'token_store.dart';
 
 class TerminalController extends ChangeNotifier {
   static const String _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
-  static const String _deviceToken = String.fromEnvironment('FACEPOINT_DEVICE_TOKEN');
+  static const _seenKey = 'facepoint_last_seen';
+
+  String _deviceToken = '';
+  DateTime? _lastSeen;
+  TokenStore? _tokens;
+  late final SyncLoop _loop = SyncLoop(_syncNow);
+  final Serial _sends = Serial();
+
+  /// The server rejected the terminal key, or none was entered.
+  bool get needsKey => _deviceToken.isEmpty || _rosterService?.rejected == true;
 
   final OfflineQueueService _queue = OfflineQueueService();
   StreamSubscription<List<ConnectivityResult>>? _connSub;
@@ -46,16 +58,26 @@ class TerminalController extends ChangeNotifier {
       final wasOnline = isOnline;
       isOnline = !results.contains(ConnectivityResult.none);
       notifyListeners();
-      if (isOnline && !wasOnline) await syncPendingQueue();
+      if (isOnline && !wasOnline) await _loop.run();
     });
     notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    _lastSeen = DateTime.tryParse(prefs.getString(_seenKey) ?? '');
+    _tokens = TokenStore(
+      File(p.join(await getDatabasesPath(), 'facepoint_token.bin')),
+      seal: NativeBiometricBridge.seal,
+      open: NativeBiometricBridge.open,
+    );
+    _deviceToken = await _tokens!.read();
     await _openRoster();
+    _loop.start();
   }
 
   Future<void> _openRoster() async {
     if (!hasCloudCredentials) {
+      _rosterService = null;
       statusBanner = 'Terminal is not credentialed';
-      notifyListeners();
+      _apply(null);
       return;
     }
     final service = _rosterService = RosterService(
@@ -68,13 +90,30 @@ class TerminalController extends ChangeNotifier {
       deviceToken: _deviceToken,
     );
     _apply(await service.load());
-    if (isOnline) await refreshRoster();
+  }
+
+  Future<void> setDeviceKey(String key) async {
+    await _tokens?.write(key);
+    _deviceToken = await _tokens?.read() ?? '';
+    await _openRoster();
+    await _loop.run();
+  }
+
+  void _seen(DateTime now) {
+    if (_lastSeen != null && !now.isAfter(_lastSeen!)) return;
+    _lastSeen = now;
+    SharedPreferences.getInstance().then((prefs) => prefs.setString(_seenKey, now.toIso8601String()));
   }
 
   Future<void> refreshRoster() async {
     final service = _rosterService;
     if (service == null) return;
     final fresh = await service.refresh();
+    // A fresh roster was fetched with a working server, so trust the clock as it is now.
+    if (fresh != null) {
+      _lastSeen = null;
+      _seen(fresh.fetchedAt);
+    }
     // On failure fall back to the cache; a rejected token has already deleted it.
     _apply(fresh ?? await service.load());
     if (fresh == null) {
@@ -111,7 +150,10 @@ class TerminalController extends ChangeNotifier {
     if (!hasCloudCredentials) return 'Terminal is not credentialed';
     final current = roster;
     if (current == null) return 'No roster yet: connect to the internet and sync';
-    if (rosterExpired(current.fetchedAt, DateTime.now().toUtc())) {
+    final now = DateTime.now().toUtc();
+    final expired = rosterExpired(current.fetchedAt, now, _lastSeen);
+    _seen(now);
+    if (expired) {
       return 'Roster is older than 7 days: connect and sync';
     }
     return null;
@@ -129,59 +171,46 @@ class TerminalController extends ChangeNotifier {
   bool get hasCloudCredentials =>
       _supabaseUrl.isNotEmpty && _supabaseAnonKey.isNotEmpty && _deviceToken.isNotEmpty;
 
-  Future<void> verifyCapturedFrameAndRecord({
+  /// Verifies one camera frame and, if it is a known live face, records the punch.
+  Future<ScanResult> verifyCapturedFrameAndRecord({
     required Uint8List imageBytes,
     required AttendanceAction action,
   }) async {
+    ScanResult refused(String reason) => ScanResult.refused(action, reason, DateTime.now());
+
     final problem = rosterProblem;
-    if (problem != null) {
-      statusBanner = problem;
-      notifyListeners();
-      return;
-    }
+    if (problem != null) return refused(problem);
 
     final eval = await NativeBiometricBridge.evaluateFrame(imageBytes);
     final faceCount = (eval['faceCount'] as int?) ?? 0;
     final qualityOk = (eval['qualityOk'] as bool?) ?? false;
     final livenessScore = (eval['livenessScore'] as num?)?.toDouble() ?? 0.0;
-    final embedding = (eval['embedding'] as List?)
-            ?.map((e) => (e as num).toDouble())
-            .toList() ??
-        const <double>[];
-    final modelVersion = (eval['modelVersion'] as String?) ?? 'yunet2023mar+sface2021dec+minifasnetv2';
+    final embedding = (eval['embedding'] as List?)?.map((e) => (e as num).toDouble()).toList() ?? const <double>[];
+    final modelVersion = (eval['modelVersion'] as String?) ?? '';
 
     if (!qualityOk || faceCount != 1 || embedding.isEmpty) {
-      statusBanner = (eval['error'] as String?) ?? 'Face frame rejected (faceCount=$faceCount)';
-      notifyListeners();
-      return;
+      return refused((eval['error'] as String?) ?? 'Exactly one face must be in the frame');
     }
-
     if (config.livenessRequired && livenessScore < config.livenessThreshold) {
-      statusBanner = 'Liveness check failed (score=${livenessScore.toStringAsFixed(2)})';
-      notifyListeners();
-      return;
+      return refused('Liveness check failed. Look at the camera with your real face.');
     }
 
     // Templates from another model version are not comparable.
     final match = matchFace(embedding, scopedRoster.where((e) => e.modelVersion == modelVersion).toList());
     final employee = match.employee;
-    if (employee == null) {
-      statusBanner = match.refusal;
-      notifyListeners();
-      return;
-    }
+    if (employee == null) return refused(match.refusal!);
 
-    await _recordVerifiedEvidence(
+    return _recordVerifiedEvidence(
       candidate: employee,
       action: action,
       similarityScore: match.score,
       livenessScore: livenessScore,
       modelVersion: modelVersion,
-      challengePrompt: 'YuNet + MiniFASNetV2 + SFace (Live Frame)',
+      challengePrompt: 'YuNet + MiniFASNetV2 + SFace (live frame)',
     );
   }
 
-  Future<void> _recordVerifiedEvidence({
+  Future<ScanResult> _recordVerifiedEvidence({
     required ScopedEmployeeTemplate candidate,
     required AttendanceAction action,
     required double similarityScore,
@@ -210,18 +239,28 @@ class TerminalController extends ChangeNotifier {
       action: action,
       isOnline: isOnline,
     );
-    var note = 'Queued offline';
+    var note = 'Offline: will sync when the network is back';
     if (isOnline) note = await _sendAndStore(queued);
     events = await _queue.listAllEvents();
-    statusBanner = '${action.label} for ${candidate.employeeCode}: $note';
     notifyListeners();
+    return ScanResult(
+      action: action,
+      status: events.firstWhere((e) => e.eventId == queued.eventId).syncStatus,
+      message: note,
+      at: DateTime.parse(queued.capturedAtIso).toLocal(),
+      name: candidate.displayName,
+      code: candidate.employeeCode,
+      shift: candidate.shiftTiming.isEmpty ? candidate.shiftName : '${candidate.shiftName} ${candidate.shiftTiming}',
+    );
   }
 
-  Future<String> _sendAndStore(OfflineAttendanceEvent ev) async {
-    final result = await _pushEventToSupabase(ev);
-    await _queue.setResult(ev.eventId, result.status, result.note);
-    return result.note;
-  }
+  // One send at a time, and never for a row another pass has already settled.
+  Future<String> _sendAndStore(OfflineAttendanceEvent ev) => _sends.run(() async {
+        if (!await _queue.isPending(ev.eventId)) return 'Already sent';
+        final result = await _pushEventToSupabase(ev);
+        await _queue.setResult(ev.eventId, result.status, result.note);
+        return result.note;
+      });
 
   Future<({SyncStatus status, String note})> _pushEventToSupabase(OfflineAttendanceEvent ev) async {
     final direction = punchDirection(ev.action);
@@ -257,13 +296,15 @@ class TerminalController extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 12));
       final decoded = jsonDecode(response.body);
-      return syncOutcome(response.statusCode, decoded is Map<String, dynamic> ? decoded : const {});
+      return syncOutcome(response.statusCode, decoded is Map<String, dynamic> ? decoded : const {}, ev.employeeId);
     } catch (_) {
       return (status: SyncStatus.pending, note: 'Could not reach the server');
     }
   }
 
-  Future<void> syncPendingQueue() async {
+  Future<void> syncPendingQueue() => _loop.run();
+
+  Future<void> _syncNow() async {
     if (!isOnline) {
       statusBanner = 'Device is offline: pending records stay in the local queue';
       notifyListeners();
@@ -285,6 +326,7 @@ class TerminalController extends ChangeNotifier {
   @override
   void dispose() {
     _connSub?.cancel();
+    _loop.stop();
     super.dispose();
   }
 }

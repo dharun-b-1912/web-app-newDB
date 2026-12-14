@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { handle, type Repo, type Terminal } from './handler.ts';
-import { hashPin, importKey, sha256Hex } from './logic.ts';
+import { hashPin, importKey, isActive, sha256Hex } from './logic.ts';
 
 const key = await importKey(Buffer.alloc(32, 7).toString('base64'));
 const TOKEN = 'terminal-token';
@@ -132,4 +132,19 @@ test('enrolling twice leaves one active, unreadable row', async () => {
   const active = w.state.templates.filter((t) => !t.revoked);
   assert.equal(active.length, 1);
   assert.throws(() => JSON.parse(active[0].embeddingsEncrypted));
+});
+
+test('only current employees count as active', () => {
+  for (const s of ['Active', 'ACTIVE', 'Probation', null]) assert.equal(isActive(s), true);
+  for (const s of ['TERMINATED', 'Terminated', 'EXITED', 'Inactive', 'RESIGNED']) assert.equal(isActive(s), false);
+});
+
+test('a PIN shared with another employee is never used for punches', async () => {
+  const w = await world();
+  w.state.pins.push({ pin: '17', employeeId: 'e1' }, { pin: '17', employeeId: 'other' });
+  assert.equal((await w.enroll('e1', 0)).status, 409);
+  w.state.pins.push({ pin: '23', employeeId: 'e1' });
+  assert.equal((await w.enroll('e1', 0)).body.punchPin, '23');
+  const r = await w.call({ action: 'roster' });
+  assert.equal((r.body.employees as { punchPin: string }[])[0].punchPin, '23');
 });

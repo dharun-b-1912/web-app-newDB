@@ -85,8 +85,11 @@ export async function handle(body: Record<string, unknown>, token: string | null
   }
 
   const pins = await repo.punchPins(terminal.organizationId);
-  let punchPin = pins.find((p) => p.employeeId === employee.id)?.pin;
+  let punchPin = ownPin(pins, employee.id);
   if (!punchPin) {
+    if (pins.some((p) => p.employeeId === employee.id)) {
+      return fail(409, 'The punch PIN of this employee is shared with someone else');
+    }
     if (pins.some((p) => p.pin === employee.code)) return fail(409, `Punch PIN ${employee.code} is held by someone else`);
     punchPin = employee.code;
     await repo.addPunchPin(terminal, punchPin, employee);
@@ -101,6 +104,12 @@ export async function handle(body: Record<string, unknown>, token: string | null
     terminalId: terminal.id,
   });
   return ok({ ok: true, punchPin });
+}
+
+/** A PIN of this employee that nobody else holds: the punch function looks PINs up organization-wide. */
+function ownPin(pins: { pin: string; employeeId: string | null }[], employeeId: string): string | undefined {
+  return pins.find((p) => p.employeeId === employeeId &&
+    !pins.some((other) => other.pin === p.pin && other.employeeId !== employeeId))?.pin;
 }
 
 async function roster(terminal: Terminal, staff: Employee[], today: string, repo: Repo, key: CryptoKey) {
@@ -121,7 +130,7 @@ async function roster(terminal: Terminal, staff: Employee[], today: string, repo
       employeeId: e.id,
       employeeCode: e.code,
       displayName: e.name,
-      punchPin: pins.find((p) => p.employeeId === e.id)?.pin ?? e.code,
+      punchPin: ownPin(pins, e.id) ?? e.code,
       shiftName: shifts[e.id]?.name ?? 'Not rostered',
       shiftTiming: shifts[e.id]?.timing ?? '',
       modelVersion: templates.get(e.id)!.modelVersion,

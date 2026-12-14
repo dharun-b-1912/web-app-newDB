@@ -47,6 +47,12 @@ export function cosine(a: number[], b: number[]): number {
   return denom > 0 ? dot / denom : 0;
 }
 
+const LEFT = ['TERMINATED', 'EXITED', 'INACTIVE', 'RESIGNED'];
+
+export function isActive(employmentStatus: string | null | undefined): boolean {
+  return !LEFT.includes((employmentStatus ?? '').toUpperCase());
+}
+
 /** Exactly three L2-normalised 128-D vectors. */
 export function isTemplateSet(value: unknown): value is number[][] {
   return Array.isArray(value) && value.length === 3 && value.every((v) =>
