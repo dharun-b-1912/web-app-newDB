@@ -25,27 +25,70 @@ class FacePointTransitions extends PageTransitionsBuilder {
   }
 }
 
-/// Fades and lifts a card into place, later for a higher [index].
+/// Fades and lifts content into place once, when it first appears.
 class Entrance extends StatelessWidget {
   final int index;
+  final Duration? delay;
+  final Duration duration;
+  final double offsetY;
+  final double scaleFrom;
   final Widget child;
-  const Entrance({super.key, required this.index, required this.child});
+  const Entrance({
+    super.key,
+    this.index = 0,
+    this.delay,
+    this.duration = const Duration(milliseconds: 300),
+    this.offsetY = 14,
+    this.scaleFrom = 1,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
     if (reducedMotion(context)) return child;
-    final total = 300 + index * 70;
+    final wait = delay ?? Duration(milliseconds: index * 70);
+    final total = wait + duration;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: total),
-      curve: Interval(index * 70 / total, 1, curve: Curves.easeOut),
+      duration: total,
+      curve: Interval(wait.inMicroseconds / total.inMicroseconds, 1, curve: Curves.easeOutCubic),
       child: child,
       builder: (context, t, child) => Opacity(
         opacity: t,
-        child: Transform.translate(offset: Offset(0, 14 * (1 - t)), child: child),
+        child: Transform.translate(
+          offset: Offset(0, offsetY * (1 - t)),
+          child: Transform.scale(scale: scaleFrom + (1 - scaleFrom) * t, child: child),
+        ),
       ),
     );
   }
+}
+
+/// Shrinks its child slightly while a finger is on it.
+class PressScale extends StatefulWidget {
+  final Widget child;
+  const PressScale({super.key, required this.child});
+
+  @override
+  State<PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<PressScale> {
+  bool _down = false;
+
+  void _set(bool down) => setState(() => _down = down);
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        onPointerDown: (_) => _set(true),
+        onPointerUp: (_) => _set(false),
+        onPointerCancel: (_) => _set(false),
+        child: AnimatedScale(
+          scale: _down && !reducedMotion(context) ? 0.97 : 1,
+          duration: const Duration(milliseconds: 100),
+          child: widget.child,
+        ),
+      );
 }
 
 /// Slow breathing value (0 to 1 and back) for idle scan frames.

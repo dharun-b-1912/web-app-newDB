@@ -50,7 +50,15 @@ void main() {
           onAdmin: () {},
         );
     final screens = <String, Widget>{
-      '0-welcome': WelcomeScreen(preview: true, onGetStarted: () {}),
+      '0-welcome': WelcomeScreen(
+        status: DeviceStatus.notRegistered,
+        online: true,
+        preview: true,
+        version: '0.1.0',
+        onStartSetup: () async {},
+        onVerifyDevice: () async {},
+        onSettings: () {},
+      ),
       '1-kiosk-home': home(),
       '2-face-scan': ScanScreen(
         action: AttendanceAction.checkIn,

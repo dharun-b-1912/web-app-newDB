@@ -25,6 +25,10 @@ class TerminalController extends ChangeNotifier {
 
   /// False until the stored terminal key has been looked for.
   bool loaded = false;
+
+  /// Startup did not finish, so the registration could not be checked.
+  bool startFailed = false;
+  bool get keyRejected => _rosterService?.rejected == true;
   bool get hasKey => _deviceToken.isNotEmpty;
   DateTime? _lastSeen;
   TokenStore? _tokens;
@@ -54,7 +58,12 @@ class TerminalController extends ChangeNotifier {
   Future<void> initialize() async {
     try {
       // A platform call that never answers must not strand the welcome screen.
-      await _start().timeout(const Duration(seconds: 10), onTimeout: () {});
+      await _start().timeout(const Duration(seconds: 10), onTimeout: () {
+        startFailed = true;
+      });
+    } catch (_) {
+      startFailed = true;
+      rethrow;
     } finally {
       // Even a failed start must leave the welcome screen usable.
       loaded = true;

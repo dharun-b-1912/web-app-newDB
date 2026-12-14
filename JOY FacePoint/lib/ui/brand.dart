@@ -55,14 +55,16 @@ class FaceMark extends StatelessWidget {
 // shortcut: illustration, not a photo; swap in a licensed factory photo when there is one.
 class FactoryBackdrop extends StatelessWidget {
   final Widget child;
-  const FactoryBackdrop({super.key, required this.child});
+  final bool lamps;
+  const FactoryBackdrop({super.key, required this.child, this.lamps = true});
 
   @override
-  Widget build(BuildContext context) => CustomPaint(painter: const _FactoryPainter(), child: child);
+  Widget build(BuildContext context) => CustomPaint(painter: _FactoryPainter(lamps), child: child);
 }
 
 class _FactoryPainter extends CustomPainter {
-  const _FactoryPainter();
+  final bool lamps;
+  const _FactoryPainter(this.lamps);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -95,7 +97,7 @@ class _FactoryPainter extends CustomPainter {
       canvas.drawLine(Offset(x - 12, eave), Offset(x - 12, h * 0.68), beam);
     }
 
-    for (var x = w * 0.14; x < w; x += w * 0.24) {
+    for (var x = w * 0.14; lamps && x < w; x += w * 0.24) {
       final lamp = Offset(x, roof + 8);
       canvas.drawCircle(
         lamp,

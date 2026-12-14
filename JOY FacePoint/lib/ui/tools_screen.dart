@@ -44,15 +44,15 @@ class _ToolsScreenState extends State<ToolsScreen> {
   }
 }
 
-class _KeyEntry extends StatefulWidget {
+class KeyEntry extends StatefulWidget {
   final TerminalController ctrl;
-  const _KeyEntry({required this.ctrl});
+  const KeyEntry({super.key, required this.ctrl});
 
   @override
-  State<_KeyEntry> createState() => _KeyEntryState();
+  State<KeyEntry> createState() => _KeyEntryState();
 }
 
-class _KeyEntryState extends State<_KeyEntry> {
+class _KeyEntryState extends State<KeyEntry> {
   final _key = TextEditingController();
 
   @override
@@ -163,7 +163,7 @@ class _DeviceHealthScreen extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         // Offered only when there is no key or the server rejected it.
-        if (ctrl.needsKey) _KeyEntry(ctrl: ctrl),
+        if (ctrl.needsKey) KeyEntry(ctrl: ctrl),
         FilledButton.icon(
           onPressed: () => Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => EnrollmentScreen(ctrl: ctrl)),

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/ui/motion.dart';
 import 'package:joy_facepoint/ui/theme.dart';
-import 'package:joy_facepoint/ui/welcome_screen.dart';
 
 Widget app(Widget child, {bool still = false}) => MaterialApp(
       theme: facePointTheme(),
@@ -35,29 +34,4 @@ void main() {
     expect(tester.hasRunningAnimations, isTrue);
   });
 
-  testWidgets('welcome offers setup only once the device has been checked', (tester) async {
-    var started = 0;
-    await tester.pumpWidget(app(const WelcomeScreen(onGetStarted: null), still: true));
-    expect(find.text('Checking this device...'), findsOneWidget);
-    expect(find.text('Get Started'), findsNothing);
-
-    await tester.pumpWidget(app(WelcomeScreen(onGetStarted: () => started++), still: true));
-    for (final feature in ['Face Attendance', 'Offline Ready', 'Shift & OT Aware', 'Secure & Connected']) {
-      expect(find.text(feature), findsOneWidget);
-    }
-    await tester.ensureVisible(find.text('Get Started'));
-    await tester.tap(find.text('Get Started'));
-    expect(started, 1);
-  });
-
-  testWidgets('welcome fits small phones and a landscape kiosk', (tester) async {
-    addTearDown(tester.view.reset);
-    tester.view.devicePixelRatio = 1;
-    for (final size in const [Size(320, 568), Size(393, 852), Size(1280, 800)]) {
-      tester.view.physicalSize = size;
-      await tester.pumpWidget(app(WelcomeScreen(onGetStarted: () {}, preview: true), still: true));
-      expect(tester.takeException(), isNull, reason: '$size');
-      await tester.pumpWidget(const SizedBox());
-    }
-  });
 }

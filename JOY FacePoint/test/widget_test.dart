@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/main.dart';
 
@@ -15,23 +14,28 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  testWidgets('a device with no key opens on welcome and leads to key entry', (tester) async {
+  testWidgets('a new device opens on welcome, verify opens key entry, back returns', (tester) async {
     still(tester);
     await tester.pumpWidget(const JoyFacePointApp(preview: false));
     await tester.pump(const Duration(seconds: 11)); // startup gives up on calls no test host answers
     await tester.pumpAndSettle();
     expect(find.text('Scan your face\nfor attendance'), findsNothing);
-    await tapVisible(tester, find.text('Get Started'));
+    await tapVisible(tester, find.text('Already registered? Verify Device'));
     expect(find.text('Terminal key'), findsOneWidget);
-    expect(find.text('Sync'), findsOneWidget);
-    expect(find.byType(BackButton), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Smart Factory Attendance'), findsOneWidget);
+    await tapVisible(tester, find.byTooltip('Settings'));
+    expect(find.text('Terminal tools'), findsOneWidget);
   });
 
-  testWidgets('preview mode walks welcome, home, scan, result and back', (tester) async {
+  testWidgets('preview walks welcome, device mode, home, scan, result and back', (tester) async {
     still(tester);
     await tester.pumpWidget(const JoyFacePointApp(preview: true));
     await tester.pumpAndSettle();
-    await tapVisible(tester, find.text('Get Started'));
+    await tapVisible(tester, find.text('Start Device Setup'));
+    expect(find.text('Choose Device Mode'), findsOneWidget);
+    await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));
     expect(find.text('Check-In Successful'), findsOneWidget);

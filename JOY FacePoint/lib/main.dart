@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'core/models/terminal_models.dart';
 import 'core/services/terminal_controller.dart';
+import 'ui/device_setup_screens.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
 import 'ui/preview_data.dart';
@@ -50,6 +51,10 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
         debugShowCheckedModeBanner: false,
         theme: facePointTheme(),
         home: _Kiosk(ctrl: _ctrl, preview: widget.preview),
+        routes: {
+          '/device-mode-selection': (_) => DeviceModeScreen(preview: widget.preview),
+          '/verify-device': (_) => VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview),
+        },
       );
 }
 
@@ -91,14 +96,30 @@ class _KioskState extends State<_Kiosk> {
         ),
       );
 
+  DeviceStatus _status(TerminalController c) {
+    if (widget.preview) return DeviceStatus.notRegistered;
+    if (!c.loaded) return DeviceStatus.checking;
+    if (c.keyRejected) return DeviceStatus.registrationRequired;
+    return c.startFailed ? DeviceStatus.unableToVerify : DeviceStatus.notRegistered;
+  }
+
+  Future<void> _startSetup() async {
+    final enter = await Navigator.of(context).pushNamed('/device-mode-selection');
+    if (enter == true && mounted) setState(() => _entered = true);
+  }
+
   Widget _root(BuildContext context) {
           final c = widget.ctrl;
           final preview = widget.preview;
-          if (preview && !_entered) {
-            return WelcomeScreen(preview: true, onGetStarted: () => setState(() => _entered = true));
-          }
-          if (!preview && !c.hasKey) {
-            return WelcomeScreen(onGetStarted: c.loaded ? () => _push(ToolsScreen(ctrl: c)) : null);
+          if (preview ? !_entered : c.needsKey) {
+            return WelcomeScreen(
+              status: _status(c),
+              online: preview || !c.loaded || c.isOnline,
+              preview: preview,
+              onStartSetup: _startSetup,
+              onVerifyDevice: () => Navigator.of(context).pushNamed('/verify-device'),
+              onSettings: () => _push(ToolsScreen(ctrl: c)),
+            );
           }
           final now = DateTime.now();
           final location = preview ? previewLocation : c.config.workLocationName;
