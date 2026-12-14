@@ -12,6 +12,7 @@ import 'face_matcher.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
 import 'punch_payload.dart';
+import 'registration_service.dart';
 import 'roster_service.dart';
 import 'sync_loop.dart';
 import 'token_store.dart';
@@ -122,6 +123,35 @@ class TerminalController extends ChangeNotifier {
     await _openRoster();
     await _loop.run();
   }
+
+  /// Checks the key with the server before it replaces anything on this device.
+  Future<Registration> register(String key, DeviceMode mode) => registerTerminal(
+        key,
+        mode,
+        fetch: _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
+            ? null
+            : (candidate) async {
+                final client = http.Client();
+                try {
+                  // Only `call` is used, so a refused key leaves the cached roster alone.
+                  return await RosterService(
+                    client,
+                    seal: NativeBiometricBridge.seal,
+                    open: NativeBiometricBridge.open,
+                    cache: File(p.join(await getDatabasesPath(), 'facepoint_roster.bin')),
+                    url: _supabaseUrl,
+                    anonKey: _supabaseAnonKey,
+                    deviceToken: candidate,
+                  ).call({'action': 'roster'});
+                } finally {
+                  client.close();
+                }
+              },
+        store: (accepted) async {
+          await setDeviceKey(accepted);
+          if (_deviceToken != accepted) throw StateError('Terminal key was not saved');
+        },
+      );
 
   void _seen(DateTime now) {
     if (_lastSeen != null && !now.isAfter(_lastSeen!)) return;

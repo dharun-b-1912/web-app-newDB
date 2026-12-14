@@ -11,6 +11,8 @@ import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
 import 'package:joy_facepoint/ui/result_screen.dart';
 import 'package:joy_facepoint/ui/scan_screen.dart';
 import 'package:joy_facepoint/ui/device_mode_screen.dart';
+import 'package:joy_facepoint/ui/device_registration_screen.dart';
+import 'package:joy_facepoint/core/services/registration_service.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 import 'package:joy_facepoint/ui/welcome_screen.dart';
 
@@ -61,6 +63,15 @@ void main() {
         onSettings: () {},
       ),
       '0b-setup-mode': DeviceModeScreen(onContinue: (_) async {}),
+      '0c-registration': DeviceRegistrationScreen(
+        mode: DeviceMode.factoryKiosk,
+        register: (_) async => throw const RegistrationError(RegistrationFailure.offline),
+        preview: false,
+        device: const {'deviceModel': 'Acme Tab', 'androidSdk': 34},
+        version: '0.1.0',
+        onQr: () {},
+        onDone: () {},
+      ),
       '1-kiosk-home': home(),
       '2-face-scan': ScanScreen(
         action: AttendanceAction.checkIn,

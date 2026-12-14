@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/ui/device_mode_screen.dart';
-import 'package:joy_facepoint/ui/device_setup_screens.dart';
-import 'package:joy_facepoint/core/services/terminal_controller.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,7 +60,6 @@ void main() {
     await tap(tester, find.text('Continue'));
     await tap(tester, find.text('Assigned Device'));
     expect(checks(), 1);
-    expect(find.textContaining('not available yet'), findsOneWidget);
     await tap(tester, find.text('Continue'));
     expect(chosen.map((m) => m.value), ['factory_kiosk', 'assigned_device']);
   });
@@ -73,7 +70,6 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await show(tester);
     expect(checks(), 1);
-    expect(find.textContaining('not available yet'), findsOneWidget);
 
     SharedPreferences.setMockInitialValues({'facepoint_device_mode': 'spaceship'});
     await tester.pumpWidget(const SizedBox());
@@ -100,24 +96,6 @@ void main() {
     await tap(tester, find.byKey(const Key('learn-assigned_device')));
     expect(find.text('About Assigned Device'), findsOneWidget);
     expect(checks(), 0);
-  });
-
-  testWidgets('registration shows what the chosen mode allows', (tester) async {
-    final ctrl = TerminalController();
-    Widget registration(DeviceMode? mode) => app(VerifyDeviceScreen(
-        ctrl: ctrl, preview: false, title: 'Register Device', requiresMode: true, mode: mode));
-
-    await tester.pumpWidget(registration(DeviceMode.factoryKiosk));
-    expect(find.text('Mode: Factory Kiosk'), findsOneWidget);
-    expect(find.text('Terminal key'), findsOneWidget);
-
-    await tester.pumpWidget(registration(DeviceMode.assignedDevice));
-    expect(find.textContaining('not available yet'), findsOneWidget);
-    expect(find.text('Terminal key'), findsNothing);
-
-    await tester.pumpWidget(registration(null));
-    expect(find.textContaining('Choose a device mode first'), findsOneWidget);
-    expect(find.text('Terminal key'), findsNothing);
   });
 
   testWidgets('fits small phones, tablet and landscape, also with large text', (tester) async {

@@ -43,7 +43,10 @@ void main() {
     await tapVisible(tester, find.text('Start Device Setup'));
     await tapVisible(tester, find.text('Factory Kiosk'));
     await tapVisible(tester, find.text('Continue'));
-    expect(find.text('Mode: Factory Kiosk'), findsOneWidget);
+    expect(find.text('Register Your Device'), findsOneWidget);
+    await tapVisible(tester, find.text('Register using QR Code'));
+    expect(find.textContaining('QR registration is not configured'), findsOneWidget);
+    await tapVisible(tester, find.text('Back'));
     await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));

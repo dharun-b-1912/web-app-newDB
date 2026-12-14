@@ -116,15 +116,6 @@ class _DeviceModeScreenState extends State<DeviceModeScreen> {
                       padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
                       child: Column(
                         children: [
-                          if (_selected == DeviceMode.assignedDevice)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                'Registration for assigned devices is not available yet.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: FacePointColors.warning, fontSize: 13),
-                              ),
-                            ),
                           Entrance(index: 4, child: ContinueButton(onPressed: _selected == null ? null : _continue)),
                         ],
                       ),
@@ -232,7 +223,7 @@ class _Copy {
               'Associated with an assigned employee or authorized user.',
               'Needs its own device registration.',
               'Access is restricted by organization policy.',
-              'Registration for this mode is not available yet.',
+              'Needs a registration key issued for one employee.',
             ],
           ),
       };

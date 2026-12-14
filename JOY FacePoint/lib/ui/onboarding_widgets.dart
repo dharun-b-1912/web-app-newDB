@@ -44,7 +44,7 @@ class OnboardingHeader extends StatelessWidget {
               children: [
                 Expanded(
                   child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: reducedMotion(context) ? step / steps : 0, end: step / steps),
+                    tween: Tween(begin: (reducedMotion(context) ? step : step - 1) / steps, end: step / steps),
                     duration: const Duration(milliseconds: 600),
                     curve: Curves.easeOutCubic,
                     builder: (context, value, _) => LinearProgressIndicator(

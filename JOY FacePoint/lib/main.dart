@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'core/models/terminal_models.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
+import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
@@ -60,13 +61,21 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                   if (done == true && context.mounted) Navigator.of(context).pop(true);
                 },
               ),
-          '/device-registration': (context) => VerifyDeviceScreen(
-                ctrl: _ctrl,
-                preview: widget.preview,
-                title: 'Register Device',
-                requiresMode: true,
-                mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
-              ),
+          '/device-registration': (context) {
+            final mode = DeviceMode.parse(ModalRoute.of(context)?.settings.arguments);
+            return DeviceRegistrationScreen(
+              mode: mode,
+              register: (key) => _ctrl.register(key, mode!),
+              preview: widget.preview,
+              device: _ctrl.deviceIntegrity,
+              onQr: () => Navigator.of(context).pushNamed('/qr-registration'),
+              // Preview hands back to the welcome screen; a real device is already home.
+              onDone: () => widget.preview
+                  ? Navigator.of(context).pop(true)
+                  : Navigator.of(context).popUntil((route) => route.isFirst),
+            );
+          },
+          '/qr-registration': (_) => const QrRegistrationScreen(),
           '/verify-device': (_) => VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview),
         },
       );
