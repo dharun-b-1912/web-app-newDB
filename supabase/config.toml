@@ -170,3 +170,6 @@ verify_jwt = false
 [functions.auth-gateway]
 verify_jwt = false
 
+
+[functions.facepoint-roster]
+verify_jwt = false

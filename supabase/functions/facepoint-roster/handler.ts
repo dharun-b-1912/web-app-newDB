@@ -1,0 +1,132 @@
+import { cosine, decrypt, encrypt, isTemplateSet, sha256Hex, verifyPin } from './logic.ts';
+
+const SAME_PERSON = 0.363;
+
+export interface Terminal {
+  id: string;
+  serialNumber: string;
+  organizationId: string;
+  organizationName: string;
+  workLocationId: string;
+  workLocationName: string;
+  biometricDeviceId: string;
+  assignedEmployeeId: string | null;
+  adminPinHash: string;
+  revoked: boolean;
+}
+export interface Employee { id: string; code: string; name: string }
+export interface StoredTemplate { employeeId: string; embeddingsEncrypted: string; modelVersion: string }
+export interface NewTemplate extends StoredTemplate {
+  organizationId: string;
+  consentNoticeHash: string;
+  terminalId: string;
+}
+export interface Repo {
+  terminalByTokenHash(hash: string): Promise<Terminal | null>;
+  /** Atomically counts one attempt; false once 5 have failed. */
+  claimPinAttempt(terminalId: string): Promise<boolean>;
+  resetPinAttempts(terminalId: string): Promise<void>;
+  assignedEmployees(organizationId: string, workLocationId: string, date: string): Promise<Employee[]>;
+  activeTemplates(organizationId: string): Promise<StoredTemplate[]>;
+  withdrawnConsent(organizationId: string): Promise<string[]>;
+  shifts(employeeIds: string[], date: string): Promise<Record<string, { name: string; timing: string }>>;
+  punchPins(organizationId: string): Promise<{ pin: string; employeeId: string | null }[]>;
+  addPunchPin(terminal: Terminal, pin: string, employee: Employee): Promise<void>;
+  replaceTemplate(row: NewTemplate): Promise<void>;
+  revokeTemplate(organizationId: string, employeeId: string): Promise<void>;
+}
+
+type Reply = { status: number; body: Record<string, unknown> };
+const fail = (status: number, error: string): Reply => ({ status, body: { error } });
+const ok = (body: Record<string, unknown>): Reply => ({ status: 200, body });
+
+// Organization and location come only from the terminal row, never from the request.
+export async function handle(body: Record<string, unknown>, token: string | null, repo: Repo, key: CryptoKey): Promise<Reply> {
+  const terminal = token ? await repo.terminalByTokenHash(await sha256Hex(token)) : null;
+  if (!terminal || terminal.revoked) return fail(401, 'Terminal token rejected');
+
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const inScope = async () => {
+    const staff = await repo.assignedEmployees(terminal.organizationId, terminal.workLocationId, today);
+    return terminal.assignedEmployeeId ? staff.filter((e) => e.id === terminal.assignedEmployeeId) : staff;
+  };
+
+  if (body.action === 'roster') return ok(await roster(terminal, await inScope(), today, repo, key));
+  if (body.action !== 'enroll' && body.action !== 'revoke') return fail(400, 'Unknown action');
+
+  if (!(await repo.claimPinAttempt(terminal.id))) return fail(423, 'Enrollment is locked after 5 wrong PINs');
+  if (typeof body.adminPin !== 'string' || !(await verifyPin(body.adminPin, terminal.adminPinHash))) {
+    return fail(403, 'Wrong admin PIN');
+  }
+  await repo.resetPinAttempts(terminal.id);
+
+  const employee = (await inScope()).find((e) => e.id === body.employeeId);
+  if (!employee) return fail(403, 'Employee is not assigned to this terminal');
+
+  if (body.action === 'revoke') {
+    await repo.revokeTemplate(terminal.organizationId, employee.id);
+    return ok({ ok: true });
+  }
+
+  const { embeddings, modelVersion, consentNoticeHash } = body;
+  if (!isTemplateSet(embeddings) || typeof modelVersion !== 'string' || !modelVersion ||
+      typeof consentNoticeHash !== 'string' || !/^[0-9a-f]{64}$/.test(consentNoticeHash)) {
+    return fail(422, 'Bad templates, model version or consent');
+  }
+  if ((await repo.withdrawnConsent(terminal.organizationId)).includes(employee.id)) {
+    return fail(403, 'This employee withdrew face consent');
+  }
+  for (const other of await repo.activeTemplates(terminal.organizationId)) {
+    if (other.employeeId === employee.id || other.modelVersion !== modelVersion) continue;
+    const stored = await decrypt(key, other.embeddingsEncrypted);
+    if (stored.some((a) => embeddings.some((b) => cosine(a, b) >= SAME_PERSON))) {
+      return fail(409, 'This face is already enrolled for another employee');
+    }
+  }
+
+  const pins = await repo.punchPins(terminal.organizationId);
+  let punchPin = pins.find((p) => p.employeeId === employee.id)?.pin;
+  if (!punchPin) {
+    if (pins.some((p) => p.pin === employee.code)) return fail(409, `Punch PIN ${employee.code} is held by someone else`);
+    punchPin = employee.code;
+    await repo.addPunchPin(terminal, punchPin, employee);
+  }
+
+  await repo.replaceTemplate({
+    organizationId: terminal.organizationId,
+    employeeId: employee.id,
+    embeddingsEncrypted: await encrypt(key, embeddings),
+    modelVersion,
+    consentNoticeHash,
+    terminalId: terminal.id,
+  });
+  return ok({ ok: true, punchPin });
+}
+
+async function roster(terminal: Terminal, staff: Employee[], today: string, repo: Repo, key: CryptoKey) {
+  const templates = new Map((await repo.activeTemplates(terminal.organizationId)).map((t) => [t.employeeId, t]));
+  const withdrawn = new Set(await repo.withdrawnConsent(terminal.organizationId));
+  const enrolled = staff.filter((e) => templates.has(e.id) && !withdrawn.has(e.id));
+  const shifts = await repo.shifts(enrolled.map((e) => e.id), today);
+  const pins = await repo.punchPins(terminal.organizationId);
+
+  return {
+    organizationId: terminal.organizationId,
+    organizationName: terminal.organizationName,
+    terminalId: terminal.id,
+    serialNumber: terminal.serialNumber,
+    workLocationName: terminal.workLocationName,
+    assignedEmployeeId: terminal.assignedEmployeeId,
+    employees: await Promise.all(enrolled.map(async (e) => ({
+      employeeId: e.id,
+      employeeCode: e.code,
+      displayName: e.name,
+      punchPin: pins.find((p) => p.employeeId === e.id)?.pin ?? e.code,
+      shiftName: shifts[e.id]?.name ?? 'Not rostered',
+      shiftTiming: shifts[e.id]?.timing ?? '',
+      modelVersion: templates.get(e.id)!.modelVersion,
+      embeddings: await decrypt(key, templates.get(e.id)!.embeddingsEncrypted),
+    }))),
+    assignable: staff.map((e) => ({ employeeId: e.id, employeeCode: e.code, displayName: e.name })),
+  };
+}
