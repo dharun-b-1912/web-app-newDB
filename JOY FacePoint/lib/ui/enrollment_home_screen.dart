@@ -21,7 +21,7 @@ class EnrollmentHomeScreen extends StatefulWidget {
   /// Server check of the admin PIN and this employee. True when already enrolled.
   final Future<bool> Function(StaffMember member, String adminPin) check;
   final bool preview;
-  final void Function(StaffMember member) onSelected;
+  final void Function(StaffMember member, String adminPin) onSelected;
   final VoidCallback onDone;
 
   const EnrollmentHomeScreen({
@@ -115,15 +115,9 @@ class _EnrollmentHomeScreenState extends State<EnrollmentHomeScreen> {
       final enrolled = await widget.check(member, adminPin);
       if (!mounted) return;
       if (enrolled && !await _confirmReenroll()) return;
-      if (mounted) widget.onSelected(member);
+      if (mounted) widget.onSelected(member, adminPin);
     } on RosterException catch (e) {
-      _say(switch (e.status) {
-        0 => 'Could not reach the server.',
-        400 || 404 => 'The server does not support this check yet.',
-        401 => 'This device is no longer authorized to manage employee enrollment.',
-        >= 500 => 'The server had a problem. Try again.',
-        _ => e.message,
-      });
+      _say(enrollmentProblem(e));
     } catch (_) {
       _say('Something went wrong. Try again.');
     } finally {
@@ -444,7 +438,6 @@ class _EmployeeCard extends StatelessWidget {
       EnrollStatus.pending => (Icons.schedule, FacePointColors.warning),
       EnrollStatus.withdrawn => (Icons.block, FacePointColors.error),
     };
-    final initials = member.name.trim().split(RegExp(r'\s+')).take(2).map((w) => w.isEmpty ? '' : w[0]).join();
     final at = member.enrolledAt?.toLocal();
     return PressScale(
       child: Card(
@@ -456,7 +449,7 @@ class _EmployeeCard extends StatelessWidget {
           leading: CircleAvatar(
             backgroundColor: FacePointColors.background,
             foregroundColor: FacePointColors.blue,
-            child: Text(initials.toUpperCase()),
+            child: Text(initialsOf(member.name)),
           ),
           title: Text(member.name, style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Column(

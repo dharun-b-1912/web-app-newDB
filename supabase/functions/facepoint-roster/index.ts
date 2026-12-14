@@ -111,6 +111,16 @@ function supabaseRepo(db: any): Repo {
         .eq('organization_id', organizationId).eq('status', 'ACTIVE').order('policy_name'));
       return rows.filter((r: any) => (!r.effective_from || r.effective_from <= date) && (!r.effective_to || r.effective_to >= date));
     },
+    async employeeProfile(organizationId, employeeId) {
+      // select('*'): a column this project lacks must only leave its field empty.
+      const e = await run(db.from('employees').select('*')
+        .eq('id', employeeId).eq('organization_id', organizationId).maybeSingle());
+      return {
+        department: e?.department_name ?? null,
+        designation: e?.designation_title ?? null,
+        employmentStatus: e?.employment_status ?? null,
+      };
+    },
     async punchPins(organizationId) {
       const rows = await all((from, to) => db.from('biometric_device_users')
         .select('device_user_id, mapped_employee_id').eq('organization_id', organizationId).order('id').range(from, to));

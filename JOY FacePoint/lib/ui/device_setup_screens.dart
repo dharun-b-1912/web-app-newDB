@@ -39,24 +39,24 @@ class VerifyDeviceScreen extends StatelessWidget {
       );
 }
 
-/// Route `/employee-verification`, screen 10, not built yet.
-class EmployeeVerificationScreen extends StatelessWidget {
+/// Route `/enrollment-preparation`, screen 11, not built yet.
+class EnrollmentPreparationScreen extends StatelessWidget {
   final StaffMember member;
   final VoidCallback onDone;
-  const EmployeeVerificationScreen({super.key, required this.member, required this.onDone});
+  const EnrollmentPreparationScreen({super.key, required this.member, required this.onDone});
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Employee Verification')),
+        appBar: AppBar(title: const Text('Enrollment Preparation')),
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
             Text('${member.name} (${member.code})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
-            const Text('Employee verification is not built yet. No face has been captured. '
+            const Text('Enrollment preparation is not built yet. No face has been captured. '
                 'Enroll from the kiosk tools for now.'),
             const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back to enrollment')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back to verification')),
             TextButton(onPressed: onDone, child: const Text('Go to kiosk')),
           ],
         ),

@@ -178,11 +178,11 @@ class TerminalController extends ChangeNotifier {
 
   Staff? get cachedStaff => switch (roster) { final r? => staffFrom(r), null => null };
 
-  /// True when already enrolled. Throws [RosterException] with the server's reason.
-  Future<bool> checkEligibility(String employeeId, String adminPin) async {
+  /// What the server says about this employee now. Throws [RosterException] with the server's reason.
+  Future<Eligibility> checkEligibility(String employeeId, String adminPin) async {
     final send = _send('eligibility', {'employeeId': employeeId, 'adminPin': adminPin});
     if (send == null) throw const RosterException(0, 'No server is configured');
-    return (await send(_deviceToken))['enrolled'] == true;
+    return eligibilityFrom(await send(_deviceToken));
   }
 
   SyncState get syncSummary =>

@@ -37,3 +37,36 @@ Staff staffFrom(Roster roster) {
     ],
   );
 }
+
+String initialsOf(String name) =>
+    name.trim().split(RegExp(r'\s+')).take(2).map((w) => w.isEmpty ? '' : w[0]).join().toUpperCase();
+
+/// The server's answer about one employee, right before enrolling them.
+typedef Eligibility = ({
+  bool enrolled,
+  String? department,
+  String? designation,
+  String? employmentStatus,
+  DateTime? consentAt,
+  DateTime checkedAt,
+});
+
+Eligibility eligibilityFrom(Map<String, dynamic> j) => (
+  enrolled: j['enrolled'] == true,
+  department: j['department'] as String?,
+  designation: j['designation'] as String?,
+  employmentStatus: j['employmentStatus'] as String?,
+  consentAt: DateTime.tryParse(j['consentRecordedAt'] as String? ?? ''),
+  checkedAt: DateTime.parse(j['checkedAt'] as String),
+);
+
+/// What to tell the administrator when the server refuses.
+String enrollmentProblem(RosterException e) => switch (e.status) {
+  0 => 'Eligibility could not be confirmed because the server is unavailable.',
+  400 || 404 => 'The server does not support this check yet.',
+  401 => 'This device is no longer authorized to manage employee enrollment.',
+  403 when e.message.contains('consent') => 'Biometric consent has been withdrawn. New enrollment is not permitted.',
+  403 when e.message.contains('not assigned') => 'This employee is inactive or not assigned to this factory.',
+  >= 500 => 'The server had a problem. Try again.',
+  _ => e.message,
+};

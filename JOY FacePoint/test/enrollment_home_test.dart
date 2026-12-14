@@ -34,14 +34,14 @@ EnrollmentHomeScreen screen({
   Future<Staff> Function()? load,
   Staff? Function()? cached,
   Future<bool> Function(StaffMember, String)? check,
-  void Function(StaffMember)? onSelected,
+  void Function(StaffMember, String)? onSelected,
   VoidCallback? onDone,
 }) => EnrollmentHomeScreen(
   load: load ?? () async => _staff(),
   cached: cached ?? () => null,
   check: check ?? (m, pin) async => m.status == EnrollStatus.enrolled,
   preview: false,
-  onSelected: onSelected ?? (_) {},
+  onSelected: onSelected ?? (_, _) {},
   onDone: onDone ?? () {},
 );
 
@@ -146,7 +146,7 @@ void main() {
             if (p != '123456') throw const RosterException(403, 'Wrong admin PIN');
             return false;
           },
-          onSelected: (m) => chosen.add(m.code),
+          onSelected: (m, _) => chosen.add(m.code),
         ),
       ),
     );
@@ -163,7 +163,7 @@ void main() {
 
   testWidgets('an enrolled employee is re-enrolled only after confirming', (tester) async {
     final chosen = <String>[];
-    await show(tester, app(screen(onSelected: (m) => chosen.add(m.code))));
+    await show(tester, app(screen(onSelected: (m, _) => chosen.add(m.code))));
     await tester.pumpAndSettle();
     await tap(tester, find.text('Asha Raman'));
     await pin(tester);

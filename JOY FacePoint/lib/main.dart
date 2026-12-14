@@ -12,6 +12,7 @@ import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
+import 'ui/employee_verification_screen.dart';
 import 'ui/enrollment_home_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
@@ -31,6 +32,8 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const JoyFacePointApp());
 }
+
+typedef VerificationArgs = ({StaffMember member, String factory, Future<Eligibility> Function() verify});
 
 class JoyFacePointApp extends StatefulWidget {
   /// Sample data, clearly labelled, nothing recorded.
@@ -135,13 +138,38 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 cached: widget.preview ? () => previewStaff : () => _ctrl.cachedStaff,
                 check: widget.preview
                     ? (member, _) async => member.status == EnrollStatus.enrolled
-                    : (member, pin) => _ctrl.checkEligibility(member.id, pin),
+                    : (member, pin) async => (await _ctrl.checkEligibility(member.id, pin)).enrolled,
                 preview: widget.preview,
-                onSelected: (member) => Navigator.of(context).pushNamed('/employee-verification', arguments: member),
+                onSelected: (member, pin) => Navigator.of(context).pushNamed('/employee-verification', arguments: (
+                  member: member,
+                  factory: widget.preview ? previewStaff.factory : _ctrl.cachedStaff?.factory ?? '',
+                  verify: widget.preview
+                      ? () async => previewEligibility(member)
+                      : () => _ctrl.checkEligibility(member.id, pin),
+                )),
                 onDone: () => _finishSetup(context),
               ),
-          '/employee-verification': (context) => EmployeeVerificationScreen(
-                member: ModalRoute.of(context)!.settings.arguments! as StaffMember,
+          '/employee-verification': (context) {
+            // A preview opened straight at this address has no selection.
+            final args = ModalRoute.of(context)!.settings.arguments as VerificationArgs? ??
+                (widget.preview
+                    ? (
+                        member: previewStaff.members[1],
+                        factory: previewStaff.factory,
+                        verify: () async => previewEligibility(previewStaff.members[1]),
+                      )
+                    : null)!;
+            return EmployeeVerificationScreen(
+              member: args.member,
+              factory: args.factory,
+              verify: args.verify,
+              preview: widget.preview,
+              onContinue: () => Navigator.of(context).pushNamed('/enrollment-preparation', arguments: args.member),
+              onDone: () => _finishSetup(context),
+            );
+          },
+          '/enrollment-preparation': (context) => EnrollmentPreparationScreen(
+                member: ModalRoute.of(context)!.settings.arguments as StaffMember? ?? previewStaff.members[1],
                 onDone: () => _finishSetup(context),
               ),
           '/qr-registration': (context) => QrScannerScreen(

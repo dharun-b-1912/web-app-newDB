@@ -340,69 +340,37 @@ class _SyncReviewScreenState extends State<SyncReviewScreen> {
   }
 
   Widget _readiness(SyncState sync, FactoryAssignment? factory, AttendanceSetup? setup, bool connected) {
-    _Check needs(bool ok) => _checking
-        ? _Check.pending
+    CheckState needs(bool ok) => _checking
+        ? CheckState.pending
         : ok
-        ? _Check.completed
-        : _Check.attention;
+        ? CheckState.completed
+        : CheckState.attention;
     final confirmed = connected && factory != null;
     final rows = [
-      ('Device registration', confirmed ? _Check.completed : _Check.pending),
+      ('Device registration', confirmed ? CheckState.completed : CheckState.pending),
       (
         'Organization',
-        confirmed && factory.confirmed.registration.organizationName.isNotEmpty ? _Check.completed : _Check.pending,
+        confirmed && factory.confirmed.registration.organizationName.isNotEmpty
+            ? CheckState.completed
+            : CheckState.pending,
       ),
-      ('Factory assignment', confirmed ? needs(factory.location.active != false) : _Check.pending),
-      ('Shift roster', connected ? needs(setup!.shifts.isNotEmpty) : _Check.pending),
-      ('Attendance policy', connected ? needs(setup!.policies.isNotEmpty) : _Check.pending),
-      ('Synchronization settings', _Check.notApplicable),
+      ('Factory assignment', confirmed ? needs(factory.location.active != false) : CheckState.pending),
+      ('Shift roster', connected ? needs(setup!.shifts.isNotEmpty) : CheckState.pending),
+      ('Attendance policy', connected ? needs(setup!.policies.isNotEmpty) : CheckState.pending),
+      ('Synchronization settings', CheckState.notApplicable),
       (
         'Server connection',
         _checking
-            ? _Check.pending
+            ? CheckState.pending
             : connected
-            ? _Check.completed
-            : _Check.failed,
+            ? CheckState.completed
+            : CheckState.failed,
       ),
     ];
     return SetupCard(
       icon: Icons.checklist,
       title: 'Setup Readiness',
-      children: [
-        for (final (label, state) in rows)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: MergeSemantics(
-              child: Row(
-                children: [
-                  Icon(state.icon, size: 18, color: state.color),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-                  Flexible(
-                    child: Text(
-                      state.label,
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(fontSize: 12.5, color: FacePointColors.textMuted),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
+      children: [for (final (label, state) in rows) CheckRow(label, state)],
     );
   }
-}
-
-enum _Check {
-  completed('Completed', Icons.check_circle, FacePointColors.success),
-  pending('Pending', Icons.radio_button_unchecked, FacePointColors.textMuted),
-  failed('Failed', Icons.cancel, FacePointColors.error),
-  attention('Requires attention', Icons.warning_amber, FacePointColors.warning),
-  notApplicable('Not applicable', Icons.remove_circle_outline, FacePointColors.textMuted);
-
-  final String label;
-  final IconData icon;
-  final Color color;
-  const _Check(this.label, this.icon, this.color);
 }

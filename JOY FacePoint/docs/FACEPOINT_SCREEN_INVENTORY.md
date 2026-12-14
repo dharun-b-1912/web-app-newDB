@@ -29,7 +29,8 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 07 | Shift & Policy Setup | approved; read-only (rosters and policies stay in JOY PeopleHR), function change not deployed |
 | 08 | Sync Settings & Review | approved; sync behavior is fixed, no server activation step exists |
 | 09 | Enrollment Home | approved; enrolled, pending and consent-withdrawn only; function change not deployed |
-| 10-15 | Enrollment | one older screen covers the function; not restyled |
+| 10 | Employee Verification | built, awaiting approval; identity is an unrecorded administrator check, consent is recorded at enrollment; function change not deployed |
+| 11-15 | Enrollment | one older screen covers the function; not restyled |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
 | 20-24, 27-29 | Results and refusals | built; breaks are preview only |

@@ -93,3 +93,13 @@ const Staff previewStaff = (
     (id: 's3', code: 'SAMPLE-103', name: 'Sample Chitra', status: EnrollStatus.pending, enrolledAt: null),
   ],
 );
+
+/// Screen 10 in preview.
+Eligibility previewEligibility(StaffMember member) => (
+      enrolled: member.status == EnrollStatus.enrolled,
+      department: 'Sample Department',
+      designation: 'Sample Designation',
+      employmentStatus: 'ACTIVE',
+      consentAt: null,
+      checkedAt: previewNow,
+    );

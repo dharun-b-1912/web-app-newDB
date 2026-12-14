@@ -254,3 +254,47 @@ class SetupScaffold extends StatelessWidget {
     ),
   );
 }
+
+enum CheckState {
+  completed('Completed', Icons.check_circle, FacePointColors.success),
+  verified('Verified', Icons.check_circle, FacePointColors.success),
+  pending('Pending', Icons.radio_button_unchecked, FacePointColors.textMuted),
+  failed('Failed', Icons.cancel, FacePointColors.error),
+  attention('Requires attention', Icons.warning_amber, FacePointColors.warning),
+  notApplicable('Not applicable', Icons.remove_circle_outline, FacePointColors.textMuted);
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  const CheckState(this.label, this.icon, this.color);
+}
+
+class CheckRow extends StatelessWidget {
+  final String label;
+  final CheckState state;
+
+  /// Replaces the state's own wording.
+  final String? note;
+  const CheckRow(this.label, this.state, {super.key, this.note});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: MergeSemantics(
+      child: Row(
+        children: [
+          Icon(state.icon, size: 18, color: state.color),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+          Flexible(
+            child: Text(
+              note ?? state.label,
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 12.5, color: FacePointColors.textMuted),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

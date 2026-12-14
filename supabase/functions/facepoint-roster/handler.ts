@@ -23,7 +23,10 @@ export interface NewTemplate extends StoredTemplate {
   consentNoticeHash: string;
   terminalId: string;
 }
+export interface Profile { department: string | null; designation: string | null; employmentStatus: string | null }
 export interface Repo {
+  /** Shown to the administrator to tell people apart; never contact or identity numbers. */
+  employeeProfile(organizationId: string, employeeId: string): Promise<Profile>;
   terminalByTokenHash(hash: string): Promise<Terminal | null>;
   /** Atomically counts one attempt; false once 5 have failed. */
   claimPinAttempt(terminalId: string): Promise<boolean>;
@@ -73,8 +76,14 @@ export async function handle(body: Record<string, unknown>, token: string | null
     if ((await repo.withdrawnConsent(terminal.organizationId)).includes(employee.id)) {
       return fail(403, 'This employee withdrew face consent');
     }
-    const enrolled = (await repo.activeTemplates(terminal.organizationId)).some((t) => t.employeeId === employee.id);
-    return ok({ ok: true, enrolled });
+    const template = (await repo.activeTemplates(terminal.organizationId)).find((t) => t.employeeId === employee.id);
+    return ok({
+      ok: true,
+      enrolled: template !== undefined,
+      consentRecordedAt: template?.consentAt ?? null,
+      ...(await repo.employeeProfile(terminal.organizationId, employee.id)),
+      checkedAt: new Date().toISOString(),
+    });
   }
 
   if (body.action === 'revoke') {

@@ -43,6 +43,7 @@ async function world() {
     activeTemplates: async (org) => state.templates.filter((t) => t.organizationId === org && !t.revoked),
     withdrawnConsent: async () => state.withdrawn,
     shifts: async () => state.shifts,
+    employeeProfile: async () => ({ department: 'Assembly', designation: 'Operator', employmentStatus: 'ACTIVE' }),
     activePolicies: async () => state.policies,
     punchPins: async () => state.pins,
     addPunchPin: async (_t, pin, employee) => { state.pins.push({ pin, employeeId: employee.id }); },
@@ -184,7 +185,13 @@ test('setup lists today shifts of this location and policies without pay rates',
 test('eligibility checks the PIN, scope and consent without changing anything', async () => {
   const w = await world();
   const ok = await w.call({ action: 'eligibility', adminPin: PIN, employeeId: 'e1' });
-  assert.deepEqual([ok.status, ok.body], [200, { ok: true, enrolled: false }]);
+  const { checkedAt, ...body } = ok.body;
+  assert.equal(ok.status, 200);
+  assert.deepEqual(body, {
+    ok: true, enrolled: false, consentRecordedAt: null,
+    department: 'Assembly', designation: 'Operator', employmentStatus: 'ACTIVE',
+  });
+  assert.ok(Date.parse(checkedAt as string));
   assert.equal((await w.call({ action: 'eligibility', adminPin: '000000', employeeId: 'e1' })).status, 403);
   assert.equal((await w.call({ action: 'eligibility', adminPin: PIN, employeeId: 'nobody' })).status, 403);
   w.state.withdrawn = ['e1'];
