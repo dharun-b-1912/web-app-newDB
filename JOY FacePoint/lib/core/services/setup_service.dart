@@ -49,22 +49,27 @@ class AttendanceSetup {
 /// What screen 07 shows.
 typedef SetupData = ({FactoryAssignment factory, AttendanceSetup setup});
 
-/// [fetch] sends the `setup` action; null when the build has no server configured.
-Future<AttendanceSetup> attendanceSetup(String key, {required Fetch? fetch}) async {
+/// Sends one server action, turning its failures into a [RegistrationError].
+/// [fetch] is null when the build has no server configured.
+Future<Map<String, dynamic>> askServer(String key, {required Fetch? fetch}) async {
   if (key.isEmpty) throw const RegistrationError(RegistrationFailure.notRegistered);
   if (fetch == null) throw const RegistrationError(RegistrationFailure.notConfigured);
   try {
-    return AttendanceSetup(await fetch(key));
+    return await fetch(key);
   } on RosterException catch (e) {
     throw RegistrationError(switch (e.status) {
       401 => RegistrationFailure.rejected,
       0 => RegistrationFailure.offline,
-      // 400: a deployed function that does not know `setup` yet.
+      // 400: a deployed function that does not know this action yet.
       400 || 404 => RegistrationFailure.unavailable,
       _ => RegistrationFailure.server,
     });
   }
 }
+
+/// [fetch] sends the `setup` action.
+Future<AttendanceSetup> attendanceSetup(String key, {required Fetch? fetch}) async =>
+    AttendanceSetup(await askServer(key, fetch: fetch));
 
 /// True when [timing] ("start - end", 12 or 24 hour) ends on the next day.
 bool isOvernight(String timing) {

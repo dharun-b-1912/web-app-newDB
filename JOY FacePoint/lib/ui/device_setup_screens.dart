@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/services/enrollment_service.dart';
 import '../core/services/terminal_controller.dart';
 import 'theme.dart';
 import 'tools_screen.dart';
@@ -38,21 +39,25 @@ class VerifyDeviceScreen extends StatelessWidget {
       );
 }
 
-/// Route `/enrollment-home`, screen 09, not built yet.
-class EnrollmentHomeScreen extends StatelessWidget {
-  final bool preview;
+/// Route `/employee-verification`, screen 10, not built yet.
+class EmployeeVerificationScreen extends StatelessWidget {
+  final StaffMember member;
   final VoidCallback onDone;
-  const EnrollmentHomeScreen({super.key, required this.preview, required this.onDone});
+  const EmployeeVerificationScreen({super.key, required this.member, required this.onDone});
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Enrollment Home')),
+        appBar: AppBar(title: const Text('Employee Verification')),
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const Text('Enrollment Home is not built yet. Enroll employees from the kiosk tools for now.'),
+            Text('${member.name} (${member.code})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            const Text('Employee verification is not built yet. No face has been captured. '
+                'Enroll from the kiosk tools for now.'),
             const SizedBox(height: 16),
-            FilledButton(onPressed: onDone, child: Text(preview ? 'Continue to kiosk preview' : 'Go to kiosk')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back to enrollment')),
+            TextButton(onPressed: onDone, child: const Text('Go to kiosk')),
           ],
         ),
       );

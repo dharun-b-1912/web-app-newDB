@@ -180,3 +180,17 @@ test('setup lists today shifts of this location and policies without pay rates',
   }]);
   assert.equal((await w.call({ action: 'setup' }, 'nope')).status, 401);
 });
+
+test('eligibility checks the PIN, scope and consent without changing anything', async () => {
+  const w = await world();
+  const ok = await w.call({ action: 'eligibility', adminPin: PIN, employeeId: 'e1' });
+  assert.deepEqual([ok.status, ok.body], [200, { ok: true, enrolled: false }]);
+  assert.equal((await w.call({ action: 'eligibility', adminPin: '000000', employeeId: 'e1' })).status, 403);
+  assert.equal((await w.call({ action: 'eligibility', adminPin: PIN, employeeId: 'nobody' })).status, 403);
+  w.state.withdrawn = ['e1'];
+  assert.equal((await w.call({ action: 'eligibility', adminPin: PIN, employeeId: 'e1' })).status, 403);
+  const listed = (await w.call({ action: 'roster' })).body.assignable as Record<string, unknown>[];
+  assert.equal(listed.find((e) => e.employeeId === 'e1')!.consentWithdrawn, true);
+  assert.equal(listed.find((e) => e.employeeId === 'e2')!.consentWithdrawn, false);
+  assert.equal(w.state.templates.length, 0);
+});

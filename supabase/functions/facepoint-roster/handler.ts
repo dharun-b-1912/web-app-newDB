@@ -17,7 +17,7 @@ export interface Terminal {
   revoked: boolean;
 }
 export interface Employee { id: string; code: string; name: string }
-export interface StoredTemplate { employeeId: string; embeddingsEncrypted: string; modelVersion: string }
+export interface StoredTemplate { employeeId: string; embeddingsEncrypted: string; modelVersion: string; consentAt?: string }
 export interface NewTemplate extends StoredTemplate {
   organizationId: string;
   consentNoticeHash: string;
@@ -57,7 +57,7 @@ export async function handle(body: Record<string, unknown>, token: string | null
 
   if (body.action === 'roster') return ok(await roster(terminal, await inScope(), today, repo, key));
   if (body.action === 'setup') return ok(await setup(terminal, await inScope(), today, repo));
-  if (body.action !== 'enroll' && body.action !== 'revoke') return fail(400, 'Unknown action');
+  if (!['eligibility', 'enroll', 'revoke'].includes(body.action as string)) return fail(400, 'Unknown action');
 
   if (!(await repo.claimPinAttempt(terminal.id))) return fail(423, 'Enrollment is locked after 5 wrong PINs');
   if (typeof body.adminPin !== 'string' || !(await verifyPin(body.adminPin, terminal.adminPinHash))) {
@@ -67,6 +67,15 @@ export async function handle(body: Record<string, unknown>, token: string | null
 
   const employee = (await inScope()).find((e) => e.id === body.employeeId);
   if (!employee) return fail(403, 'Employee is not assigned to this terminal');
+
+  // Changes nothing: lets the enrollment list stop early, before a face is captured.
+  if (body.action === 'eligibility') {
+    if ((await repo.withdrawnConsent(terminal.organizationId)).includes(employee.id)) {
+      return fail(403, 'This employee withdrew face consent');
+    }
+    const enrolled = (await repo.activeTemplates(terminal.organizationId)).some((t) => t.employeeId === employee.id);
+    return ok({ ok: true, enrolled });
+  }
 
   if (body.action === 'revoke') {
     await repo.revokeTemplate(terminal.organizationId, employee.id);
@@ -142,7 +151,13 @@ async function roster(terminal: Terminal, staff: Employee[], today: string, repo
       modelVersion: templates.get(e.id)!.modelVersion,
       embeddings: await decrypt(key, templates.get(e.id)!.embeddingsEncrypted),
     }))),
-    assignable: staff.map((e) => ({ employeeId: e.id, employeeCode: e.code, displayName: e.name })),
+    assignable: staff.map((e) => ({
+      employeeId: e.id,
+      employeeCode: e.code,
+      displayName: e.name,
+      enrolledAt: templates.get(e.id)?.consentAt ?? null,
+      consentWithdrawn: withdrawn.has(e.id),
+    })),
   };
 }
 

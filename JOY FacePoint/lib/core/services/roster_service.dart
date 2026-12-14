@@ -7,7 +7,13 @@ import 'package:http/http.dart' as http;
 import '../models/terminal_models.dart';
 
 typedef Cipher = Future<Uint8List> Function(Uint8List bytes);
-typedef Assignable = ({String employeeId, String employeeCode, String displayName});
+typedef Assignable = ({
+  String employeeId,
+  String employeeCode,
+  String displayName,
+  DateTime? enrolledAt,
+  bool consentWithdrawn,
+});
 
 class RosterException implements Exception {
   final int status;
@@ -47,6 +53,8 @@ class Roster {
               employeeId: e['employeeId'] as String,
               employeeCode: e['employeeCode'] as String,
               displayName: e['displayName'] as String,
+              enrolledAt: DateTime.tryParse(e['enrolledAt'] as String? ?? ''),
+              consentWithdrawn: e['consentWithdrawn'] == true,
             ),
         ];
 }

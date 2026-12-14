@@ -1,3 +1,4 @@
+import '../core/services/enrollment_service.dart';
 import '../core/services/registration_service.dart';
 import '../core/services/setup_service.dart';
 // Sample data for preview mode and screenshots only. Production screens never read this file.
@@ -80,3 +81,15 @@ SetupData previewSetup() => (
 /// Screen 08 in preview: an empty queue.
 const SyncState previewSync =
     (online: true, pending: 0, synced: 0, review: 0, rosterAt: null, lastFailure: null, offlineProblem: null);
+
+/// Screens 09 and 10 in preview. Not real people.
+const Staff previewStaff = (
+  factory: 'Main Plant, Gate 01',
+  device: 'PREVIEW',
+  assigned: false,
+  members: [
+    (id: 's1', code: 'SAMPLE-101', name: 'Sample Asha', status: EnrollStatus.enrolled, enrolledAt: null),
+    (id: 's2', code: 'SAMPLE-102', name: 'Sample Bala', status: EnrollStatus.pending, enrolledAt: null),
+    (id: 's3', code: 'SAMPLE-103', name: 'Sample Chitra', status: EnrollStatus.pending, enrolledAt: null),
+  ],
+);

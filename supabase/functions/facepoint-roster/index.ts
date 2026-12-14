@@ -84,9 +84,9 @@ function supabaseRepo(db: any): Repo {
     },
     async activeTemplates(organizationId) {
       const rows = await all((from, to) => db.from('facepoint_templates')
-        .select('employee_id, embeddings_encrypted, model_version')
+        .select('employee_id, embeddings_encrypted, model_version, consent_at')
         .eq('organization_id', organizationId).is('revoked_at', null).order('id').range(from, to));
-      return rows.map((r) => ({ employeeId: r.employee_id, embeddingsEncrypted: r.embeddings_encrypted, modelVersion: r.model_version }));
+      return rows.map((r) => ({ employeeId: r.employee_id, embeddingsEncrypted: r.embeddings_encrypted, modelVersion: r.model_version, consentAt: r.consent_at }));
     },
     async withdrawnConsent(organizationId) {
       const rows = await all((from, to) => db.from('faceattend_consents')

@@ -16,6 +16,7 @@ import 'package:joy_facepoint/core/services/qr_camera.dart';
 import 'package:joy_facepoint/core/services/qr_validation.dart';
 import 'package:joy_facepoint/ui/device_registration_screen.dart';
 import 'package:joy_facepoint/ui/registration_success_screen.dart';
+import 'package:joy_facepoint/ui/enrollment_home_screen.dart';
 import 'package:joy_facepoint/ui/factory_setup_screen.dart';
 import 'package:joy_facepoint/ui/shift_policy_screen.dart';
 import 'package:joy_facepoint/ui/sync_review_screen.dart';
@@ -103,6 +104,13 @@ void main() {
           onViewShifts: () {},
           onContinue: () {},
           onExit: () {}),
+      '0i-enrollment-home': EnrollmentHomeScreen(
+          load: () async => previewStaff,
+          cached: () => null,
+          check: (m, p) async => false,
+          preview: true,
+          onSelected: (_) {},
+          onDone: () {}),
       '0d-qr-scanner': QrScannerScreen(
           mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),
       '1-kiosk-home': home(),

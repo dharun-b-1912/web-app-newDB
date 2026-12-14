@@ -26,6 +26,11 @@ class _ToolsScreenState extends State<ToolsScreen> {
           title: const Text('Terminal tools'),
           actions: [
             IconButton(
+              tooltip: 'Employee enrollment',
+              icon: const Icon(Icons.groups_outlined),
+              onPressed: () => Navigator.of(context).pushNamed('/enrollment-home'),
+            ),
+            IconButton(
               tooltip: 'Factory setup',
               icon: const Icon(Icons.factory_outlined),
               onPressed: () => Navigator.of(context).pushNamed('/factory-setup'),

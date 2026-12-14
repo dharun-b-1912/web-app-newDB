@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/terminal_models.dart';
+import 'enrollment_service.dart';
 import 'face_matcher.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
@@ -128,7 +129,7 @@ class TerminalController extends ChangeNotifier {
   /// Null when the build has no server configured.
   Fetch? get _check => _send('roster');
 
-  Fetch? _send(String action) => _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
+  Fetch? _send(String action, [Map<String, dynamic> more = const {}]) => _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
       ? null
       : (key) async {
           final client = http.Client();
@@ -142,7 +143,7 @@ class TerminalController extends ChangeNotifier {
               url: _supabaseUrl,
               anonKey: _supabaseAnonKey,
               deviceToken: key,
-            ).call({'action': action});
+            ).call({'action': action, ...more});
           } finally {
             client.close();
           }
@@ -170,6 +171,19 @@ class TerminalController extends ChangeNotifier {
         cachedLocation: roster?.workLocation,
         now: DateTime.now().toUtc(),
       );
+
+  /// The staff list as the server has it now.
+  Future<Staff> currentStaff() async => staffFrom(
+      Roster.fromJson(await askServer(_deviceToken, fetch: _send('roster')), DateTime.now().toUtc()));
+
+  Staff? get cachedStaff => switch (roster) { final r? => staffFrom(r), null => null };
+
+  /// True when already enrolled. Throws [RosterException] with the server's reason.
+  Future<bool> checkEligibility(String employeeId, String adminPin) async {
+    final send = _send('eligibility', {'employeeId': employeeId, 'adminPin': adminPin});
+    if (send == null) throw const RosterException(0, 'No server is configured');
+    return (await send(_deviceToken))['enrolled'] == true;
+  }
 
   SyncState get syncSummary =>
       syncState(events, online: isOnline, rosterAt: roster?.fetchedAt, offlineProblem: rosterProblem);

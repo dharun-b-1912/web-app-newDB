@@ -7,10 +7,12 @@ import 'core/models/terminal_models.dart';
 import 'core/services/qr_camera.dart';
 import 'core/services/qr_validation.dart';
 import 'core/services/registration_service.dart';
+import 'core/services/enrollment_service.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
+import 'ui/enrollment_home_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
@@ -128,8 +130,20 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 onContinue: () => Navigator.of(context).pushNamed('/enrollment-home'),
                 onExit: () => _finishSetup(context),
               ),
-          '/enrollment-home': (context) =>
-              EnrollmentHomeScreen(preview: widget.preview, onDone: () => _finishSetup(context)),
+          '/enrollment-home': (context) => EnrollmentHomeScreen(
+                load: widget.preview ? () async => previewStaff : _ctrl.currentStaff,
+                cached: widget.preview ? () => previewStaff : () => _ctrl.cachedStaff,
+                check: widget.preview
+                    ? (member, _) async => member.status == EnrollStatus.enrolled
+                    : (member, pin) => _ctrl.checkEligibility(member.id, pin),
+                preview: widget.preview,
+                onSelected: (member) => Navigator.of(context).pushNamed('/employee-verification', arguments: member),
+                onDone: () => _finishSetup(context),
+              ),
+          '/employee-verification': (context) => EmployeeVerificationScreen(
+                member: ModalRoute.of(context)!.settings.arguments! as StaffMember,
+                onDone: () => _finishSetup(context),
+              ),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,

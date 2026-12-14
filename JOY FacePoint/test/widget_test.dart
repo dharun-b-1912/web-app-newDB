@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -58,7 +59,9 @@ void main() {
     expect(find.text('Sync Settings & Review'), findsOneWidget);
     await tapVisible(tester, find.text('Complete Device Setup'));
     await tapVisible(tester, find.text('Continue to Employee Enrollment'));
-    await tapVisible(tester, find.text('Continue to kiosk preview'));
+    expect(find.text('Employee Enrollment'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Go to kiosk'), 200, scrollable: find.byType(Scrollable).first);
+    await tapVisible(tester, find.text('Go to kiosk'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));
     expect(find.text('Check-In Successful'), findsOneWidget);
