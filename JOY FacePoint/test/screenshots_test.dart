@@ -10,6 +10,7 @@ import 'package:joy_facepoint/ui/preview_data.dart';
 import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
 import 'package:joy_facepoint/ui/result_screen.dart';
 import 'package:joy_facepoint/ui/scan_screen.dart';
+import 'package:joy_facepoint/ui/device_mode_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 import 'package:joy_facepoint/ui/welcome_screen.dart';
 
@@ -59,6 +60,7 @@ void main() {
         onVerifyDevice: () async {},
         onSettings: () {},
       ),
+      '0b-setup-mode': DeviceModeScreen(onContinue: () async {}),
       '1-kiosk-home': home(),
       '2-face-scan': ScanScreen(
         action: AttendanceAction.checkIn,

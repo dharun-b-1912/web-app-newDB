@@ -34,7 +34,12 @@ void main() {
     await tester.pumpWidget(const JoyFacePointApp(preview: true));
     await tester.pumpAndSettle();
     await tapVisible(tester, find.text('Start Device Setup'));
-    expect(find.text('Choose Device Mode'), findsOneWidget);
+    expect(find.text('Choose Setup Mode'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapVisible(tester, find.text('Start Device Setup'));
+    await tapVisible(tester, find.text('Continue'));
+    expect(find.text('Register Device'), findsOneWidget);
     await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));

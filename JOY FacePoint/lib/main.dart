@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'core/models/terminal_models.dart';
 import 'core/services/terminal_controller.dart';
+import 'ui/device_mode_screen.dart';
 import 'ui/device_setup_screens.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
@@ -52,7 +53,14 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
         theme: facePointTheme(),
         home: _Kiosk(ctrl: _ctrl, preview: widget.preview),
         routes: {
-          '/device-mode-selection': (_) => DeviceModeScreen(preview: widget.preview),
+          '/device-mode-selection': (context) => DeviceModeScreen(
+                onContinue: () async {
+                  final done = await Navigator.of(context).pushNamed('/device-registration');
+                  if (done == true && context.mounted) Navigator.of(context).pop(true);
+                },
+              ),
+          '/device-registration': (_) =>
+              VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview, title: 'Register Device'),
           '/verify-device': (_) => VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview),
         },
       );
