@@ -1,3 +1,9 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import '../core/services/camera_check.dart';
 import '../core/services/enrollment_service.dart';
 import '../core/services/registration_service.dart';
 import '../core/services/setup_service.dart';
@@ -103,3 +109,25 @@ Eligibility previewEligibility(StaffMember member) => (
       consentAt: null,
       checkedAt: previewNow,
     );
+
+/// Screen 12 in preview: no camera, and a blank square instead of a photo.
+class PreviewFaceCamera implements FaceCamera {
+  @override
+  Future<CameraStatus> open() async => CameraStatus.ready;
+
+  @override
+  Widget preview() => const AspectRatio(
+        aspectRatio: 3 / 4,
+        child: ColoredBox(color: Colors.black26, child: Center(child: Icon(Icons.videocam_off, color: Colors.white54))),
+      );
+
+  @override
+  Future<Uint8List> capture() async => base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+
+  @override
+  Future<void> close() async {}
+}
+
+Future<Map<String, dynamic>> previewEvaluation(Uint8List _) async =>
+    {'faceCount': 1, 'qualityOk': true, 'livenessScore': 1.0, 'embedding': [1.0], 'modelVersion': 'sample'};

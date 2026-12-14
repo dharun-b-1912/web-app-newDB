@@ -9,6 +9,7 @@ import 'core/services/qr_validation.dart';
 import 'core/services/registration_service.dart';
 import 'core/services/camera_check.dart';
 import 'core/services/enrollment_service.dart';
+import 'core/services/native_biometric_bridge.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
@@ -17,6 +18,7 @@ import 'ui/employee_verification_screen.dart';
 import 'ui/enrollment_home_screen.dart';
 import 'ui/enrollment_preparation_screen.dart';
 import 'ui/factory_setup_screen.dart';
+import 'ui/front_capture_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
@@ -184,8 +186,25 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               onDone: () => _finishSetup(context),
             );
           },
-          '/front-face-capture': (context) =>
-              FaceCaptureScreen(member: _selected(context).member, onDone: () => _finishSetup(context)),
+          '/front-face-capture': (context) {
+            final args = _selected(context);
+            return FrontCaptureScreen(
+              member: args.member,
+              camera: widget.preview ? PreviewFaceCamera.new : DeviceFaceCamera.new,
+              evaluate: widget.preview ? previewEvaluation : NativeBiometricBridge.evaluateFrame,
+              verify: args.verify,
+              preview: widget.preview,
+              onAccepted: (front) => Navigator.of(context)
+                  .pushNamed('/multi-angle-capture', arguments: (selected: args, front: front)),
+            );
+          },
+          '/multi-angle-capture': (context) {
+            final passed = ModalRoute.of(context)!.settings.arguments as ({VerificationArgs selected, FrontCapture front})?;
+            return MultiAngleCaptureScreen(
+              member: passed?.selected.member ?? previewStaff.members[1],
+              onDone: () => _finishSetup(context),
+            );
+          },
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,
@@ -331,7 +350,7 @@ class _ScanPageState extends State<_ScanPage> {
       result = widget.preview
           ? sample ?? previewResult(widget.action)
           : await widget.ctrl.verifyCapturedFrameAndRecord(
-              imageBytes: await (await _camera!.takePicture()).readAsBytes(),
+              imageBytes: await readAndDelete(await _camera!.takePicture()),
               action: widget.action,
             );
     } catch (_) {

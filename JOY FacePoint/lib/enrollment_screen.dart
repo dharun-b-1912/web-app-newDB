@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
+import 'core/services/camera_check.dart';
 import 'core/services/face_matcher.dart';
 import 'core/services/native_biometric_bridge.dart';
 import 'core/services/roster_service.dart';
@@ -103,7 +104,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
 
   Future<void> _capture() => _run(() async {
         final file = await _camera!.takePicture();
-        final eval = await NativeBiometricBridge.evaluateFrame(await file.readAsBytes());
+        final eval = await NativeBiometricBridge.evaluateFrame(await readAndDelete(file));
         _message = captureProblem(eval, _captures);
         if (_message != null) return;
         _captures.add(_embedding(eval));
