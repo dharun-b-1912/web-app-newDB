@@ -20,7 +20,9 @@ class DeviceRegistrationScreen extends StatefulWidget {
   final Map<String, dynamic> device;
   final String version;
   final VoidCallback onQr;
-  final VoidCallback onDone;
+  /// Called with the server's answer, or with [sample] in preview.
+  final ValueChanged<Registration> onRegistered;
+  final Registration? sample;
 
   const DeviceRegistrationScreen({
     super.key,
@@ -29,7 +31,8 @@ class DeviceRegistrationScreen extends StatefulWidget {
     required this.preview,
     required this.device,
     required this.onQr,
-    required this.onDone,
+    required this.onRegistered,
+    this.sample,
     this.version = const String.fromEnvironment('FLUTTER_BUILD_NAME'),
   });
 
@@ -43,7 +46,6 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
   bool _busy = false;
   String? _previewNote;
   RegistrationError? _error;
-  Registration? _result;
 
   @override
   void dispose() {
@@ -67,7 +69,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
     try {
       final result = await widget.register(_key.text);
       _key.clear();
-      if (mounted) setState(() => _result = result);
+      if (mounted) widget.onRegistered(result);
     } on RegistrationError catch (e) {
       if (mounted) setState(() => _error = e);
     } catch (_) {
@@ -92,8 +94,6 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
         const SizedBox(height: 16),
         FilledButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('Back')),
       ];
-    } else if (_result != null) {
-      body = _success(_result!, mode);
     } else {
       body = _form(mode);
     }
@@ -193,9 +193,9 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
           const Text('Preview: nothing is sent to a server.',
               textAlign: TextAlign.center, style: TextStyle(color: FacePointColors.supporting, fontSize: 12)),
           TextButton(
-            onPressed: widget.onDone,
+            onPressed: () => widget.onRegistered(widget.sample!),
             style: TextButton.styleFrom(foregroundColor: FacePointColors.cyan),
-            child: const Text('Continue to kiosk preview'),
+            child: const Text('Show sample success screen'),
           ),
         ],
         const SizedBox(height: 12),
@@ -301,27 +301,6 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
     );
   }
 
-  List<Widget> _success(Registration result, DeviceMode mode) => [
-        const Center(child: ResultBadge(color: FacePointColors.success, icon: Icons.check, drawCheck: true)),
-        const SizedBox(height: 12),
-        const Text('Device registered',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-        const SizedBox(height: 16),
-        _Panel(
-          color: FacePointColors.success,
-          child: Column(
-            children: [
-              _Line('Organization', result.organizationName),
-              _Line('Location', result.workLocationName),
-              _Line('Terminal', result.serialNumber),
-              _Line('Mode', mode.label),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        FilledButton(onPressed: widget.onDone, child: const Text('Continue')),
-      ];
 }
 
 class _ModeChip extends StatelessWidget {

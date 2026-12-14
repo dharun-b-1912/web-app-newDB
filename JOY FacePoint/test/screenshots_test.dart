@@ -15,9 +15,11 @@ import 'package:joy_facepoint/ui/qr_scanner_screen.dart';
 import 'package:joy_facepoint/core/services/qr_camera.dart';
 import 'package:joy_facepoint/core/services/qr_validation.dart';
 import 'package:joy_facepoint/ui/device_registration_screen.dart';
+import 'package:joy_facepoint/ui/registration_success_screen.dart';
 import 'package:joy_facepoint/core/services/registration_service.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 import 'package:joy_facepoint/ui/welcome_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> loadFont(String family, List<String> files) async {
   final root = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
@@ -32,6 +34,7 @@ void main() {
   final wanted = Platform.environment.containsKey('SCREENSHOTS');
 
   testWidgets('render the kiosk screens', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     await tester.runAsync(() async {
       await loadFont('Roboto', ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf', 'roboto-black.ttf']);
       await loadFont('MaterialIcons', ['materialicons-regular.otf']);
@@ -73,7 +76,14 @@ void main() {
         device: const {'deviceModel': 'Acme Tab', 'androidSdk': 34},
         version: '0.1.0',
         onQr: () {},
-        onDone: () {},
+        onRegistered: (_) {},
+      ),
+      '0e-registered': RegistrationSuccessScreen(
+        known: (registration: previewRegistration(assigned: false), at: previewNow, offline: false),
+        status: () async => throw UnimplementedError(),
+        preview: true,
+        onContinue: () async {},
+        onBackToSetup: () {},
       ),
       '0d-qr-scanner': QrScannerScreen(
           mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),

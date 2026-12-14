@@ -37,3 +37,23 @@ class VerifyDeviceScreen extends StatelessWidget {
         ),
       );
 }
+
+/// Route `/factory-setup`, screen 06, not built yet.
+class FactorySetupScreen extends StatelessWidget {
+  final bool preview;
+  final VoidCallback onDone;
+  const FactorySetupScreen({super.key, required this.preview, required this.onDone});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Factory Setup')),
+        body: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const Text('Factory setup is not built yet. The device is registered and can be used.'),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: onDone, child: Text(preview ? 'Continue to kiosk preview' : 'Go to kiosk')),
+          ],
+        ),
+      );
+}

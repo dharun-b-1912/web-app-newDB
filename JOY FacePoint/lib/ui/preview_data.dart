@@ -1,3 +1,4 @@
+import '../core/services/registration_service.dart';
 // Sample data for preview mode and screenshots only. Production screens never read this file.
 import '../core/models/terminal_models.dart';
 
@@ -26,4 +27,13 @@ ScanResult previewResult(AttendanceAction action, {bool offline = false}) => Sca
         AttendanceAction.breakStart => const [('Break type', 'Lunch break')],
         AttendanceAction.breakEnd => const [('Break duration', '30 minutes')],
       },
+    );
+
+/// Screen 05 in preview. Not a real terminal.
+Registration previewRegistration({required bool assigned}) => (
+      terminalId: 'preview-0001',
+      organizationName: previewOrganization,
+      workLocationName: previewLocation,
+      serialNumber: 'PREVIEW',
+      assigned: assigned,
     );

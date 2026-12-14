@@ -8,19 +8,26 @@ import 'theme.dart';
 /// Back, brand and an animated "Step n of 4" bar.
 class OnboardingHeader extends StatelessWidget {
   final int step;
+  final String? label;
+
+  /// Off once going back could repeat something.
+  final bool back;
   static const steps = 4;
-  const OnboardingHeader({super.key, required this.step});
+  const OnboardingHeader({super.key, required this.step, this.label, this.back = true});
 
   @override
   Widget build(BuildContext context) => Column(
         children: [
           Row(
             children: [
-              IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                tooltip: 'Back',
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-              ),
+              if (back)
+                IconButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  tooltip: 'Back',
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                )
+              else
+                const SizedBox(width: 48, height: 48),
               const SizedBox(width: 4),
               const Expanded(
                 child: FittedBox(
@@ -38,6 +45,10 @@ class OnboardingHeader extends StatelessWidget {
               const SizedBox(width: 52),
             ],
           ),
+          if (label != null)
+            Text(label!,
+                style: const TextStyle(
+                    fontSize: 11, letterSpacing: 2, fontWeight: FontWeight.w700, color: FacePointColors.cyan)),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
             child: Row(

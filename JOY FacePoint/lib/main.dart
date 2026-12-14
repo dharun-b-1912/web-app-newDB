@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'core/models/terminal_models.dart';
 import 'core/services/qr_camera.dart';
 import 'core/services/qr_validation.dart';
+import 'core/services/registration_service.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
@@ -14,6 +15,7 @@ import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
 import 'ui/preview_data.dart';
+import 'ui/registration_success_screen.dart';
 import 'ui/result_screen.dart';
 import 'ui/scan_screen.dart';
 import 'ui/theme.dart';
@@ -37,6 +39,9 @@ class JoyFacePointApp extends StatefulWidget {
 class _JoyFacePointAppState extends State<JoyFacePointApp> {
   final TerminalController _ctrl = TerminalController();
 
+  /// Preview starts on welcome, as a new device does, until setup is finished.
+  final ValueNotifier<bool> _entered = ValueNotifier(false);
+
   @override
   void initState() {
     super.initState();
@@ -47,6 +52,7 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
   @override
   void dispose() {
     _ctrl.dispose();
+    _entered.dispose();
     super.dispose();
   }
 
@@ -55,13 +61,11 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
         title: 'JOY FacePoint',
         debugShowCheckedModeBanner: false,
         theme: facePointTheme(),
-        home: _Kiosk(ctrl: _ctrl, preview: widget.preview),
+        home: _Kiosk(ctrl: _ctrl, preview: widget.preview, entered: _entered),
         routes: {
           '/device-mode-selection': (context) => DeviceModeScreen(
                 onContinue: (mode) async {
-                  final done =
-                      await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);
-                  if (done == true && context.mounted) Navigator.of(context).pop(true);
+                  await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);
                 },
               ),
           '/device-registration': (context) {
@@ -72,12 +76,32 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               preview: widget.preview,
               device: _ctrl.deviceIntegrity,
               onQr: () => Navigator.of(context).pushNamed('/qr-registration', arguments: mode?.value),
-              // Preview hands back to the welcome screen; a real device is already home.
-              onDone: () => widget.preview
-                  ? Navigator.of(context).pop(true)
-                  : Navigator.of(context).popUntil((route) => route.isFirst),
+              sample: widget.preview ? previewRegistration(assigned: mode == DeviceMode.assignedDevice) : null,
+              // Nothing before it stays on the stack, so back cannot register again.
+              onRegistered: (registration) => Navigator.of(context).pushNamedAndRemoveUntil(
+                '/device-registration-success',
+                (route) => route.isFirst,
+                arguments: (registration: registration, at: DateTime.now().toUtc(), offline: false),
+              ),
             );
           },
+          '/device-registration-success': (context) {
+            final argument = ModalRoute.of(context)?.settings.arguments;
+            return RegistrationSuccessScreen(
+              known: argument is Confirmed ? argument : null,
+              status: _ctrl.currentRegistration,
+              preview: widget.preview,
+              onContinue: () => Navigator.of(context).pushNamed('/factory-setup'),
+              onBackToSetup: () => Navigator.of(context).popUntil((route) => route.isFirst),
+            );
+          },
+          '/factory-setup': (context) => FactorySetupScreen(
+                preview: widget.preview,
+                onDone: () {
+                  _entered.value = true;
+                  Navigator.of(context).popUntil((route) => route.isFirst);
+                },
+              ),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,
@@ -92,7 +116,8 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
 class _Kiosk extends StatefulWidget {
   final TerminalController ctrl;
   final bool preview;
-  const _Kiosk({required this.ctrl, required this.preview});
+  final ValueNotifier<bool> entered;
+  const _Kiosk({required this.ctrl, required this.preview, required this.entered});
 
   @override
   State<_Kiosk> createState() => _KioskState();
@@ -100,9 +125,6 @@ class _Kiosk extends StatefulWidget {
 
 class _KioskState extends State<_Kiosk> {
   late final Timer _clock;
-
-  /// Preview starts on welcome, as a new device does.
-  bool _entered = false;
 
   @override
   void initState() {
@@ -120,7 +142,7 @@ class _KioskState extends State<_Kiosk> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: widget.ctrl,
+        listenable: Listenable.merge([widget.ctrl, widget.entered]),
         builder: (context, _) => AnimatedSwitcher(
           duration: reducedMotion(context) ? Duration.zero : const Duration(milliseconds: 300),
           child: _root(context),
@@ -135,14 +157,13 @@ class _KioskState extends State<_Kiosk> {
   }
 
   Future<void> _startSetup() async {
-    final enter = await Navigator.of(context).pushNamed('/device-mode-selection');
-    if (enter == true && mounted) setState(() => _entered = true);
+    await Navigator.of(context).pushNamed('/device-mode-selection');
   }
 
   Widget _root(BuildContext context) {
           final c = widget.ctrl;
           final preview = widget.preview;
-          if (preview ? !_entered : c.needsKey) {
+          if (preview ? !widget.entered.value : c.needsKey) {
             return WelcomeScreen(
               status: _status(c),
               online: preview || !c.loaded || c.isOnline,

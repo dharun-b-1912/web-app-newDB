@@ -47,6 +47,10 @@ void main() {
     await tapVisible(tester, find.text('Register using QR Code'));
     expect(find.text('Scan Registration QR'), findsOneWidget);
     await tapVisible(tester, find.text('Enter Registration Code Manually'));
+    await tapVisible(tester, find.text('Show sample success screen'));
+    expect(find.text('Device Registered Successfully!'), findsOneWidget);
+    expect(find.text('Preview sample: nothing was registered.'), findsOneWidget);
+    await tapVisible(tester, find.text('Continue to Factory Setup'));
     await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));

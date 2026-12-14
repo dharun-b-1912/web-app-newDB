@@ -124,34 +124,60 @@ class TerminalController extends ChangeNotifier {
     await _loop.run();
   }
 
+  /// Null when the build has no server configured.
+  Fetch? get _check => _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
+      ? null
+      : (key) async {
+          final client = http.Client();
+          try {
+            // Only `call` is used, so a refused key leaves the cached roster alone.
+            return await RosterService(
+              client,
+              seal: NativeBiometricBridge.seal,
+              open: NativeBiometricBridge.open,
+              cache: File(p.join(await getDatabasesPath(), 'facepoint_roster.bin')),
+              url: _supabaseUrl,
+              anonKey: _supabaseAnonKey,
+              deviceToken: key,
+            ).call({'action': 'roster'});
+          } finally {
+            client.close();
+          }
+        };
+
   /// Checks the key with the server before it replaces anything on this device.
   Future<Registration> register(String key, DeviceMode mode) => registerTerminal(
         key,
         mode,
-        fetch: _supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty
-            ? null
-            : (candidate) async {
-                final client = http.Client();
-                try {
-                  // Only `call` is used, so a refused key leaves the cached roster alone.
-                  return await RosterService(
-                    client,
-                    seal: NativeBiometricBridge.seal,
-                    open: NativeBiometricBridge.open,
-                    cache: File(p.join(await getDatabasesPath(), 'facepoint_roster.bin')),
-                    url: _supabaseUrl,
-                    anonKey: _supabaseAnonKey,
-                    deviceToken: candidate,
-                  ).call({'action': 'roster'});
-                } finally {
-                  client.close();
-                }
-              },
+        fetch: _check,
         store: (accepted) async {
           await setDeviceKey(accepted);
           if (_deviceToken != accepted) throw StateError('Terminal key was not saved');
         },
       );
+
+  /// The server's current answer about this terminal, or its cached one when offline.
+  Future<Confirmed> currentRegistration() {
+    final cached = roster;
+    return registrationStatus(
+      _deviceToken,
+      fetch: _check,
+      cached: cached == null
+          ? null
+          : (
+              registration: (
+                terminalId: cached.terminalId,
+                organizationName: cached.organizationName,
+                workLocationName: cached.workLocationName,
+                serialNumber: cached.serialNumber,
+                assigned: cached.assignedEmployeeId != null,
+              ),
+              at: cached.fetchedAt,
+              offline: true,
+            ),
+      now: DateTime.now().toUtc(),
+    );
+  }
 
   void _seen(DateTime now) {
     if (_lastSeen != null && !now.isAfter(_lastSeen!)) return;

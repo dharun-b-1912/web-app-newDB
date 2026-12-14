@@ -9,12 +9,14 @@ import 'package:joy_facepoint/ui/device_registration_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
 const _ok = <String, dynamic>{
+  'terminalId': 't-1',
   'organizationName': 'Sample Factory',
   'workLocationName': 'Main Plant, Gate 01',
   'serialNumber': 'FP-001',
   'assignedEmployeeId': null,
 };
 const _result = (
+  terminalId: 't-1',
   organizationName: 'Sample Factory',
   workLocationName: 'Main Plant, Gate 01',
   serialNumber: 'FP-001',
@@ -32,7 +34,7 @@ DeviceRegistrationScreen screen({
   Future<Registration> Function(String)? register,
   bool preview = false,
   VoidCallback? onQr,
-  VoidCallback? onDone,
+  ValueChanged<Registration>? onRegistered,
 }) =>
     DeviceRegistrationScreen(
       mode: mode,
@@ -41,7 +43,8 @@ DeviceRegistrationScreen screen({
       device: const {'deviceModel': 'Acme Tab', 'androidSdk': 34},
       version: '0.1.0',
       onQr: onQr ?? () {},
-      onDone: onDone ?? () {},
+      sample: _result,
+      onRegistered: onRegistered ?? (_) {},
     );
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
@@ -163,15 +166,16 @@ void main() {
       expect(tester.widget<TextField>(_field).controller!.text, isEmpty);
     });
 
-    testWidgets('waits for the server, once, then shows what it confirmed', (tester) async {
+    testWidgets('waits for the server, once, then hands on what it confirmed', (tester) async {
       final gate = Completer<Registration>();
-      var calls = 0, done = 0;
+      var calls = 0;
+      final done = <Registration>[];
       await tester.pumpWidget(app(screen(
         register: (_) {
           calls++;
           return gate.future;
         },
-        onDone: () => done++,
+        onRegistered: done.add,
       )));
       await tester.enterText(_field, 'secret-key');
       await tester.pump();
@@ -179,16 +183,12 @@ void main() {
       expect(find.text('Waiting for server confirmation…'), findsOneWidget);
       await tap(tester, find.byType(FilledButton));
       expect(calls, 1);
-      expect(find.text('Device registered'), findsNothing);
+      expect(done, isEmpty);
 
       gate.complete(_result);
       await tester.pumpAndSettle();
-      expect(find.text('Device registered'), findsOneWidget);
-      expect(find.text('Sample Factory'), findsOneWidget);
-      expect(find.text('FP-001'), findsOneWidget);
+      expect(done, [_result]);
       expect(find.text('secret-key'), findsNothing);
-      await tap(tester, find.text('Continue'));
-      expect(done, 1);
     });
 
     testWidgets('a refusal is explained and can be retried', (tester) async {
@@ -206,7 +206,8 @@ void main() {
     });
 
     testWidgets('the QR option opens and preview sends nothing', (tester) async {
-      var qr = 0, calls = 0, done = 0;
+      var qr = 0, calls = 0;
+      final done = <Registration>[];
       await tester.pumpWidget(app(screen(
         preview: true,
         register: (_) async {
@@ -214,7 +215,7 @@ void main() {
           return _result;
         },
         onQr: () => qr++,
-        onDone: () => done++,
+        onRegistered: done.add,
       )));
       await tap(tester, find.text('Register using QR Code'));
       expect(qr, 1);
@@ -223,8 +224,8 @@ void main() {
       await tap(tester, _button);
       expect(calls, 0);
       expect(find.textContaining('Preview: nothing is sent'), findsAtLeastNWidgets(1));
-      await tap(tester, find.text('Continue to kiosk preview'));
-      expect(done, 1);
+      await tap(tester, find.text('Show sample success screen'));
+      expect(done, [_result]);
     });
 
     testWidgets('fits small phones, tablet and landscape, also with large text', (tester) async {

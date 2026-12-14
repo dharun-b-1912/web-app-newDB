@@ -2,7 +2,7 @@ import '../models/terminal_models.dart';
 import 'roster_service.dart';
 
 /// What the server confirmed about this terminal.
-typedef Registration = ({String organizationName, String workLocationName, String serialNumber, bool assigned});
+typedef Registration = ({String terminalId, String organizationName, String workLocationName, String serialNumber, bool assigned});
 
 enum RegistrationFailure {
   rejected('Registration key rejected',
@@ -11,6 +11,7 @@ enum RegistrationFailure {
   server('The server could not answer', 'Wait a moment and try again. If it continues, tell your administrator.'),
   unavailable('Registration is not available on the server', 'Ask your administrator to set up FacePoint.'),
   notConfigured('This app build has no server address', 'Ask your administrator for a configured build.'),
+  notRegistered('This device is not registered', 'Start device setup to register it.'),
   wrongMode('This key is for the other device mode', 'Go back and choose the mode this key was issued for.'),
   storage('The key could not be saved on this device', 'Restart the app and try again.');
 
@@ -31,20 +32,17 @@ class RegistrationError implements Exception {
   String toString() => 'RegistrationError(${kind.name})';
 }
 
-/// Asks the server about [key] and [store]s it only when accepted for [mode].
-/// [fetch] is null when the build has no server configured.
-Future<Registration> registerTerminal(
-  String key,
-  DeviceMode mode, {
-  required Future<Map<String, dynamic>> Function(String key)? fetch,
-  required Future<void> Function(String key) store,
-}) async {
+typedef Fetch = Future<Map<String, dynamic>> Function(String key);
+
+/// A registration and when the server said so; [offline] when it could not be re-checked.
+typedef Confirmed = ({Registration registration, DateTime at, bool offline});
+
+Future<Registration> _ask(Fetch? fetch, String key) async {
   if (fetch == null) throw const RegistrationError(RegistrationFailure.notConfigured);
-  final trimmed = key.trim();
-  final Registration result;
   try {
-    final json = await fetch(trimmed);
-    result = (
+    final json = await fetch(key);
+    return (
+      terminalId: json['terminalId'] as String,
       organizationName: json['organizationName'] as String,
       workLocationName: json['workLocationName'] as String,
       serialNumber: json['serialNumber'] as String,
@@ -61,6 +59,18 @@ Future<Registration> registerTerminal(
   } catch (_) {
     throw const RegistrationError(RegistrationFailure.server);
   }
+}
+
+/// Asks the server about [key] and [store]s it only when accepted for [mode].
+/// [fetch] is null when the build has no server configured.
+Future<Registration> registerTerminal(
+  String key,
+  DeviceMode mode, {
+  required Fetch? fetch,
+  required Future<void> Function(String key) store,
+}) async {
+  final trimmed = key.trim();
+  final result = await _ask(fetch, trimmed);
   if (result.assigned != (mode == DeviceMode.assignedDevice)) {
     throw const RegistrationError(RegistrationFailure.wrongMode);
   }
@@ -70,4 +80,21 @@ Future<Registration> registerTerminal(
     throw const RegistrationError(RegistrationFailure.storage);
   }
   return result;
+}
+
+/// Reads an existing registration with the stored [key]. Registers nothing.
+/// [cached] is the server's earlier answer, shown only when it cannot be reached.
+Future<Confirmed> registrationStatus(
+  String key, {
+  required Fetch? fetch,
+  required Confirmed? cached,
+  required DateTime now,
+}) async {
+  if (key.isEmpty) throw const RegistrationError(RegistrationFailure.notRegistered);
+  try {
+    return (registration: await _ask(fetch, key), at: now, offline: false);
+  } on RegistrationError catch (e) {
+    if (e.kind != RegistrationFailure.offline || cached == null) rethrow;
+    return (registration: cached.registration, at: cached.at, offline: true);
+  }
 }
