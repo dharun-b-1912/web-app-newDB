@@ -18,6 +18,7 @@ import 'package:joy_facepoint/ui/device_registration_screen.dart';
 import 'package:joy_facepoint/ui/registration_success_screen.dart';
 import 'package:joy_facepoint/ui/factory_setup_screen.dart';
 import 'package:joy_facepoint/ui/shift_policy_screen.dart';
+import 'package:joy_facepoint/ui/sync_review_screen.dart';
 import 'package:joy_facepoint/core/services/registration_service.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 import 'package:joy_facepoint/ui/welcome_screen.dart';
@@ -91,6 +92,17 @@ void main() {
           load: () async => previewFactory(), preview: true, onContinue: () async {}, onLater: () {}),
       '0g-shift-policy': ShiftPolicyScreen(
           load: () async => previewSetup(), preview: true, onContinue: () async {}, onLater: () {}),
+      '0h-sync-review': SyncReviewScreen(
+          factory: () async => previewFactory(),
+          check: () async => previewSetup(),
+          changes: ChangeNotifier(),
+          sync: () => previewSync,
+          syncNow: () async => '',
+          preview: true,
+          onViewFactory: () {},
+          onViewShifts: () {},
+          onContinue: () {},
+          onExit: () {}),
       '0d-qr-scanner': QrScannerScreen(
           mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),
       '1-kiosk-home': home(),

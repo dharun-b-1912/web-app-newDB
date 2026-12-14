@@ -38,19 +38,19 @@ class VerifyDeviceScreen extends StatelessWidget {
       );
 }
 
-/// Route `/sync-review`, screen 08, not built yet.
-class SyncReviewScreen extends StatelessWidget {
+/// Route `/enrollment-home`, screen 09, not built yet.
+class EnrollmentHomeScreen extends StatelessWidget {
   final bool preview;
   final VoidCallback onDone;
-  const SyncReviewScreen({super.key, required this.preview, required this.onDone});
+  const EnrollmentHomeScreen({super.key, required this.preview, required this.onDone});
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Sync Settings & Review')),
+        appBar: AppBar(title: const Text('Enrollment Home')),
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const Text('Sync settings and review is not built yet. The device is registered and can be used.'),
+            const Text('Enrollment Home is not built yet. Enroll employees from the kiosk tools for now.'),
             const SizedBox(height: 16),
             FilledButton(onPressed: onDone, child: Text(preview ? 'Continue to kiosk preview' : 'Go to kiosk')),
           ],

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/terminal_models.dart';
 import 'registration_service.dart';
 import 'roster_service.dart';
 
@@ -24,23 +25,23 @@ class AttendanceSetup {
   int get staff => (json['staff'] as num?)?.toInt() ?? 0;
 
   List<ShiftToday> get shifts => [
-        for (final s in (json['shifts'] as List?) ?? const [])
-          (name: '${s['name']}', timing: '${s['timing'] ?? ''}', employees: (s['employees'] as num).toInt()),
-      ];
+    for (final s in (json['shifts'] as List?) ?? const [])
+      (name: '${s['name']}', timing: '${s['timing'] ?? ''}', employees: (s['employees'] as num).toInt()),
+  ];
 
   List<Policy> get policies => [
-        for (final p in (json['policies'] as List?) ?? const [])
-          (
-            name: '${p['name']}',
-            description: p['description'] as String?,
-            effectiveFrom: p['effectiveFrom'] as String?,
-            appliesTo: p['appliesTo'] as String?,
-            rules: {
-              for (final group in ((p['rules'] as Map?) ?? const {}).entries)
-                '${group.key}': {for (final r in (group.value as Map).entries) '${r.key}': '${r.value}'},
-            },
-          ),
-      ];
+    for (final p in (json['policies'] as List?) ?? const [])
+      (
+        name: '${p['name']}',
+        description: p['description'] as String?,
+        effectiveFrom: p['effectiveFrom'] as String?,
+        appliesTo: p['appliesTo'] as String?,
+        rules: {
+          for (final group in ((p['rules'] as Map?) ?? const {}).entries)
+            '${group.key}': {for (final r in (group.value as Map).entries) '${r.key}': '${r.value}'},
+        },
+      ),
+  ];
 
   bool sameAs(AttendanceSetup other) => jsonEncode(json) == jsonEncode(other.json);
 }
@@ -80,4 +81,40 @@ bool isOvernight(String timing) {
   if (parts.length != 2) return false;
   final start = minutes(parts[0]), end = minutes(parts[1]);
   return start != null && end != null && end < start;
+}
+
+/// What screen 08 shows about the local punch queue.
+typedef SyncState = ({
+  bool online,
+  int pending,
+  int synced,
+  int review,
+  DateTime? rosterAt,
+  String? lastFailure,
+
+  /// Why nobody could be matched right now, or null.
+  String? offlineProblem,
+});
+
+/// [events] newest first.
+SyncState syncState(
+  List<OfflineAttendanceEvent> events, {
+  required bool online,
+  required DateTime? rosterAt,
+  required String? offlineProblem,
+}) {
+  int count(SyncStatus s) => events.where((e) => e.syncStatus == s).length;
+  // A pending row's note is either how it was captured or why a send failed.
+  final failed = events.where(
+    (e) => e.syncStatus == SyncStatus.pending && (e.syncNote?.startsWith(RegExp('Could not|Server ')) ?? false),
+  );
+  return (
+    online: online,
+    pending: count(SyncStatus.pending),
+    synced: count(SyncStatus.synced),
+    review: count(SyncStatus.flagged),
+    rosterAt: rosterAt,
+    lastFailure: failed.isEmpty ? null : failed.first.syncNote,
+    offlineProblem: offlineProblem,
+  );
 }

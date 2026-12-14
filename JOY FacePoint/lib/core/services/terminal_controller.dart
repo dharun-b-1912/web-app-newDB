@@ -171,6 +171,15 @@ class TerminalController extends ChangeNotifier {
         now: DateTime.now().toUtc(),
       );
 
+  SyncState get syncSummary =>
+      syncState(events, online: isOnline, rosterAt: roster?.fetchedAt, offlineProblem: rosterProblem);
+
+  /// Sends what is queued and says what happened.
+  Future<String> syncNow() async {
+    await _loop.run();
+    return statusBanner ?? '';
+  }
+
   Future<SetupData> currentSetup() async => (
         factory: await currentFactory(),
         setup: await attendanceSetup(_deviceToken, fetch: _send('setup')),

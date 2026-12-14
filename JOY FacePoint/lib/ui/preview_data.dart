@@ -76,3 +76,7 @@ SetupData previewSetup() => (
         ],
       }),
     );
+
+/// Screen 08 in preview: an empty queue.
+const SyncState previewSync =
+    (online: true, pending: 0, synced: 0, review: 0, rosterAt: null, lastFailure: null, offlineProblem: null);

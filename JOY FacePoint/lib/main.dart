@@ -20,6 +20,7 @@ import 'ui/registration_success_screen.dart';
 import 'ui/result_screen.dart';
 import 'ui/scan_screen.dart';
 import 'ui/shift_policy_screen.dart';
+import 'ui/sync_review_screen.dart';
 import 'ui/theme.dart';
 import 'ui/tools_screen.dart';
 import 'ui/welcome_screen.dart';
@@ -112,10 +113,23 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
           '/shift-policy-setup': (context) => ShiftPolicyScreen(
                 load: widget.preview ? () async => previewSetup() : _ctrl.currentSetup,
                 preview: widget.preview,
-                onContinue: () => Navigator.of(context).pushNamed('/sync-review'),
+                onContinue: () => Navigator.of(context).pushNamed('/sync-settings-review'),
                 onLater: () => _finishSetup(context),
               ),
-          '/sync-review': (context) => SyncReviewScreen(preview: widget.preview, onDone: () => _finishSetup(context)),
+          '/sync-settings-review': (context) => SyncReviewScreen(
+                factory: widget.preview ? () async => previewFactory() : _ctrl.currentFactory,
+                check: widget.preview ? () async => previewSetup() : _ctrl.currentSetup,
+                changes: _ctrl,
+                sync: widget.preview ? () => previewSync : () => _ctrl.syncSummary,
+                syncNow: widget.preview ? () async => 'Preview: nothing was sent.' : _ctrl.syncNow,
+                preview: widget.preview,
+                onViewFactory: () => Navigator.of(context).popUntil(ModalRoute.withName('/factory-setup')),
+                onViewShifts: () => Navigator.of(context).popUntil(ModalRoute.withName('/shift-policy-setup')),
+                onContinue: () => Navigator.of(context).pushNamed('/enrollment-home'),
+                onExit: () => _finishSetup(context),
+              ),
+          '/enrollment-home': (context) =>
+              EnrollmentHomeScreen(preview: widget.preview, onDone: () => _finishSetup(context)),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,
