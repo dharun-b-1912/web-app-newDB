@@ -6,10 +6,10 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Matrix
-import android.graphics.RectF
+import android.graphics.Paint
 import androidx.exifinterface.media.ExifInterface
-import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
@@ -20,14 +20,12 @@ import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 class BiometricInferenceEngine(private val context: Context) {
 
     companion object {
-        const val MODEL_VERSION = "yunet2023mar+sface2021dec+minifasnetv2"
+        const val MODEL_VERSION = "yunet2023mar+sface2021dec-aligned+minifasnetv2"
 
         private val EXPECTED_SHA256 = mapOf(
             "models/face_detection_yunet_2023mar.onnx" to "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
@@ -155,10 +153,9 @@ class BiometricInferenceEngine(private val context: Context) {
             )
         }
 
-        val faceRect = detections.first()
-        val faceCrop = cropWithMargin(bitmap, faceRect, 0.25f)
-        val livenessScore = runMiniFASNetLiveness(faceCrop)
-        val embedding = runSFaceEmbedding(cropWithMargin(bitmap, faceRect, 0.05f))
+        val face = detections.first()
+        val livenessScore = runMiniFASNetLiveness(livenessInput(bitmap, face))
+        val embedding = runSFaceEmbedding(alignFace(bitmap, face))
 
         return mapOf(
             "faceCount" to 1,
@@ -206,209 +203,126 @@ class BiometricInferenceEngine(private val context: Context) {
         return sum / pixels.size
     }
 
-    private fun runYuNetDetection(bitmap: Bitmap): List<RectF> {
-        val env = ortEnv ?: return emptyList()
-        val session = yunetSession ?: return emptyList()
+    private fun runYuNetDetection(bitmap: Bitmap): List<Box> {
+        val env = ortEnv!!
+        val session = yunetSession!!
 
-        // YuNet 2023mar expects NCHW float32 BGR input (e.g. 1x3x640x640 or 1x3x320x320)
-        val inputW = 320
-        val inputH = 320
-        val resized = Bitmap.createScaledBitmap(bitmap, inputW, inputH, true)
-        val pixels = IntArray(inputW * inputH)
-        resized.getPixels(pixels, 0, inputW, 0, 0, inputW, inputH)
-
-        val floatBuffer = FloatBuffer.allocate(3 * inputH * inputW)
-        val channelSize = inputH * inputW
-        for (i in 0 until channelSize) {
-            val p = pixels[i]
-            val r = ((p shr 16) and 0xFF).toFloat()
-            val g = ((p shr 8) and 0xFF).toFloat()
-            val b = (p and 0xFF).toFloat()
-            floatBuffer.put(i, b)
-            floatBuffer.put(channelSize + i, g)
-            floatBuffer.put(2 * channelSize + i, r)
+        // The 2023mar graph is fixed at 1x3x640x640, BGR 0-255.
+        val size = 640
+        val box = FaceGeometry.letterbox(bitmap.width, bitmap.height, size)
+        val canvasBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val matrix = Matrix().apply {
+            postScale(box.scale, box.scale)
+            postTranslate(box.padX, box.padY)
         }
-        floatBuffer.rewind()
+        Canvas(canvasBitmap).drawBitmap(bitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
 
-        val inputName = session.inputNames.first()
-        val tensor = OnnxTensor.createTensor(env, floatBuffer, longArrayOf(1, 3, inputH.toLong(), inputW.toLong()))
-        val results = tensor.use { t ->
-            session.run(mapOf(inputName to t))
-        }
-
-        // Parse YuNet multi-scale or decoded output safely:
-        // If decoded [N, 15] -> [x, y, w, h, ..., score]
-        // If multi-scale cls/obj/bbox heads -> find highest-scoring anchor across strides 8, 16, 32
-        val boxes = mutableListOf<RectF>()
-        results.use { res ->
-            if (res.size() == 1) {
-                val out = res[0].value
-                if (out is Array<*>) {
-                    @Suppress("UNCHECKED_CAST")
-                    val rows = out as? Array<FloatArray>
-                    if (rows != null) {
-                        for (row in rows) {
-                            if (row.size >= 15 && row[14] >= 0.65f) {
-                                val x = (row[0] / inputW) * bitmap.width
-                                val y = (row[1] / inputH) * bitmap.height
-                                val w = (row[2] / inputW) * bitmap.width
-                                val h = (row[3] / inputH) * bitmap.height
-                                boxes.add(RectF(x, y, x + w, y + h))
-                            }
+        val tensor = OnnxTensor.createTensor(env, bgrPlanes(canvasBitmap), longArrayOf(1, 3, size.toLong(), size.toLong()))
+        val found = mutableListOf<Box>()
+        tensor.use { input ->
+            session.run(mapOf(session.inputNames.first() to input)).use { res ->
+                for (stride in intArrayOf(8, 16, 32)) {
+                    val cls = headRows(res, "cls_$stride")
+                    val obj = headRows(res, "obj_$stride")
+                    val bbox = headRows(res, "bbox_$stride")
+                    val kps = headRows(res, "kps_$stride")
+                    val cols = size / stride
+                    for (i in cls.indices) {
+                        val score = sqrt(cls[i][0].coerceIn(0f, 1f) * obj[i][0].coerceIn(0f, 1f))
+                        if (score < 0.65f) continue
+                        val col = (i % cols).toFloat()
+                        val row = (i / cols).toFloat()
+                        val cx = (col + bbox[i][0]) * stride
+                        val cy = (row + bbox[i][1]) * stride
+                        val w = exp(bbox[i][2]) * stride
+                        val h = exp(bbox[i][3]) * stride
+                        val topLeft = box.toSource(Point(cx - w / 2f, cy - h / 2f))
+                        val bottomRight = box.toSource(Point(cx + w / 2f, cy + h / 2f))
+                        val landmarks = (0 until 5).map { n ->
+                            box.toSource(Point((kps[i][2 * n] + col) * stride, (kps[i][2 * n + 1] + row) * stride))
                         }
+                        found.add(Box(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y, score, landmarks))
                     }
                 }
-            } else {
-                // Multi-head YuNet 2023mar: cls_8, cls_16, cls_32, obj_8, obj_16, obj_32, bbox_8, bbox_16, bbox_32
-                val strides = intArrayOf(8, 16, 32)
-                var bestScore = 0.65f
-                var bestRect: RectF? = null
-                for (sIdx in strides.indices) {
-                    val stride = strides[sIdx]
-                    val clsName = "cls_$stride"
-                    val objName = "obj_$stride"
-                    val bboxName = "bbox_$stride"
-                    val clsVal = res.get(clsName).orElse(null)?.value as? Array<*> ?: continue
-                    val objVal = res.get(objName).orElse(null)?.value as? Array<*> ?: continue
-                    val bboxVal = res.get(bboxName).orElse(null)?.value as? Array<*> ?: continue
-
-                    @Suppress("UNCHECKED_CAST")
-                    val clsArr = (clsVal[0] as? Array<FloatArray>) ?: continue
-                    @Suppress("UNCHECKED_CAST")
-                    val objArr = (objVal[0] as? Array<FloatArray>) ?: continue
-                    @Suppress("UNCHECKED_CAST")
-                    val bboxArr = (bboxVal[0] as? Array<FloatArray>) ?: continue
-
-                    val cols = inputW / stride
-                    for (idx in clsArr.indices) {
-                        val score = sqrt((clsArr[idx][0].coerceIn(0f, 1f) * objArr[idx][0].coerceIn(0f, 1f)).toDouble()).toFloat()
-                        if (score > bestScore) {
-                            bestScore = score
-                            val r = idx / cols
-                            val c = idx % cols
-                            val cx = (c + bboxArr[idx][0]) * stride
-                            val cy = (r + bboxArr[idx][1]) * stride
-                            val w = exp(bboxArr[idx][2].toDouble()).toFloat() * stride
-                            val h = exp(bboxArr[idx][3].toDouble()).toFloat() * stride
-                            val x1 = ((cx - w / 2f) / inputW) * bitmap.width
-                            val y1 = ((cy - h / 2f) / inputH) * bitmap.height
-                            val x2 = ((cx + w / 2f) / inputW) * bitmap.width
-                            val y2 = ((cy + h / 2f) / inputH) * bitmap.height
-                            bestRect = RectF(x1, y1, x2, y2)
-                        }
-                    }
-                }
-                if (bestRect != null) {
-                    boxes.add(bestRect)
-                }
             }
         }
-        return boxes
+        return FaceGeometry.nms(found, 0.3f)
     }
 
-    private fun runMiniFASNetLiveness(faceBitmap: Bitmap): Double {
-        val interpreter = livenessInterpreter ?: return 0.0
-        val inputTensor = interpreter.getInputTensor(0)
-        val shape = inputTensor.shape() // typically [1, 80, 80, 3] or [1, 3, 80, 80]
-        val isNhwc = shape.size == 4 && shape[3] == 3
-        val h = if (isNhwc) shape[1] else shape[2]
-        val w = if (isNhwc) shape[2] else shape[3]
+    @Suppress("UNCHECKED_CAST")
+    private fun headRows(result: OrtSession.Result, name: String): Array<FloatArray> =
+        (result.get(name).get().value as Array<Array<FloatArray>>)[0]
 
-        val resized = Bitmap.createScaledBitmap(faceBitmap, w, h, true)
-        val pixels = IntArray(w * h)
-        resized.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val inputBuffer: ByteBuffer
-        if (inputTensor.dataType() == DataType.UINT8) {
-            inputBuffer = ByteBuffer.allocateDirect(w * h * 3).order(ByteOrder.nativeOrder())
-            for (p in pixels) {
-                inputBuffer.put(((p shr 16) and 0xFF).toByte())
-                inputBuffer.put(((p shr 8) and 0xFF).toByte())
-                inputBuffer.put((p and 0xFF).toByte())
-            }
-        } else {
-            inputBuffer = ByteBuffer.allocateDirect(4 * w * h * 3).order(ByteOrder.nativeOrder())
-            if (isNhwc) {
-                for (p in pixels) {
-                    inputBuffer.putFloat(((p shr 16) and 0xFF) / 255.0f)
-                    inputBuffer.putFloat(((p shr 8) and 0xFF) / 255.0f)
-                    inputBuffer.putFloat((p and 0xFF) / 255.0f)
-                }
-            } else {
-                val cSize = w * h
-                val arr = FloatArray(3 * cSize)
-                for (i in 0 until cSize) {
-                    val p = pixels[i]
-                    arr[i] = ((p shr 16) and 0xFF) / 255.0f
-                    arr[cSize + i] = ((p shr 8) and 0xFF) / 255.0f
-                    arr[2 * cSize + i] = (p and 0xFF) / 255.0f
-                }
-                for (v in arr) inputBuffer.putFloat(v)
-            }
-        }
-        inputBuffer.rewind()
-
-        val outTensor = interpreter.getOutputTensor(0)
-        val outClasses = outTensor.shape().last()
-        val output = Array(1) { FloatArray(outClasses) }
-        interpreter.run(inputBuffer, output)
-
-        val logits = output[0]
-        // Softmax over classes; index 1 is "real" in Silent-Face-Anti-Spoofing (0=spoof, 1=real, 2=other)
-        val maxLogit = logits.maxOrNull() ?: 0f
-        val exps = logits.map { exp((it - maxLogit).toDouble()) }
-        val sumExps = exps.sum().coerceAtLeast(1e-9)
-        return if (outClasses >= 2) (exps[1] / sumExps).coerceIn(0.0, 1.0) else 0.0
-    }
-
-    private fun runSFaceEmbedding(faceBitmap: Bitmap): List<Double> {
-        val env = ortEnv ?: return emptyList()
-        val session = sfaceSession ?: return emptyList()
-
-        val w = 112
-        val h = 112
-        val resized = Bitmap.createScaledBitmap(faceBitmap, w, h, true)
-        val pixels = IntArray(w * h)
-        resized.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val floatBuffer = FloatBuffer.allocate(3 * h * w)
-        val cSize = w * h
-        for (i in 0 until cSize) {
+    /** NCHW BGR float planes, raw 0-255. */
+    private fun bgrPlanes(bitmap: Bitmap): FloatBuffer {
+        val n = bitmap.width * bitmap.height
+        val pixels = IntArray(n)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val buffer = FloatBuffer.allocate(3 * n)
+        for (i in 0 until n) {
             val p = pixels[i]
-            val r = (((p shr 16) and 0xFF) - 127.5f) / 128.0f
-            val g = (((p shr 8) and 0xFF) - 127.5f) / 128.0f
-            val b = ((p and 0xFF) - 127.5f) / 128.0f
-            floatBuffer.put(i, b)
-            floatBuffer.put(cSize + i, g)
-            floatBuffer.put(2 * cSize + i, r)
+            buffer.put(i, (p and 0xFF).toFloat())
+            buffer.put(n + i, ((p shr 8) and 0xFF).toFloat())
+            buffer.put(2 * n + i, ((p shr 16) and 0xFF).toFloat())
         }
-        floatBuffer.rewind()
-
-        val inputName = session.inputNames.first()
-        val tensor = OnnxTensor.createTensor(env, floatBuffer, longArrayOf(1, 3, h.toLong(), w.toLong()))
-        val results = tensor.use { t ->
-            session.run(mapOf(inputName to t))
-        }
-
-        return results.use { res ->
-            @Suppress("UNCHECKED_CAST")
-            val raw = (res[0].value as Array<FloatArray>)[0]
-            var normSq = 0.0
-            for (v in raw) normSq += v * v
-            val norm = sqrt(normSq).coerceAtLeast(1e-9)
-            raw.map { (it / norm) }
-        }
+        return buffer
     }
 
-    private fun cropWithMargin(bitmap: Bitmap, rect: RectF, marginRatio: Float): Bitmap {
-        val w = rect.width()
-        val h = rect.height()
-        val left = max(0, (rect.left - w * marginRatio).toInt())
-        val top = max(0, (rect.top - h * marginRatio).toInt())
-        val right = min(bitmap.width, (rect.right + w * marginRatio).toInt())
-        val bottom = min(bitmap.height, (rect.bottom + h * marginRatio).toInt())
-        val cropW = max(16, right - left)
-        val cropH = max(16, bottom - top)
-        return Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+    private fun livenessInput(bitmap: Bitmap, face: Box): Bitmap {
+        val c = FaceGeometry.livenessCrop(face, bitmap.width, bitmap.height)
+        val left = c.left.toInt().coerceIn(0, bitmap.width - 1)
+        val top = c.top.toInt().coerceIn(0, bitmap.height - 1)
+        val w = (c.right - c.left).toInt().coerceIn(1, bitmap.width - left)
+        val h = (c.bottom - c.top).toInt().coerceIn(1, bitmap.height - top)
+        return Bitmap.createScaledBitmap(Bitmap.createBitmap(bitmap, left, top, w, h), 80, 80, true)
+    }
+
+    // Model card (litert-community/Silent-Face-Anti-Spoofing-LiteRT): "[1, 3, 80, 80] NCHW, BGR,
+    // raw 0-255 values (not divided by 255)"; output "[1, 3] softmax", class 1 = live.
+    private fun runMiniFASNetLiveness(face: Bitmap): Double {
+        val interpreter = livenessInterpreter!!
+        val input = ByteBuffer.allocateDirect(4 * 3 * 80 * 80).order(ByteOrder.nativeOrder())
+        input.asFloatBuffer().put(bgrPlanes(face))
+        val output = Array(1) { FloatArray(3) }
+        interpreter.run(input, output)
+        return output[0][1].toDouble().coerceIn(0.0, 1.0)
+    }
+
+    private fun alignFace(bitmap: Bitmap, face: Box): Bitmap {
+        val matrix = Matrix().apply {
+            setValues(FaceGeometry.similarityTransform(face.landmarks, FaceGeometry.SFACE_TEMPLATE))
+        }
+        val aligned = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888)
+        Canvas(aligned).drawBitmap(bitmap, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+        return aligned
+    }
+
+    private fun runSFaceEmbedding(face: Bitmap): List<Double> {
+        val env = ortEnv!!
+        val session = sfaceSession!!
+
+        // RGB 0-255 untouched: the graph itself subtracts 127.5 and scales by 1/128.
+        val n = 112 * 112
+        val pixels = IntArray(n)
+        face.getPixels(pixels, 0, 112, 0, 0, 112, 112)
+        val buffer = FloatBuffer.allocate(3 * n)
+        for (i in 0 until n) {
+            val p = pixels[i]
+            buffer.put(i, ((p shr 16) and 0xFF).toFloat())
+            buffer.put(n + i, ((p shr 8) and 0xFF).toFloat())
+            buffer.put(2 * n + i, (p and 0xFF).toFloat())
+        }
+
+        val tensor = OnnxTensor.createTensor(env, buffer, longArrayOf(1, 3, 112, 112))
+        return tensor.use { input ->
+            session.run(mapOf(session.inputNames.first() to input)).use { res ->
+                @Suppress("UNCHECKED_CAST")
+                val raw = (res[0].value as Array<FloatArray>)[0]
+                var normSq = 0.0
+                for (v in raw) normSq += v * v
+                val norm = sqrt(normSq).coerceAtLeast(1e-9)
+                raw.map { it / norm }
+            }
+        }
     }
 }
