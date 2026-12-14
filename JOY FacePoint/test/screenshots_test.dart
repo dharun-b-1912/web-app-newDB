@@ -21,6 +21,7 @@ import 'package:joy_facepoint/core/services/camera_check.dart';
 import 'package:joy_facepoint/ui/enrollment_home_screen.dart';
 import 'package:joy_facepoint/ui/enrollment_preparation_screen.dart';
 import 'package:joy_facepoint/ui/enrollment_review_screen.dart';
+import 'package:joy_facepoint/ui/enrollment_success_screen.dart';
 import 'package:joy_facepoint/ui/factory_setup_screen.dart';
 import 'package:joy_facepoint/ui/face_capture_screen.dart';
 import 'package:joy_facepoint/ui/shift_policy_screen.dart';
@@ -155,6 +156,15 @@ void main() {
           submit: (_) async {},
           preview: true,
           onSubmitted: () {},
+          onDone: () {}),
+      '0o-enrollment-success': EnrollmentSuccessScreen(
+          member: previewStaff.members[1],
+          factory: previewStaff.factory,
+          organization: 'Sample Organization',
+          device: previewStaff.device,
+          verify: () async => previewConfirmation(previewStaff.members[1]),
+          preview: true,
+          onHome: () {},
           onDone: () {}),
       '0d-qr-scanner': QrScannerScreen(
           mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),

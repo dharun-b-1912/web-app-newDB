@@ -19,6 +19,7 @@ import 'ui/employee_verification_screen.dart';
 import 'ui/enrollment_home_screen.dart';
 import 'ui/enrollment_preparation_screen.dart';
 import 'ui/enrollment_review_screen.dart';
+import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
@@ -250,15 +251,24 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               preview: widget.preview,
               // Drops the capture screens, their photos and any way to submit twice.
               onSubmitted: () => Navigator.of(context)
-                  .pushNamedAndRemoveUntil('/enrollment-success', (route) => route.isFirst, arguments: args.member),
+                  .pushNamedAndRemoveUntil('/enrollment-success', (route) => route.isFirst, arguments: args),
               onDone: () => _finishSetup(context),
             );
           },
-          '/enrollment-success': (context) => EnrollmentSuccessScreen(
-                member: ModalRoute.of(context)!.settings.arguments as StaffMember? ?? previewStaff.members[1],
-                preview: widget.preview,
-                onDone: () => _finishSetup(context),
-              ),
+          '/enrollment-success': (context) {
+            final args = _selected(context);
+            return EnrollmentSuccessScreen(
+              member: args.member,
+              factory: args.factory,
+              organization: widget.preview ? 'Sample Organization' : _ctrl.config.organizationName,
+              device: widget.preview ? previewStaff.device : _ctrl.cachedStaff?.device ?? '',
+              verify: widget.preview ? () async => previewConfirmation(args.member) : args.verify,
+              preview: widget.preview,
+              // A new list, so it loads the server's current statuses.
+              onHome: () => Navigator.of(context).pushNamedAndRemoveUntil('/enrollment-home', (route) => route.isFirst),
+              onDone: () => _finishSetup(context),
+            );
+          },
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,

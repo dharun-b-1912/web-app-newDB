@@ -111,6 +111,16 @@ Eligibility previewEligibility(StaffMember member) => (
       checkedAt: previewNow,
     );
 
+/// What the server would answer after a successful sample enrollment.
+Eligibility previewConfirmation(StaffMember member) => (
+      enrolled: true,
+      department: 'Sample Department',
+      designation: 'Sample Designation',
+      employmentStatus: 'ACTIVE',
+      consentAt: previewNow,
+      checkedAt: previewNow,
+    );
+
 const _blank = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
 /// Screen 12 in preview: no camera, and a blank square instead of a photo.

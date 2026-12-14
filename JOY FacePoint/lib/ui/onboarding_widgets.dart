@@ -211,7 +211,17 @@ class SetupScaffold extends StatelessWidget {
   final String title;
   final String subtitle;
   final List<Widget> children;
-  const SetupScaffold({super.key, this.step, required this.title, required this.subtitle, required this.children});
+
+  /// False once there is nothing to go back to.
+  final bool back;
+  const SetupScaffold({
+    super.key,
+    this.step,
+    this.back = true,
+    required this.title,
+    required this.subtitle,
+    required this.children,
+  });
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -222,7 +232,10 @@ class SetupScaffold extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.only(bottom: 14),
           color: FacePointColors.navy,
-          child: SafeArea(bottom: false, child: OnboardingHeader(step: step)),
+          child: SafeArea(
+            bottom: false,
+            child: OnboardingHeader(step: step, back: back),
+          ),
         ),
         Expanded(
           child: SafeArea(
