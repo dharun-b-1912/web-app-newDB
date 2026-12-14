@@ -54,13 +54,19 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
         home: _Kiosk(ctrl: _ctrl, preview: widget.preview),
         routes: {
           '/device-mode-selection': (context) => DeviceModeScreen(
-                onContinue: () async {
-                  final done = await Navigator.of(context).pushNamed('/device-registration');
+                onContinue: (mode) async {
+                  final done =
+                      await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);
                   if (done == true && context.mounted) Navigator.of(context).pop(true);
                 },
               ),
-          '/device-registration': (_) =>
-              VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview, title: 'Register Device'),
+          '/device-registration': (context) => VerifyDeviceScreen(
+                ctrl: _ctrl,
+                preview: widget.preview,
+                title: 'Register Device',
+                requiresMode: true,
+                mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
+              ),
           '/verify-device': (_) => VerifyDeviceScreen(ctrl: _ctrl, preview: widget.preview),
         },
       );

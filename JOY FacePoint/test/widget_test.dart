@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Reduced motion, so looping glows do not keep pumpAndSettle waiting.
 void still(WidgetTester tester) {
@@ -14,6 +15,8 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('a new device opens on welcome, verify opens key entry, back returns', (tester) async {
     still(tester);
     await tester.pumpWidget(const JoyFacePointApp(preview: false));
@@ -34,12 +37,13 @@ void main() {
     await tester.pumpWidget(const JoyFacePointApp(preview: true));
     await tester.pumpAndSettle();
     await tapVisible(tester, find.text('Start Device Setup'));
-    expect(find.text('Choose Setup Mode'), findsOneWidget);
+    expect(find.text('Choose Device Mode'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tapVisible(tester, find.text('Start Device Setup'));
+    await tapVisible(tester, find.text('Factory Kiosk'));
     await tapVisible(tester, find.text('Continue'));
-    expect(find.text('Register Device'), findsOneWidget);
+    expect(find.text('Mode: Factory Kiosk'), findsOneWidget);
     await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));

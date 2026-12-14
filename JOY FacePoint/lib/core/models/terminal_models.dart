@@ -18,6 +18,18 @@ enum AttendanceAction {
   const AttendanceAction(this.code, this.label);
 }
 
+/// How this Android device is used, chosen on screen 02.
+enum DeviceMode {
+  factoryKiosk('factory_kiosk', 'Factory Kiosk'),
+  assignedDevice('assigned_device', 'Assigned Device');
+
+  final String value;
+  final String label;
+  const DeviceMode(this.value, this.label);
+
+  static DeviceMode? parse(Object? value) => values.where((m) => m.value == value).firstOrNull;
+}
+
 enum SyncStatus {
   pending('PENDING'),
   synced('SYNCED'),

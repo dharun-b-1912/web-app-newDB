@@ -5,11 +5,9 @@ import 'motion.dart';
 import 'theme.dart';
 import 'welcome_hero.dart';
 
-const _supporting = Color(0xFFB6CBE0);
-
 /// What the app actually knows about this device's registration.
 enum DeviceStatus {
-  checking('Checking this device...', 'Reading the saved registration', _supporting, Icons.sync),
+  checking('Checking this device...', 'Reading the saved registration', FacePointColors.supporting, Icons.sync),
   notRegistered('Device not registered', 'Setup required', FacePointColors.warning, Icons.info_outline),
   registrationRequired('Registration required', 'The server did not accept the saved key', FacePointColors.warning,
       Icons.key_off_outlined),
@@ -146,7 +144,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('JOY FacePoint', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Colors.white)),
-                Text('Factory Attendance Terminal', style: TextStyle(fontSize: 13, color: _supporting)),
+                Text('Factory Attendance Terminal', style: TextStyle(fontSize: 13, color: FacePointColors.supporting)),
               ],
             ),
           ),
@@ -166,7 +164,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Colors.white)),
           SizedBox(height: 6),
           Text('Secure face verification. Seamless workforce attendance.',
-              textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: _supporting)),
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: FacePointColors.supporting)),
         ],
       );
 
@@ -209,7 +207,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Widget _footer() => Column(
         children: [
-          const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: _supporting)),
+          const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: FacePointColors.supporting)),
           Text(
             ['JOY Corporate Solutions', if (widget.version.isNotEmpty) 'Version ${widget.version}'].join(' · '),
             textAlign: TextAlign.center,
@@ -247,7 +245,7 @@ class _StatusCard extends StatelessWidget {
                   children: [
                     Text(status.label,
                         style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                    Text(status.detail, style: const TextStyle(color: _supporting, fontSize: 12)),
+                    Text(status.detail, style: const TextStyle(color: FacePointColors.supporting, fontSize: 12)),
                   ],
                 ),
               ),
@@ -284,7 +282,7 @@ class _FeatureRow extends StatelessWidget {
                 children: [
                   Text(feature.$2,
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                  Text(feature.$3, style: const TextStyle(color: _supporting, fontSize: 12)),
+                  Text(feature.$3, style: const TextStyle(color: FacePointColors.supporting, fontSize: 12)),
                 ],
               ),
             ),

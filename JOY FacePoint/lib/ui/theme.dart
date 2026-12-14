@@ -12,6 +12,8 @@ abstract final class FacePointColors {
   static const error = Color(0xFFDC2626);
   static const background = Color(0xFFF4F7FC);
   static const text = Color(0xFF101828);
+  /// Secondary text on navy.
+  static const supporting = Color(0xFFB6CBE0);
   static const textMuted = Color(0xFF667085);
   static const border = Color(0xFFE5EAF2);
 }

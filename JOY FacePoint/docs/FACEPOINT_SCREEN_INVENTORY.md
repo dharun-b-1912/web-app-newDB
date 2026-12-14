@@ -21,7 +21,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | # | Screen | State |
 |---|--------|-------|
 | 01 | Welcome | approved |
-| 02 | Choose Setup Mode | built, awaiting approval; assigned-device mode not supported |
+| 02 | Choose Setup Mode | built to Prompt 02, awaiting approval; assigned-device registration not supported |
 | 03-08 | Registration, QR, success, factory, shift and policy, sync review | not built |
 | 09-15 | Enrollment | one older screen covers the function; not restyled |
 | 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |

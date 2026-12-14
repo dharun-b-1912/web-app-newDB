@@ -60,7 +60,7 @@ void main() {
         onVerifyDevice: () async {},
         onSettings: () {},
       ),
-      '0b-setup-mode': DeviceModeScreen(onContinue: () async {}),
+      '0b-setup-mode': DeviceModeScreen(onContinue: (_) async {}),
       '1-kiosk-home': home(),
       '2-face-scan': ScanScreen(
         action: AttendanceAction.checkIn,
