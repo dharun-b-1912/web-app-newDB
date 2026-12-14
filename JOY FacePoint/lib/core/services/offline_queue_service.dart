@@ -19,7 +19,12 @@ class OfflineQueueService {
     final dbPath = p.join(await getDatabasesPath(), _dbName);
     _db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
+      onUpgrade: (db, _, _) async {
+        await db.execute("ALTER TABLE $_table ADD COLUMN punch_pin TEXT NOT NULL DEFAULT ''");
+        // Version 1 rows could be made without a face; they must never be sent.
+        await db.update(_table, {'sync_status': SyncStatus.flagged.code, 'sync_note': 'prototype record, never sent'});
+      },
       onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE $_table (
@@ -30,6 +35,7 @@ class OfflineQueueService {
             employee_id TEXT NOT NULL,
             employee_code TEXT NOT NULL,
             employee_name TEXT NOT NULL,
+            punch_pin TEXT NOT NULL,
             action TEXT NOT NULL,
             captured_at TEXT NOT NULL,
             similarity_score REAL NOT NULL,
@@ -93,6 +99,7 @@ class OfflineQueueService {
       employeeId: evidence.employeeId,
       employeeCode: evidence.employeeCode,
       employeeName: evidence.employeeName,
+      punchPin: evidence.punchPin,
       action: action,
       capturedAtIso: capturedAt,
       similarityScore: evidence.similarityScore,
@@ -115,11 +122,11 @@ class OfflineQueueService {
     return rows.map(OfflineAttendanceEvent.fromDbMap).toList();
   }
 
-  Future<void> markSynced(String eventId, {String note = 'Synchronized to JOY PeopleHR'}) async {
+  Future<void> setResult(String eventId, SyncStatus status, String note) async {
     final db = await _getDb();
     await db.update(
       _table,
-      {'sync_status': SyncStatus.synced.code, 'sync_note': note},
+      {'sync_status': status.code, 'sync_note': note},
       where: 'event_id = ?',
       whereArgs: [eventId],
     );

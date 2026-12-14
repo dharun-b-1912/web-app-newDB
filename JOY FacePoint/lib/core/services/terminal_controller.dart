@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/terminal_models.dart';
 import 'native_biometric_bridge.dart';
 import 'offline_queue_service.dart';
+import 'punch_payload.dart';
 
 class TerminalController extends ChangeNotifier {
   static const String _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
@@ -24,36 +25,8 @@ class TerminalController extends ChangeNotifier {
     mode: TerminalMode.factoryKiosk,
   );
 
-  // Scoped factory roster (1:N limited to this organization/terminal only)
-  final List<ScopedEmployeeTemplate> scopedRoster = const [
-    ScopedEmployeeTemplate(
-      employeeId: 'e47629da-ae1d-48c1-b95f-fa2fca045447',
-      employeeCode: 'JTC-002',
-      displayName: 'M. JEEVA',
-      shiftName: 'General Shift (GEN-01)',
-      shiftTiming: '09:00 AM – 06:00 PM',
-      modelVersion: 'facepoint-sface-v1.0-proto',
-      sfaceEmbedding: [0.42, 0.31, -0.18, 0.55, 0.24, -0.12, 0.49, 0.28],
-    ),
-    ScopedEmployeeTemplate(
-      employeeId: 'd2a0cf98-617b-4906-9b27-796d59182295',
-      employeeCode: 'JTC-006',
-      displayName: 'S. RANJITHA',
-      shiftName: 'General Shift (GEN-01)',
-      shiftTiming: '09:00 AM – 06:00 PM',
-      modelVersion: 'facepoint-sface-v1.0-proto',
-      sfaceEmbedding: [0.15, -0.44, 0.61, 0.12, -0.33, 0.41, 0.19, 0.29],
-    ),
-    ScopedEmployeeTemplate(
-      employeeId: '8c7a3725-8d1a-455e-b19e-12e3c0426919',
-      employeeCode: 'JTC-020',
-      displayName: 'P. SELVI',
-      shiftName: 'General Shift (GEN-01)',
-      shiftTiming: '09:00 AM – 06:00 PM',
-      modelVersion: 'facepoint-sface-v1.0-proto',
-      sfaceEmbedding: [-0.28, 0.52, 0.14, -0.41, 0.48, 0.16, -0.22, 0.39],
-    ),
-  ];
+  // Filled by roster sync; nothing can match until it is.
+  List<ScopedEmployeeTemplate> scopedRoster = const [];
 
   bool isOnline = true;
   bool isKioskLocked = false;
@@ -80,7 +53,7 @@ class TerminalController extends ChangeNotifier {
   void setMode(TerminalMode mode) {
     config = config.copyWith(
       mode: mode,
-      assignedEmployeeCode: mode == TerminalMode.assignedDevice ? scopedRoster.first.employeeCode : null,
+      assignedEmployeeCode: mode == TerminalMode.assignedDevice ? scopedRoster.firstOrNull?.employeeCode : null,
     );
     notifyListeners();
   }
@@ -156,32 +129,6 @@ class TerminalController extends ChangeNotifier {
     );
   }
 
-  Future<void> runScopedVerificationAndRecord({
-    required ScopedEmployeeTemplate candidate,
-    required AttendanceAction action,
-  }) async {
-    // Prototype / offline-test verification path using scoped template
-    final sim = await NativeBiometricBridge.cosineSimilarity(
-      candidate.sfaceEmbedding,
-      candidate.sfaceEmbedding,
-    );
-    const livenessScore = 0.94;
-    if (sim < config.similarityThreshold || (config.livenessRequired && livenessScore < config.livenessThreshold)) {
-      statusBanner = 'Verification rejected: threshold not met';
-      notifyListeners();
-      return;
-    }
-
-    await _recordVerifiedEvidence(
-      candidate: candidate,
-      action: action,
-      similarityScore: sim,
-      livenessScore: livenessScore,
-      modelVersion: candidate.modelVersion,
-      challengePrompt: 'Passive MiniFASNetV2 + Scoped Roster',
-    );
-  }
-
   Future<void> _recordVerifiedEvidence({
     required ScopedEmployeeTemplate candidate,
     required AttendanceAction action,
@@ -194,6 +141,7 @@ class TerminalController extends ChangeNotifier {
       employeeId: candidate.employeeId,
       employeeCode: candidate.employeeCode,
       employeeName: candidate.displayName,
+      punchPin: candidate.employeeCode,
       shiftName: candidate.shiftName,
       shiftTiming: candidate.shiftTiming,
       similarityScore: similarityScore,
@@ -210,26 +158,27 @@ class TerminalController extends ChangeNotifier {
       action: action,
       isOnline: isOnline,
     );
-    if (isOnline) {
-      final synced = await _pushEventToSupabase(queued);
-      if (synced) {
-        await _queue.markSynced(queued.eventId, note: 'Synced to biometric-punch-ingestion');
-      } else if (!hasCloudCredentials) {
-        await _queue.markSynced(queued.eventId, note: 'Local terminal mode (cloud token not configured)');
-      }
-    }
+    var note = 'Queued offline';
+    if (isOnline) note = await _sendAndStore(queued);
     events = await _queue.listAllEvents();
-    statusBanner = '${action.label} recorded for ${candidate.employeeCode} (${isOnline ? "Synced" : "Queued Offline"})';
+    statusBanner = '${action.label} for ${candidate.employeeCode}: $note';
     notifyListeners();
   }
 
-  Future<bool> _pushEventToSupabase(OfflineAttendanceEvent ev) async {
-    if (!hasCloudCredentials) return false;
+  Future<String> _sendAndStore(OfflineAttendanceEvent ev) async {
+    final result = await _pushEventToSupabase(ev);
+    await _queue.setResult(ev.eventId, result.status, result.note);
+    return result.note;
+  }
+
+  Future<({SyncStatus status, String note})> _pushEventToSupabase(OfflineAttendanceEvent ev) async {
+    final direction = punchDirection(ev.action);
+    if (direction == null) return (status: SyncStatus.pending, note: 'Server does not support breaks');
+    if (!hasCloudCredentials) return (status: SyncStatus.pending, note: 'Cloud credentials not configured');
     try {
-      final uri = Uri.parse('$_supabaseUrl/functions/v1/biometric-punch-ingestion');
       final response = await http
           .post(
-            uri,
+            Uri.parse('$_supabaseUrl/functions/v1/biometric-punch-ingestion'),
             headers: {
               'Content-Type': 'application/json',
               'apikey': _supabaseAnonKey,
@@ -238,10 +187,10 @@ class TerminalController extends ChangeNotifier {
             },
             body: jsonEncode({
               'serial_number': config.serialNumber,
-              'biometric_pin': ev.employeeCode,
+              'biometric_pin': ev.punchPin,
               'punch_time': ev.capturedAtIso,
               'verification_mode': 'Face',
-              'punch_direction': ev.action.code,
+              'punch_direction': direction,
               'raw_payload': {
                 'event_id': ev.eventId,
                 'monotonic_seq': ev.monotonicSeq,
@@ -255,31 +204,24 @@ class TerminalController extends ChangeNotifier {
             }),
           )
           .timeout(const Duration(seconds: 12));
-      return response.statusCode >= 200 && response.statusCode < 300;
+      final decoded = jsonDecode(response.body);
+      return syncOutcome(response.statusCode, decoded is Map<String, dynamic> ? decoded : const {});
     } catch (_) {
-      return false;
+      return (status: SyncStatus.pending, note: 'Could not reach the server');
     }
   }
 
   Future<void> syncPendingQueue() async {
     if (!isOnline) {
-      statusBanner = 'Device is offline — pending records remain encrypted in local queue';
+      statusBanner = 'Device is offline: pending records stay in the local queue';
       notifyListeners();
       return;
     }
-    int syncedCount = 0;
-    for (final ev in events.where((e) => e.syncStatus == SyncStatus.pending)) {
-      final ok = await _pushEventToSupabase(ev);
-      if (ok || !hasCloudCredentials) {
-        await _queue.markSynced(
-          ev.eventId,
-          note: ok ? 'Reconciled via biometric-punch-ingestion' : 'Reconciled in local terminal mode',
-        );
-        syncedCount++;
-      }
+    for (final ev in events.where((e) => e.syncStatus == SyncStatus.pending).toList().reversed) {
+      await _sendAndStore(ev);
     }
     events = await _queue.listAllEvents();
-    statusBanner = syncedCount > 0 ? 'Synchronized $syncedCount pending attendance records' : 'All records already synchronized';
+    statusBanner = pendingCount == 0 ? 'No pending records' : '$pendingCount records still pending';
     notifyListeners();
   }
 

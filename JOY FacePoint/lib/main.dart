@@ -112,7 +112,6 @@ class _FaceScanScreen extends StatefulWidget {
 
 class _FaceScanScreenState extends State<_FaceScanScreen> {
   AttendanceAction _action = AttendanceAction.checkIn;
-  int _selectedIdx = 0;
   CameraController? _cameraCtrl;
   bool _cameraReady = false;
   bool _isCapturing = false;
@@ -172,7 +171,6 @@ class _FaceScanScreenState extends State<_FaceScanScreen> {
   Widget build(BuildContext context) {
     final c = widget.ctrl;
     final roster = c.scopedRoster;
-    final candidate = roster[_selectedIdx];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -249,19 +247,6 @@ class _FaceScanScreenState extends State<_FaceScanScreen> {
                 ),
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          initialValue: _selectedIdx,
-          decoration: const InputDecoration(
-            labelText: 'Prototype Target (1:N Scoped Roster)',
-            border: OutlineInputBorder(),
-          ),
-          items: List.generate(
-            roster.length,
-            (i) => DropdownMenuItem(value: i, child: Text('${roster[i].employeeCode} — ${roster[i].displayName}')),
-          ),
-          onChanged: (v) => setState(() => _selectedIdx = v ?? 0),
-        ),
-        const SizedBox(height: 12),
         Wrap(
           spacing: 8,
           children: AttendanceAction.values.map((a) {
@@ -281,11 +266,6 @@ class _FaceScanScreenState extends State<_FaceScanScreen> {
           ),
           const SizedBox(height: 8),
         ],
-        FilledButton.icon(
-          onPressed: () => c.runScopedVerificationAndRecord(candidate: candidate, action: _action),
-          icon: const Icon(Icons.verified_user),
-          label: Text('Verify Face & Record ${_action.label}'),
-        ),
         if (c.statusBanner != null) ...[
           const SizedBox(height: 12),
           Card(

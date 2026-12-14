@@ -100,6 +100,7 @@ class FaceVerificationEvidence {
   final String employeeId;
   final String employeeCode;
   final String employeeName;
+  final String punchPin;
   final String shiftName;
   final String shiftTiming;
   final double similarityScore;
@@ -112,6 +113,7 @@ class FaceVerificationEvidence {
     required this.employeeId,
     required this.employeeCode,
     required this.employeeName,
+    required this.punchPin,
     required this.shiftName,
     required this.shiftTiming,
     required this.similarityScore,
@@ -130,6 +132,7 @@ class OfflineAttendanceEvent {
   final String employeeId;
   final String employeeCode;
   final String employeeName;
+  final String punchPin;
   final AttendanceAction action;
   final String capturedAtIso;
   final double similarityScore;
@@ -149,6 +152,7 @@ class OfflineAttendanceEvent {
     required this.employeeId,
     required this.employeeCode,
     required this.employeeName,
+    required this.punchPin,
     required this.action,
     required this.capturedAtIso,
     required this.similarityScore,
@@ -169,6 +173,7 @@ class OfflineAttendanceEvent {
         'employee_id': employeeId,
         'employee_code': employeeCode,
         'employee_name': employeeName,
+        'punch_pin': punchPin,
         'action': action.code,
         'captured_at': capturedAtIso,
         'similarity_score': similarityScore,
@@ -190,6 +195,7 @@ class OfflineAttendanceEvent {
       employeeId: m['employee_id'] as String,
       employeeCode: m['employee_code'] as String,
       employeeName: m['employee_name'] as String,
+      punchPin: m['punch_pin'] as String,
       action: AttendanceAction.values.firstWhere(
         (a) => a.code == m['action'],
         orElse: () => AttendanceAction.checkIn,
