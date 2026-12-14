@@ -95,7 +95,7 @@ class _EmployeeVerificationScreenState extends State<EmployeeVerificationScreen>
       subtitle: "Confirm the employee's identity before face enrollment.",
       children: [
         if (widget.preview) const SetupNote('Preview sample: not a real employee.', FacePointColors.warning),
-        const _Stages(),
+        const EnrollmentStages(current: 2),
         ...data != null
             ? _content(data)
             : _error != null
@@ -288,22 +288,5 @@ class _EmployeeVerificationScreenState extends State<EmployeeVerificationScreen>
         ),
       ),
     ),
-  );
-}
-
-/// Where the administrator is in enrolling one person.
-class _Stages extends StatelessWidget {
-  const _Stages();
-
-  @override
-  Widget build(BuildContext context) => const SetupCard(
-    icon: Icons.timeline,
-    title: 'Enrollment steps',
-    children: [
-      CheckRow('1. Employee selection', CheckState.completed),
-      CheckRow('2. Identity verification', CheckState.pending, note: 'Current'),
-      CheckRow('3. Enrollment preparation', CheckState.pending),
-      CheckRow('4. Face capture', CheckState.pending),
-    ],
   );
 }

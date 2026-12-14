@@ -298,3 +298,31 @@ class CheckRow extends StatelessWidget {
     ),
   );
 }
+
+/// Where the administrator is in enrolling one person. [current] counts from 1.
+class EnrollmentStages extends StatelessWidget {
+  final int current;
+  const EnrollmentStages({super.key, required this.current});
+
+  static const _names = [
+    'Employee selection',
+    'Identity verification',
+    'Enrollment preparation',
+    'Face capture',
+    'Enrollment review',
+  ];
+
+  @override
+  Widget build(BuildContext context) => SetupCard(
+    icon: Icons.timeline,
+    title: 'Enrollment steps',
+    children: [
+      for (final (i, name) in _names.indexed)
+        CheckRow(
+          '${i + 1}. $name',
+          i + 1 < current ? CheckState.completed : CheckState.pending,
+          note: i + 1 == current ? 'Current' : null,
+        ),
+    ],
+  );
+}

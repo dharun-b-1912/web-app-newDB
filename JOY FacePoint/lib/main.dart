@@ -7,6 +7,7 @@ import 'core/models/terminal_models.dart';
 import 'core/services/qr_camera.dart';
 import 'core/services/qr_validation.dart';
 import 'core/services/registration_service.dart';
+import 'core/services/camera_check.dart';
 import 'core/services/enrollment_service.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
@@ -14,6 +15,7 @@ import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
 import 'ui/employee_verification_screen.dart';
 import 'ui/enrollment_home_screen.dart';
+import 'ui/enrollment_preparation_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
@@ -68,6 +70,16 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
   void _finishSetup(BuildContext context) {
     _entered.value = true;
     Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  /// The employee chosen on screen 09.
+  VerificationArgs _selected(BuildContext context) {
+    final args = ModalRoute.of(context)!.settings.arguments as VerificationArgs?;
+    if (args != null) return args;
+    // Only a preview can be opened straight at one of these addresses.
+    final member = previewStaff.members[1];
+    if (!widget.preview) throw StateError('No employee selected');
+    return (member: member, factory: previewStaff.factory, verify: () async => previewEligibility(member));
   }
 
   @override
@@ -150,28 +162,30 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 onDone: () => _finishSetup(context),
               ),
           '/employee-verification': (context) {
-            // A preview opened straight at this address has no selection.
-            final args = ModalRoute.of(context)!.settings.arguments as VerificationArgs? ??
-                (widget.preview
-                    ? (
-                        member: previewStaff.members[1],
-                        factory: previewStaff.factory,
-                        verify: () async => previewEligibility(previewStaff.members[1]),
-                      )
-                    : null)!;
+            final args = _selected(context);
             return EmployeeVerificationScreen(
               member: args.member,
               factory: args.factory,
               verify: args.verify,
               preview: widget.preview,
-              onContinue: () => Navigator.of(context).pushNamed('/enrollment-preparation', arguments: args.member),
+              onContinue: () => Navigator.of(context).pushNamed('/enrollment-preparation', arguments: args),
               onDone: () => _finishSetup(context),
             );
           },
-          '/enrollment-preparation': (context) => EnrollmentPreparationScreen(
-                member: ModalRoute.of(context)!.settings.arguments as StaffMember? ?? previewStaff.members[1],
-                onDone: () => _finishSetup(context),
-              ),
+          '/enrollment-preparation': (context) {
+            final args = _selected(context);
+            return EnrollmentPreparationScreen(
+              member: args.member,
+              factory: args.factory,
+              verify: args.verify,
+              checkCamera: widget.preview ? () async => CameraStatus.ready : checkFrontCamera,
+              preview: widget.preview,
+              onStart: () => Navigator.of(context).pushNamed('/front-face-capture', arguments: args),
+              onDone: () => _finishSetup(context),
+            );
+          },
+          '/front-face-capture': (context) =>
+              FaceCaptureScreen(member: _selected(context).member, onDone: () => _finishSetup(context)),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,
