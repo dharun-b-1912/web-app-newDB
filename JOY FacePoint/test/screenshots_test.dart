@@ -1,0 +1,68 @@
+// Renders docs/screens/*.png from sample data:
+//   $env:SCREENSHOTS=1; flutter test --update-goldens test/screenshots_test.dart
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:joy_facepoint/core/models/terminal_models.dart';
+import 'package:joy_facepoint/ui/preview_data.dart';
+import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
+import 'package:joy_facepoint/ui/result_screen.dart';
+import 'package:joy_facepoint/ui/scan_screen.dart';
+import 'package:joy_facepoint/ui/theme.dart';
+
+Future<void> loadFont(String family, List<String> files) async {
+  final root = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+  final loader = FontLoader(family);
+  for (final file in files) {
+    loader.addFont(File('$root/$file').readAsBytes().then((b) => ByteData.sublistView(b)));
+  }
+  await loader.load();
+}
+
+void main() {
+  final wanted = Platform.environment.containsKey('SCREENSHOTS');
+
+  testWidgets('render the kiosk screens', (tester) async {
+    await tester.runAsync(() async {
+      await loadFont('Roboto', ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf', 'roboto-black.ttf']);
+      await loadFont('MaterialIcons', ['materialicons-regular.otf']);
+    });
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(786, 1704);
+
+    KioskHomeScreen home() => KioskHomeScreen(
+          organization: previewOrganization,
+          location: previewLocation,
+          online: true,
+          now: previewNow,
+          todayCount: 128,
+          pendingCount: 0,
+          preview: true,
+          onAction: (_) {},
+          onAdmin: () {},
+        );
+    final screens = <String, Widget>{
+      '1-kiosk-home': home(),
+      '2-face-scan': ScanScreen(
+        action: AttendanceAction.checkIn,
+        camera: const ColoredBox(
+          color: FacePointColors.navy2,
+          child: Icon(Icons.person, size: 200, color: Colors.white24),
+        ),
+        busy: false,
+        onCapture: () {},
+        onClose: () {},
+      ),
+      '3-check-in': ResultScreen(result: previewResult(AttendanceAction.checkIn), location: previewLocation, onDone: () {}),
+    };
+    for (final entry in screens.entries) {
+      await tester.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: facePointTheme(), home: entry.value));
+      await tester.pump(const Duration(milliseconds: 100));
+      await expectLater(find.byType(MaterialApp), matchesGoldenFile('../docs/screens/${entry.key}.png'));
+      await tester.pumpWidget(const SizedBox());
+    }
+  }, skip: !wanted);
+}
