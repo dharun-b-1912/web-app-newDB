@@ -51,6 +51,8 @@ void main() {
     expect(find.text('Device Registered Successfully!'), findsOneWidget);
     expect(find.text('Preview sample: nothing was registered.'), findsOneWidget);
     await tapVisible(tester, find.text('Continue to Factory Setup'));
+    expect(find.text('Factory Setup'), findsOneWidget);
+    await tapVisible(tester, find.text('Confirm & Continue'));
     await tapVisible(tester, find.text('Continue to kiosk preview'));
     await tapVisible(tester, find.text('Check-In'));
     await tapVisible(tester, find.byTooltip('Capture'));

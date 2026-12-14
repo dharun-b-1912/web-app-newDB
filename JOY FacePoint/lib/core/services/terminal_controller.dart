@@ -157,12 +157,20 @@ class TerminalController extends ChangeNotifier {
       );
 
   /// The server's current answer about this terminal, or its cached one when offline.
-  Future<Confirmed> currentRegistration() {
+  Future<Confirmed> currentRegistration() =>
+      registrationStatus(_deviceToken, fetch: _check, cached: _cached, now: DateTime.now().toUtc());
+
+  Future<FactoryAssignment> currentFactory() => factoryAssignment(
+        _deviceToken,
+        fetch: _check,
+        cached: _cached,
+        cachedLocation: roster?.workLocation,
+        now: DateTime.now().toUtc(),
+      );
+
+  Confirmed? get _cached {
     final cached = roster;
-    return registrationStatus(
-      _deviceToken,
-      fetch: _check,
-      cached: cached == null
+    return cached == null
           ? null
           : (
               registration: (
@@ -174,9 +182,7 @@ class TerminalController extends ChangeNotifier {
               ),
               at: cached.fetchedAt,
               offline: true,
-            ),
-      now: DateTime.now().toUtc(),
-    );
+            );
   }
 
   void _seen(DateTime now) {

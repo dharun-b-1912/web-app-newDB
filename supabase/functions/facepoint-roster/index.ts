@@ -34,7 +34,7 @@ function supabaseRepo(db: any): Repo {
       // A terminal row pointing at another organization's device is a provisioning mistake: refuse it.
       if (!device || String(device.organization_id) !== t.organization_id) return null;
       const org = await run(db.from('organizations').select('name').eq('id', t.organization_id).maybeSingle());
-      const location = await run(db.from('work_locations').select('name, organization_id').eq('id', t.work_location_id).maybeSingle());
+      const location = await run(db.from('work_locations').select('*').eq('id', t.work_location_id).maybeSingle());
       if (!location || String(location.organization_id) !== t.organization_id) return null;
       return {
         id: t.id,
@@ -43,6 +43,19 @@ function supabaseRepo(db: any): Repo {
         organizationName: org?.name ?? '',
         workLocationId: t.work_location_id,
         workLocationName: location.name,
+        workLocation: {
+          code: location.code,
+          type: location.location_type,
+          address: location.address,
+          city: location.city,
+          state: location.state,
+          postalCode: location.postal_code,
+          country: location.country,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          geofenceRadiusMeters: location.geofence_radius_meters,
+          isActive: location.is_active,
+        },
         biometricDeviceId: t.biometric_device_id,
         assignedEmployeeId: t.assigned_employee_id,
         adminPinHash: t.admin_pin_hash,

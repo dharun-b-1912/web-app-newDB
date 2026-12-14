@@ -148,3 +148,10 @@ test('a PIN shared with another employee is never used for punches', async () =>
   const r = await w.call({ action: 'roster' });
   assert.equal((r.body.employees as { punchPin: string }[])[0].punchPin, '23');
 });
+
+test('roster describes only the work location of this terminal', async () => {
+  const w = await world();
+  w.state.terminal.workLocation = { code: 'PLANT-1', isActive: true };
+  const reply = await w.call({ action: 'roster', workLocationId: 'loc2' });
+  assert.deepEqual(reply.body.workLocation, { code: 'PLANT-1', isActive: true });
+});

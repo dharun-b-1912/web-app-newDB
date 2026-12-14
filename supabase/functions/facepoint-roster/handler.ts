@@ -9,6 +9,8 @@ export interface Terminal {
   organizationName: string;
   workLocationId: string;
   workLocationName: string;
+  /** Read-only details of that one location, for the setup screens. */
+  workLocation?: Record<string, unknown>;
   biometricDeviceId: string;
   assignedEmployeeId: string | null;
   adminPinHash: string;
@@ -125,6 +127,7 @@ async function roster(terminal: Terminal, staff: Employee[], today: string, repo
     terminalId: terminal.id,
     serialNumber: terminal.serialNumber,
     workLocationName: terminal.workLocationName,
+    workLocation: terminal.workLocation ?? null,
     assignedEmployeeId: terminal.assignedEmployeeId,
     employees: await Promise.all(enrolled.map(async (e) => ({
       employeeId: e.id,

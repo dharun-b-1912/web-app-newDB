@@ -11,6 +11,7 @@ import 'core/services/terminal_controller.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
+import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
 import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
@@ -56,6 +57,12 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
     super.dispose();
   }
 
+  /// Back to the kiosk; in preview that means leaving the welcome screen.
+  void _finishSetup(BuildContext context) {
+    _entered.value = true;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'JOY FacePoint',
@@ -96,12 +103,13 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
             );
           },
           '/factory-setup': (context) => FactorySetupScreen(
+                load: widget.preview ? () async => previewFactory() : _ctrl.currentFactory,
                 preview: widget.preview,
-                onDone: () {
-                  _entered.value = true;
-                  Navigator.of(context).popUntil((route) => route.isFirst);
-                },
+                onContinue: () => Navigator.of(context).pushNamed('/shift-policy-setup'),
+                onLater: () => _finishSetup(context),
               ),
+          '/shift-policy-setup': (context) =>
+              ShiftPolicyScreen(preview: widget.preview, onDone: () => _finishSetup(context)),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,

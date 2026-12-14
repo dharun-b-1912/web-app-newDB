@@ -37,3 +37,17 @@ Registration previewRegistration({required bool assigned}) => (
       serialNumber: 'PREVIEW',
       assigned: assigned,
     );
+
+/// Screen 06 in preview. Not a real factory.
+FactoryAssignment previewFactory() => (
+      confirmed: (registration: previewRegistration(assigned: false), at: previewNow, offline: false),
+      location: readWorkLocation(const {
+        'code': 'SAMPLE-01',
+        'type': 'FACTORY',
+        'address': 'Sample address',
+        'city': 'Sample City',
+        'country': 'India',
+        'geofenceRadiusMeters': 150,
+        'isActive': true,
+      }),
+    );

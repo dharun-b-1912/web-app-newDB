@@ -22,7 +22,16 @@ class _ToolsScreenState extends State<ToolsScreen> {
     return ListenableBuilder(
       listenable: ctrl,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('Terminal tools')),
+        appBar: AppBar(
+          title: const Text('Terminal tools'),
+          actions: [
+            IconButton(
+              tooltip: 'Factory setup',
+              icon: const Icon(Icons.factory_outlined),
+              onPressed: () => Navigator.of(context).pushNamed('/factory-setup'),
+            ),
+          ],
+        ),
         body: [
           _DeviceHealthScreen(ctrl: ctrl),
           _SyncStatusScreen(ctrl: ctrl),

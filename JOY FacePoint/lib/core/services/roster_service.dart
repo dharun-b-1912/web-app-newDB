@@ -25,6 +25,7 @@ class Roster {
   final String serialNumber;
   final String workLocationName;
   final String? assignedEmployeeId;
+  final Object? workLocation;
   final DateTime fetchedAt;
   final List<ScopedEmployeeTemplate> employees;
   final List<Assignable> assignable;
@@ -36,6 +37,7 @@ class Roster {
         serialNumber = j['serialNumber'] as String,
         workLocationName = j['workLocationName'] as String,
         assignedEmployeeId = j['assignedEmployeeId'] as String?,
+        workLocation = j['workLocation'],
         employees = [
           for (final e in j['employees'] as List) ScopedEmployeeTemplate.fromJson(e as Map<String, dynamic>),
         ],

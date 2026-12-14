@@ -98,3 +98,64 @@ Future<Confirmed> registrationStatus(
     return (registration: cached.registration, at: cached.at, offline: true);
   }
 }
+
+/// Details of the work location a terminal was provisioned for. Null: not sent.
+typedef WorkLocation = ({
+  String? code,
+  String? type,
+  String? address,
+  String? city,
+  String? state,
+  String? postalCode,
+  String? country,
+  double? latitude,
+  double? longitude,
+  double? radiusMeters,
+  bool? active,
+});
+
+typedef FactoryAssignment = ({Confirmed confirmed, WorkLocation location});
+
+WorkLocation readWorkLocation(Object? json) {
+  final j = json is Map ? json : const {};
+  String? text(String key) => j[key]?.toString();
+  // Postgres NUMERIC can arrive as text.
+  double? number(String key) => double.tryParse('${j[key]}');
+  return (
+    code: text('code'),
+    type: text('type'),
+    address: text('address'),
+    city: text('city'),
+    state: text('state'),
+    postalCode: text('postalCode'),
+    country: text('country'),
+    latitude: number('latitude'),
+    longitude: number('longitude'),
+    radiusMeters: number('geofenceRadiusMeters'),
+    active: j['isActive'] is bool ? j['isActive'] as bool : null,
+  );
+}
+
+/// The current registration with its location details. Changes nothing.
+Future<FactoryAssignment> factoryAssignment(
+  String key, {
+  required Fetch? fetch,
+  required Confirmed? cached,
+  required Object? cachedLocation,
+  required DateTime now,
+}) async {
+  var raw = cachedLocation;
+  final confirmed = await registrationStatus(
+    key,
+    fetch: fetch == null
+        ? null
+        : (k) async {
+            final json = await fetch(k);
+            raw = json['workLocation'];
+            return json;
+          },
+    cached: cached,
+    now: now,
+  );
+  return (confirmed: confirmed, location: readWorkLocation(raw));
+}
