@@ -169,6 +169,34 @@ class BiometricInferenceEngine(private val context: Context) {
         )
     }
 
+    /** Detection only, for the live preview: no liveness, no embedding. Boxes are 0..1 of the upright frame. */
+    fun detectFaces(
+        y: ByteArray, yRow: Int,
+        u: ByteArray, v: ByteArray, uvRow: Int, uvPixel: Int,
+        width: Int, height: Int, rotation: Int
+    ): Map<String, Any> {
+        ensureInitialized()
+        val pixels = FrameConverter.toArgb(y, yRow, u, v, uvRow, uvPixel, width, height, rotation)
+        val turned = rotation == 90 || rotation == 270
+        val w = if (turned) height else width
+        val h = if (turned) width else height
+        val bitmap = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        return mapOf(
+            "width" to w,
+            "height" to h,
+            "brightness" to computeMeanLuma(bitmap),
+            "faces" to runYuNetDetection(bitmap).map { face ->
+                mapOf(
+                    "box" to listOf(
+                        (face.left / w).toDouble(), (face.top / h).toDouble(),
+                        (face.right / w).toDouble(), (face.bottom / h).toDouble()
+                    ),
+                    "points" to face.landmarks.flatMap { listOf((it.x / w).toDouble(), (it.y / h).toDouble()) }
+                )
+            }
+        )
+    }
+
     private fun applyExifOrientation(bitmap: Bitmap, imageBytes: ByteArray): Bitmap {
         return try {
             val exif = ExifInterface(ByteArrayInputStream(imageBytes))

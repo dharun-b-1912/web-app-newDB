@@ -24,6 +24,7 @@ import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
+import 'ui/live_detection_screen.dart';
 import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
 import 'ui/preview_data.dart';
@@ -106,8 +107,21 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
         home: _Kiosk(ctrl: _ctrl, preview: widget.preview, entered: _entered),
         routes: {
           '/kiosk-ready': (context) => _Kiosk(ctrl: _ctrl, preview: widget.preview, entered: _entered, ready: true),
-          // Screen 17: the existing scan page until it is rebuilt.
-          '/live-face-detection': (context) => _ScanPage(
+          '/live-face-detection': (context) {
+            final action =
+                ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
+            return LiveDetectionScreen(
+              action: action.label,
+              location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+              preview: widget.preview,
+              camera: DeviceFaceCamera.new,
+              detect: NativeBiometricBridge.detectFaces,
+              onReady: () => Navigator.of(context).pushReplacementNamed('/liveness-challenge', arguments: action),
+              onCancel: () => Navigator.of(context).popUntil((route) => route.isFirst),
+            );
+          },
+          // Screen 18: the existing capture page until it is rebuilt. It checks liveness, matches and records.
+          '/liveness-challenge': (context) => _ScanPage(
                 ctrl: _ctrl,
                 action: ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn,
                 location: widget.preview ? previewLocation : _ctrl.config.workLocationName,

@@ -1,5 +1,8 @@
 import 'package:flutter/services.dart';
 
+import 'camera_check.dart';
+import 'face_position.dart';
+
 class NativeBiometricBridge {
   static const _bioChannel = MethodChannel('com.joypeoplehr.joy_facepoint/biometric');
   static const _kioskChannel = MethodChannel('com.joypeoplehr.joy_facepoint/kiosk');
@@ -16,6 +19,38 @@ class NativeBiometricBridge {
     } catch (_) {
       return {'faceCount': 0, 'qualityOk': false, 'error': 'Biometric bridge unavailable on host'};
     }
+  }
+
+  /// The faces in one live camera frame. Throws if detection cannot run.
+  static Future<FaceFrame> detectFaces(LiveFrame frame) async {
+    final res = (await _bioChannel.invokeMapMethod<String, dynamic>('detectFaces', {
+      'planes': [
+        for (final p in frame.planes) {'bytes': p.bytes, 'rowStride': p.rowStride, 'pixelStride': p.pixelStride},
+      ],
+      'width': frame.width,
+      'height': frame.height,
+      'rotation': frame.rotation,
+    }))!;
+    List<double> numbers(Object? list) => [for (final n in list! as List) (n as num).toDouble()];
+    return (
+      width: res['width'] as int,
+      height: res['height'] as int,
+      brightness: (res['brightness'] as num).toDouble(),
+      faces: [
+        for (final f in res['faces'] as List)
+          () {
+            final box = numbers((f as Map)['box']);
+            final points = numbers(f['points']);
+            return (
+              left: box[0],
+              top: box[1],
+              right: box[2],
+              bottom: box[3],
+              points: [for (var i = 0; i + 1 < points.length; i += 2) (points[i], points[i + 1])],
+            );
+          }(),
+      ],
+    );
   }
 
   static Future<Map<String, dynamic>> getEngineInfo() async {

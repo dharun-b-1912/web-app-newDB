@@ -54,6 +54,31 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "detectFaces" -> {
+                        val planes = call.argument<List<Map<String, Any>>>("planes")
+                        val width = call.argument<Int>("width")
+                        val height = call.argument<Int>("height")
+                        val rotation = call.argument<Int>("rotation")
+                        if (planes == null || planes.size < 3 || width == null || height == null || rotation == null) {
+                            result.error("INVALID_FRAME", "three YUV planes and their size are required", null)
+                        } else {
+                            inferenceExecutor.execute {
+                                try {
+                                    val found = biometricEngine.detectFaces(
+                                        planes[0]["bytes"] as ByteArray, planes[0]["rowStride"] as Int,
+                                        planes[1]["bytes"] as ByteArray, planes[2]["bytes"] as ByteArray,
+                                        planes[1]["rowStride"] as Int, planes[1]["pixelStride"] as Int,
+                                        width, height, rotation
+                                    )
+                                    runOnUiThread { result.success(found) }
+                                } catch (e: Exception) {
+                                    runOnUiThread {
+                                        result.error("DETECTION_ERROR", e.message ?: "Face detection failed", null)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "seal", "open" -> {
                         val bytes = call.argument<ByteArray>("bytes")
                         if (bytes == null) {

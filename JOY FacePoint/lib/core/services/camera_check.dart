@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter/widgets.dart';
 
 enum CameraStatus {
@@ -43,7 +44,21 @@ abstract class FaceCamera {
   Future<void> close();
 }
 
-class DeviceFaceCamera implements FaceCamera {
+/// One preview frame as the sensor delivered it; [rotation] turns it upright, clockwise.
+typedef LiveFrame = ({
+  List<({Uint8List bytes, int rowStride, int pixelStride})> planes,
+  int width,
+  int height,
+  int rotation,
+});
+
+/// The front camera delivering frames as well.
+abstract class LiveCamera implements FaceCamera {
+  /// Calls [onFrame] for every frame until [close].
+  Future<void> stream(void Function(LiveFrame) onFrame);
+}
+
+class DeviceFaceCamera implements LiveCamera {
   CameraController? _controller;
   bool _closed = false;
 
@@ -54,7 +69,12 @@ class DeviceFaceCamera implements FaceCamera {
       if (cameras.isEmpty) return CameraStatus.noCamera;
       final front = cameras.where((c) => c.lensDirection == CameraLensDirection.front);
       if (front.isEmpty) return CameraStatus.noFront;
-      final controller = CameraController(front.first, ResolutionPreset.medium, enableAudio: false);
+      final controller = CameraController(
+        front.first,
+        ResolutionPreset.medium,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.yuv420,
+      );
       await controller.initialize().timeout(const Duration(seconds: 30));
       // Closed while the permission dialog was up.
       if (_closed) {
@@ -72,6 +92,31 @@ class DeviceFaceCamera implements FaceCamera {
 
   @override
   Widget preview() => CameraPreview(_controller!);
+
+  @override
+  Future<void> stream(void Function(LiveFrame) onFrame) async {
+    final controller = _controller!;
+    await controller.startImageStream((image) {
+      const turns = {
+        DeviceOrientation.portraitUp: 0,
+        DeviceOrientation.landscapeLeft: 90,
+        DeviceOrientation.portraitDown: 180,
+        DeviceOrientation.landscapeRight: 270,
+      };
+      // A front sensor turns with the device.
+      final rotation =
+          (controller.description.sensorOrientation + turns[controller.value.deviceOrientation]!) % 360;
+      onFrame((
+        planes: [
+          for (final p in image.planes)
+            (bytes: p.bytes, rowStride: p.bytesPerRow, pixelStride: p.bytesPerPixel ?? 1),
+        ],
+        width: image.width,
+        height: image.height,
+        rotation: rotation,
+      ));
+    });
+  }
 
   @override
   Future<Uint8List> capture() async => readAndDelete(await _controller!.takePicture());
