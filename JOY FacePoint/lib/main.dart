@@ -32,7 +32,8 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
   @override
   void initState() {
     super.initState();
-    _ctrl.initialize();
+    // Preview must not touch the real queue, roster or network.
+    if (!widget.preview) _ctrl.initialize();
   }
 
   @override
