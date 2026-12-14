@@ -94,3 +94,14 @@ Future<CameraStatus> checkFrontCamera() async {
     await camera.close();
   }
 }
+
+/// Whether there is a front camera at all, without opening it or asking for permission. Null if there is.
+Future<CameraStatus?> missingFrontCamera() async {
+  try {
+    final cameras = await availableCameras();
+    if (cameras.isEmpty) return CameraStatus.noCamera;
+    return cameras.any((c) => c.lensDirection == CameraLensDirection.front) ? null : CameraStatus.noFront;
+  } catch (_) {
+    return null;
+  }
+}

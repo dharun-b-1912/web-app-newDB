@@ -1,42 +1,88 @@
 import 'package:flutter/material.dart';
 
 import '../core/models/terminal_models.dart';
+import '../core/services/camera_check.dart';
 import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-/// Idle screen of the factory kiosk. Holds no state: everything shown is passed in.
-class KioskHomeScreen extends StatelessWidget {
+/// Screen 16: the idle factory kiosk. Shows no employee. It opens a scan; it matches and records nothing.
+class KioskHomeScreen extends StatefulWidget {
   final String organization;
   final String location;
+  final String terminal;
+
+  /// The device has a network. Says nothing about the server.
   final bool online;
+
+  /// Whether the last refresh reached the server; null before one was tried.
+  final bool? serverReachable;
+  final DateTime? lastSync;
   final DateTime now;
-  final int todayCount;
   final int pendingCount;
-  final String shift;
 
   /// Why nobody can be matched right now; scanning is disabled while set.
   final String? problem;
+
+  /// What is already known about the camera without opening it.
+  final CameraStatus? camera;
   final bool preview;
   final bool breaksEnabled;
-  final void Function(AttendanceAction) onAction;
+
+  /// Opens the camera and closes it again, asking for permission if needed.
+  final Future<CameraStatus> Function() checkCamera;
+  final Future<void> Function(AttendanceAction) onStart;
   final VoidCallback onAdmin;
 
   const KioskHomeScreen({
     super.key,
     required this.organization,
     required this.location,
+    required this.terminal,
     required this.online,
+    required this.serverReachable,
+    required this.lastSync,
     required this.now,
-    required this.todayCount,
     required this.pendingCount,
-    required this.onAction,
+    required this.checkCamera,
+    required this.onStart,
     required this.onAdmin,
-    this.shift = '',
     this.problem,
+    this.camera,
     this.preview = false,
     this.breaksEnabled = false,
   });
+
+  @override
+  State<KioskHomeScreen> createState() => _KioskHomeScreenState();
+}
+
+class _KioskHomeScreenState extends State<KioskHomeScreen> {
+  /// Never carried over to the next person.
+  AttendanceAction? _selected;
+  CameraStatus? _checked;
+  bool _starting = false;
+
+  CameraStatus? get _camera => _checked ?? widget.camera;
+
+  Future<void> _start() async {
+    final action = _selected;
+    if (action == null || _starting) return;
+    setState(() => _starting = true);
+    CameraStatus status;
+    try {
+      status = await widget.checkCamera();
+    } catch (_) {
+      status = CameraStatus.failed;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checked = status;
+      if (status == CameraStatus.ready) _selected = null;
+      _starting = false;
+    });
+    if (status == CameraStatus.ready) await widget.onStart(action);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,10 +91,26 @@ class KioskHomeScreen extends StatelessWidget {
     final clock = Column(
       crossAxisAlignment: landscape ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
-        Text(clockText(now), style: const TextStyle(fontSize: 46, fontWeight: FontWeight.w800, color: Colors.white)),
-        Text(dateText(now), style: const TextStyle(fontSize: 16, color: Colors.white70)),
+        Text(
+          clockText(widget.now),
+          style: const TextStyle(fontSize: 46, fontWeight: FontWeight.w800, color: Colors.white),
+        ),
+        Text(
+          '${dateText(widget.now)} · ${widget.now.timeZoneName}',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16, color: Colors.white70),
+        ),
       ],
     );
+
+    final actions = [
+      if (widget.problem != null) _notice(widget.problem!),
+      if (_cameraProblem != null) _notice(_cameraProblem!),
+      if (!widget.online || widget.serverReachable == false)
+        _notice('Attendance is saved on this terminal and confirmed only when the server accepts it.'),
+      Entrance(index: 1, child: _actions()),
+    ];
+    final footer = Entrance(index: 2, child: _footer());
 
     return Scaffold(
       backgroundColor: FacePointColors.navy,
@@ -65,22 +127,24 @@ class KioskHomeScreen extends StatelessWidget {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(children: [_header(), const SizedBox(height: 14), _siteBar()]),
+                        Column(children: [_header(), const SizedBox(height: 12), _siteBar()]),
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          // A wide screen puts the buttons beside the scan frame, so nothing needs scrolling.
                           child: landscape
                               ? Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                  children: [clock, _scanTile()],
+                                  children: [
+                                    Expanded(child: Column(children: [clock, const SizedBox(height: 16), ...actions])),
+                                    const SizedBox(width: 24),
+                                    Flexible(child: _scanTile()),
+                                  ],
                                 )
                               : Column(children: [clock, const SizedBox(height: 18), _scanTile()]),
                         ),
                         Column(
                           children: [
-                            if (problem != null) _notice(problem!),
-                            Entrance(index: 1, child: _actions()),
-                            const SizedBox(height: 12),
-                            Entrance(index: 2, child: _footer()),
+                            if (!landscape) ...[...actions, const SizedBox(height: 12)],
+                            footer,
                           ],
                         ),
                       ],
@@ -95,61 +159,71 @@ class KioskHomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _header() => Row(
-        children: [
-          const FaceMark(size: 40, color: FacePointColors.cyan),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('JOY FacePoint',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
-                const Text('Factory Attendance Terminal', style: TextStyle(fontSize: 13, color: Colors.white70)),
-                if (preview)
-                  const Text('Preview: sample data', style: TextStyle(fontSize: 11, color: FacePointColors.warning)),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: onAdmin,
-            tooltip: 'Terminal tools',
-            style: IconButton.styleFrom(backgroundColor: Colors.white12),
-            icon: const Icon(Icons.settings_outlined, color: Colors.white),
-          ),
-        ],
-      );
+  String? get _cameraProblem => switch (_camera) {
+    null || CameraStatus.ready => null,
+    CameraStatus.denied => CameraStatus.denied.help,
+    final status => 'Camera is currently unavailable. ${status.help}',
+  };
 
-  Widget _siteBar() => _glass(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
+  Widget _header() => Row(
+    children: [
+      const FaceMark(size: 40, color: FacePointColors.cyan),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.apartment, size: 22, color: Colors.white),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(location, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                  Text(organization, style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                ],
-              ),
+            const Text(
+              'JOY FacePoint',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white),
             ),
-            Icon(Icons.circle, size: 11, color: online ? const Color(0xFF22E06B) : FacePointColors.warning),
-            const SizedBox(width: 6),
-            Text(online ? 'Online' : 'Offline', style: const TextStyle(color: Colors.white, fontSize: 13)),
+            const Text('Factory Attendance Terminal', style: TextStyle(fontSize: 13, color: Colors.white70)),
+            if (widget.preview)
+              const Text('Preview: sample data', style: TextStyle(fontSize: 11, color: FacePointColors.warning)),
           ],
         ),
-      );
+      ),
+      Icon(Icons.circle, size: 11, color: widget.problem == null ? _green : FacePointColors.warning),
+      const SizedBox(width: 6),
+      Text(widget.problem == null ? 'Ready' : 'Attention', style: const TextStyle(color: Colors.white, fontSize: 13)),
+    ],
+  );
 
-  Widget _scanTile() => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ScanGlow(
-            builder: (context, t) => Container(
+  static const _green = Color(0xFF22E06B);
+
+  Widget _siteBar() => _glass(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+    child: Row(
+      children: [
+        const Icon(Icons.apartment, size: 22, color: Colors.white),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.organization,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+              Text(widget.location, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+              if (widget.terminal.isNotEmpty)
+                Text('Terminal ${widget.terminal}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _scanTile() {
+    final ready = widget.problem == null;
+    final tile = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ScanGlow(
+          builder: (context, t) => Container(
             width: 176,
             height: 176,
-            alignment: Alignment.center,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(34),
               gradient: const LinearGradient(
@@ -157,69 +231,116 @@ class KioskHomeScreen extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: [Color(0xCC1565C0), Color(0xCC0B2E57)],
               ),
-              border: Border.all(color: const Color(0xFF4FC3FF), width: 2),
               boxShadow: [BoxShadow(color: const Color(0x8833A8FF), blurRadius: 24 + 22 * t, spreadRadius: 5 * t)],
             ),
-            child: const FaceMark(size: 104),
-          )),
-          const SizedBox(height: 18),
-          const Text(
-            'Scan your face\nfor attendance',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 23, height: 1.25, fontWeight: FontWeight.w700, color: Colors.white),
+            child: CustomPaint(
+              foregroundPainter: const BracketPainter(FacePointColors.cyan, stroke: 6),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const FaceMark(size: 104),
+                  // A decoration: nothing is being looked at yet.
+                  if (ready)
+                    Positioned(
+                      top: 24 + 126 * t,
+                      left: 28,
+                      right: 28,
+                      child: Container(height: 2, color: FacePointColors.cyan),
+                    ),
+                ],
+              ),
+            ),
           ),
-        ],
-      );
+        ),
+        const SizedBox(height: 14),
+        Text(
+          ready ? 'Ready to Scan' : 'Not ready',
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white),
+        ),
+        const Text(
+          'Choose Check-In or Check-Out, then start.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 14, color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: 280,
+          child: PressScale(
+            child: FilledButton(
+              onPressed: ready && _selected != null && !_starting ? _start : null,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(58),
+                disabledBackgroundColor: Colors.white12,
+                disabledForegroundColor: Colors.white54,
+              ),
+              child: _starting
+                  ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3))
+                  : const Text('Start Face Scan', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ),
+      ],
+    );
+    return ConstrainedBox(constraints: const BoxConstraints(maxWidth: 300), child: tile);
+  }
 
   Widget _actions() => Column(
+    children: [
+      Row(
         children: [
-          Row(
-            children: [
-              _action(AttendanceAction.checkIn, 'Check-In', Icons.login, const Color(0xFF22E06B)),
-              const SizedBox(width: 8),
-              _action(AttendanceAction.checkOut, 'Check-Out', Icons.logout, const Color(0xFF4FA8FF)),
-              const SizedBox(width: 8),
-              _action(AttendanceAction.breakStart, 'Start Break', Icons.coffee, FacePointColors.warning),
-              const SizedBox(width: 8),
-              _action(AttendanceAction.breakEnd, 'End Break', Icons.coffee_outlined, const Color(0xFFB794F6)),
-            ],
-          ),
-          if (!breaksEnabled)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('Breaks are not available yet', style: TextStyle(fontSize: 11, color: Colors.white54)),
-            ),
+          _action(AttendanceAction.checkIn, 'Check-In', Icons.login, _green),
+          const SizedBox(width: 8),
+          _action(AttendanceAction.checkOut, 'Check-Out', Icons.logout, const Color(0xFF4FA8FF)),
+          if (widget.breaksEnabled) ...[
+            const SizedBox(width: 8),
+            _action(AttendanceAction.breakStart, 'Start Break', Icons.coffee, FacePointColors.warning),
+            const SizedBox(width: 8),
+            _action(AttendanceAction.breakEnd, 'End Break', Icons.coffee_outlined, const Color(0xFFB794F6)),
+          ],
         ],
-      );
+      ),
+      if (!widget.breaksEnabled)
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text(
+            'Breaks are not available on this terminal yet',
+            style: TextStyle(fontSize: 11, color: Colors.white54),
+          ),
+        ),
+    ],
+  );
 
   Widget _action(AttendanceAction action, String label, IconData icon, Color color) {
-    final isBreak = action == AttendanceAction.breakStart || action == AttendanceAction.breakEnd;
-    final enabled = problem == null && (!isBreak || breaksEnabled);
+    final enabled = widget.problem == null;
+    final chosen = _selected == action;
     return Expanded(
       child: Semantics(
         button: true,
         enabled: enabled,
+        selected: chosen,
         child: Opacity(
           opacity: enabled ? 1 : 0.4,
           child: Material(
-            color: const Color(0x991B3A5E),
+            color: chosen ? FacePointColors.blue : const Color(0x991B3A5E),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: Color(0x554FA8FF)),
+              side: BorderSide(color: chosen ? FacePointColors.cyan : const Color(0x554FA8FF), width: chosen ? 2 : 1),
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: enabled ? () => onAction(action) : null,
+              onTap: enabled ? () => setState(() => _selected = action) : null,
               child: SizedBox(
-                height: 82,
+                height: 76,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, size: 28, color: color),
+                    Icon(chosen ? Icons.check_circle : icon, size: 28, color: chosen ? Colors.white : color),
                     const SizedBox(height: 8),
                     FittedBox(
-                      child: Text(label,
-                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                      child: Text(
+                        label,
+                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ],
                 ),
@@ -231,48 +352,95 @@ class KioskHomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _footer() => Column(
-        children: [
-          _glass(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(
-              children: [
-                const Icon(Icons.info, size: 18, color: FacePointColors.warning),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    [
-                      if (shift.isNotEmpty) 'Shift: $shift',
-                      'Today: $todayCount punches',
-                      'Pending sync: $pendingCount',
-                    ].join('  |  '),
-                    style: const TextStyle(fontSize: 12, color: Colors.white),
-                  ),
-                ),
-              ],
-            ),
+  Widget _footer() {
+    final (server, serverColor) = !widget.online
+        ? ('No network', FacePointColors.warning)
+        : switch (widget.serverReachable) {
+            true => ('Backend connected', _green),
+            false => ('Backend unavailable', FacePointColors.warning),
+            null => ('Backend not checked', Colors.white54),
+          };
+    final sync = widget.lastSync?.toLocal();
+    final camera = _camera;
+    Widget item(IconData icon, Color color, String text) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(text, style: const TextStyle(fontSize: 12, color: Colors.white)),
+        ),
+      ],
+    );
+    return Column(
+      children: [
+        _glass(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              item(Icons.cloud_outlined, serverColor, server),
+              item(
+                Icons.photo_camera_front_outlined,
+                camera == CameraStatus.ready ? _green : Colors.white54,
+                camera == null
+                    ? 'Camera checked on start'
+                    : camera == CameraStatus.ready
+                    ? 'Camera ready'
+                    : 'Camera attention required',
+              ),
+              item(
+                Icons.sync,
+                widget.pendingCount == 0 ? Colors.white54 : FacePointColors.warning,
+                '${widget.pendingCount} waiting to sync',
+              ),
+              item(
+                Icons.history,
+                Colors.white54,
+                sync == null ? 'Never synced' : 'Last sync ${dateText(sync)}, ${clockText(sync)}',
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: Colors.white54)),
-        ],
-      );
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: Colors.white54)),
+            TextButton(
+              onPressed: widget.onAdmin,
+              style: TextButton.styleFrom(foregroundColor: Colors.white54),
+              child: const Text('Admin access', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _glass({required Widget child, required EdgeInsets padding}) => Container(
-        width: double.infinity,
-        padding: padding,
-        decoration: BoxDecoration(
-          color: const Color(0x80102C4C),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white12),
-        ),
-        child: child,
-      );
+    width: double.infinity,
+    padding: padding,
+    decoration: BoxDecoration(
+      color: const Color(0x80102C4C),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: Colors.white12),
+    ),
+    child: child,
+  );
 
   Widget _notice(String text) => Container(
-        width: double.infinity,
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: FacePointColors.warning, borderRadius: BorderRadius.circular(12)),
-        child: Text(text, style: const TextStyle(color: FacePointColors.text, fontWeight: FontWeight.w600)),
-      );
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(color: FacePointColors.warning, borderRadius: BorderRadius.circular(12)),
+    child: Text(
+      text,
+      style: const TextStyle(color: FacePointColors.text, fontWeight: FontWeight.w600),
+    ),
+  );
 }

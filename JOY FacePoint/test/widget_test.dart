@@ -63,11 +63,12 @@ void main() {
     await tester.scrollUntilVisible(find.text('Go to kiosk'), 200, scrollable: find.byType(Scrollable).first);
     await tapVisible(tester, find.text('Go to kiosk'));
     await tapVisible(tester, find.text('Check-In'));
+    await tapVisible(tester, find.text('Start Face Scan'));
     await tapVisible(tester, find.byTooltip('Capture'));
     expect(find.text('Check-In Successful'), findsOneWidget);
     expect(find.text('Preview only: nothing was recorded'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
-    expect(find.text('Scan your face\nfor attendance'), findsOneWidget);
+    expect(find.text('Ready to Scan'), findsOneWidget);
   });
 }

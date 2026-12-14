@@ -51,6 +51,9 @@ class TerminalController extends ChangeNotifier {
   List<ScopedEmployeeTemplate> get scopedRoster => roster?.employees ?? const [];
 
   bool isOnline = true;
+
+  /// Whether the last refresh reached the server; null before one was tried.
+  bool? serverReachable;
   bool isKioskLocked = false;
   Map<String, dynamic> engineInfo = {};
   Map<String, dynamic> deviceIntegrity = {};
@@ -226,6 +229,7 @@ class TerminalController extends ChangeNotifier {
     final service = _rosterService;
     if (service == null) return;
     final fresh = await service.refresh();
+    serverReachable = fresh != null;
     // A fresh roster was fetched with a working server, so trust the clock as it is now.
     if (fresh != null) {
       _lastSeen = null;

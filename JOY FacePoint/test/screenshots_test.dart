@@ -58,14 +58,16 @@ void main() {
     KioskHomeScreen home() => KioskHomeScreen(
           organization: previewOrganization,
           location: previewLocation,
+          terminal: previewStaff.device,
           online: true,
+          serverReachable: true,
+          lastSync: previewNow,
           now: previewNow,
-          todayCount: 128,
           pendingCount: 0,
           preview: true,
           breaksEnabled: true,
-          shift: previewShift,
-          onAction: (_) {},
+          checkCamera: () async => CameraStatus.ready,
+          onStart: (_) async {},
           onAdmin: () {},
         );
     final screens = <String, Widget>{

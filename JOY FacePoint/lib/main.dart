@@ -104,6 +104,14 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
         theme: facePointTheme(),
         home: _Kiosk(ctrl: _ctrl, preview: widget.preview, entered: _entered),
         routes: {
+          '/kiosk-ready': (context) => _Kiosk(ctrl: _ctrl, preview: widget.preview, entered: _entered, ready: true),
+          // Screen 17: the existing scan page until it is rebuilt.
+          '/live-face-detection': (context) => _ScanPage(
+                ctrl: _ctrl,
+                action: ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn,
+                location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+                preview: widget.preview,
+              ),
           '/device-mode-selection': (context) => DeviceModeScreen(
                 onContinue: (mode) async {
                   await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);
@@ -284,7 +292,9 @@ class _Kiosk extends StatefulWidget {
   final TerminalController ctrl;
   final bool preview;
   final ValueNotifier<bool> entered;
-  const _Kiosk({required this.ctrl, required this.preview, required this.entered});
+  /// Preview only: skip the welcome screen.
+  final bool ready;
+  const _Kiosk({required this.ctrl, required this.preview, required this.entered, this.ready = false});
 
   @override
   State<_Kiosk> createState() => _KioskState();
@@ -292,11 +302,17 @@ class _Kiosk extends StatefulWidget {
 
 class _KioskState extends State<_Kiosk> {
   late final Timer _clock;
+  CameraStatus? _noCamera;
 
   @override
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 10), (_) => setState(() {}));
+    if (!widget.preview) {
+      missingFrontCamera().then((status) {
+        if (mounted && status != null) setState(() => _noCamera = status);
+      });
+    }
   }
 
   @override
@@ -330,7 +346,7 @@ class _KioskState extends State<_Kiosk> {
   Widget _root(BuildContext context) {
           final c = widget.ctrl;
           final preview = widget.preview;
-          if (preview ? !widget.entered.value : c.needsKey) {
+          if (preview ? !widget.entered.value && !widget.ready : c.needsKey) {
             return WelcomeScreen(
               status: _status(c),
               online: preview || !c.loaded || c.isOnline,
@@ -345,15 +361,22 @@ class _KioskState extends State<_Kiosk> {
           return KioskHomeScreen(
             organization: preview ? previewOrganization : c.config.organizationName,
             location: location,
+            terminal: preview ? previewStaff.device : c.config.serialNumber,
             online: c.isOnline,
+            serverReachable: preview ? true : c.serverReachable,
+            lastSync: preview ? now : c.roster?.fetchedAt,
             now: now,
-            todayCount: c.events.where((e) => DateUtils.isSameDay(DateTime.tryParse(e.capturedAtIso)?.toLocal(), now)).length,
             pendingCount: c.pendingCount,
-            problem: preview ? null : c.rosterProblem,
+            problem: preview
+                ? null
+                : c.roster != null && c.config.workLocationName.isEmpty
+                    ? 'This kiosk has not been assigned to a factory.'
+                    : c.rosterProblem,
+            camera: _noCamera,
             preview: preview,
             breaksEnabled: preview,
-            shift: preview ? previewShift : '',
-            onAction: (action) => _push(_ScanPage(ctrl: c, action: action, location: location, preview: preview)),
+            checkCamera: preview ? () async => CameraStatus.ready : checkFrontCamera,
+            onStart: (action) => Navigator.of(context).pushNamed('/live-face-detection', arguments: action),
             onAdmin: () => _push(ToolsScreen(ctrl: c)),
           );
   }
