@@ -11,12 +11,14 @@ import 'core/services/camera_check.dart';
 import 'core/services/enrollment_service.dart';
 import 'core/services/native_biometric_bridge.dart';
 import 'core/services/terminal_controller.dart';
+import 'enrollment_screen.dart' show consentNotice;
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
 import 'ui/device_setup_screens.dart';
 import 'ui/employee_verification_screen.dart';
 import 'ui/enrollment_home_screen.dart';
 import 'ui/enrollment_preparation_screen.dart';
+import 'ui/enrollment_review_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/kiosk_home_screen.dart';
@@ -37,7 +39,12 @@ void main() {
   runApp(const JoyFacePointApp());
 }
 
-typedef VerificationArgs = ({StaffMember member, String factory, Future<Eligibility> Function() verify});
+typedef VerificationArgs = ({
+  StaffMember member,
+  String factory,
+  Future<Eligibility> Function() verify,
+  Future<void> Function(List<FaceCapture> captures) submit,
+});
 
 class JoyFacePointApp extends StatefulWidget {
   /// Sample data, clearly labelled, nothing recorded.
@@ -81,7 +88,12 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
     // Only a preview can be opened straight at one of these addresses.
     final member = previewStaff.members[1];
     if (!widget.preview) throw StateError('No employee selected');
-    return (member: member, factory: previewStaff.factory, verify: () async => previewEligibility(member));
+    return (
+      member: member,
+      factory: previewStaff.factory,
+      verify: () async => previewEligibility(member),
+      submit: (_) async {},
+    );
   }
 
   @override
@@ -160,6 +172,16 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                   verify: widget.preview
                       ? () async => previewEligibility(member)
                       : () => _ctrl.checkEligibility(member.id, pin),
+                  submit: widget.preview
+                      ? (_) async {}
+                      : (captures) => submitEnrollment(
+                            _ctrl.callRoster,
+                            employeeId: member.id,
+                            adminPin: pin,
+                            templates: [for (final c in captures) c.embedding],
+                            modelVersion: captures.first.modelVersion,
+                            consentNotice: consentNotice,
+                          ),
                 )),
                 onDone: () => _finishSetup(context),
               ),
@@ -194,34 +216,49 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               evaluate: widget.preview ? previewEvaluation : NativeBiometricBridge.evaluateFrame,
               verify: args.verify,
               preview: widget.preview,
-              onDone: (templates) => Navigator.of(context)
-                  .pushNamed('/multi-angle-face-capture', arguments: (selected: args, front: templates.single)),
+              onDone: (captures) => Navigator.of(context)
+                  .pushNamed('/multi-angle-face-capture', arguments: (selected: args, front: captures.single)),
             );
           },
           '/multi-angle-face-capture': (context) {
             final passed =
-                ModalRoute.of(context)!.settings.arguments as ({VerificationArgs selected, FaceTemplate front})?;
+                ModalRoute.of(context)!.settings.arguments as ({VerificationArgs selected, FaceCapture front})?;
             // Without screen 12's result only a preview gets through _selected.
             final args = passed?.selected ?? _selected(context);
             return FaceCaptureScreen(
               member: args.member,
-              front: passed?.front ?? (embedding: const [1.0], modelVersion: 'sample'),
+              front: passed?.front ?? previewCapture(),
               camera: widget.preview ? PreviewFaceCamera.new : DeviceFaceCamera.new,
               evaluate: widget.preview ? previewEvaluation : NativeBiometricBridge.evaluateFrame,
               verify: args.verify,
               preview: widget.preview,
-              onDone: (templates) => Navigator.of(context)
-                  .pushNamed('/enrollment-review', arguments: (selected: args, templates: templates)),
+              onDone: (captures) => Navigator.of(context)
+                  .pushNamed('/enrollment-review', arguments: (selected: args, captures: captures)),
             );
           },
           '/enrollment-review': (context) {
             final passed = ModalRoute.of(context)!.settings.arguments
-                as ({VerificationArgs selected, List<FaceTemplate> templates})?;
+                as ({VerificationArgs selected, List<FaceCapture> captures})?;
+            final args = passed?.selected ?? _selected(context);
             return EnrollmentReviewScreen(
-              member: passed?.selected.member ?? previewStaff.members[1],
+              member: args.member,
+              factory: args.factory,
+              organization: widget.preview ? 'Sample Organization' : _ctrl.config.organizationName,
+              captures: passed?.captures ?? [previewCapture(), previewCapture(), previewCapture()],
+              verify: args.verify,
+              submit: args.submit,
+              preview: widget.preview,
+              // Drops the capture screens, their photos and any way to submit twice.
+              onSubmitted: () => Navigator.of(context)
+                  .pushNamedAndRemoveUntil('/enrollment-success', (route) => route.isFirst, arguments: args.member),
               onDone: () => _finishSetup(context),
             );
           },
+          '/enrollment-success': (context) => EnrollmentSuccessScreen(
+                member: ModalRoute.of(context)!.settings.arguments as StaffMember? ?? previewStaff.members[1],
+                preview: widget.preview,
+                onDone: () => _finishSetup(context),
+              ),
           '/qr-registration': (context) => QrScannerScreen(
                 mode: DeviceMode.parse(ModalRoute.of(context)?.settings.arguments),
                 camera: DeviceQrCamera.new,

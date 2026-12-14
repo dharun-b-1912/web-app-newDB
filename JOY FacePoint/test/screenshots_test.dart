@@ -20,6 +20,7 @@ import 'package:joy_facepoint/ui/employee_verification_screen.dart';
 import 'package:joy_facepoint/core/services/camera_check.dart';
 import 'package:joy_facepoint/ui/enrollment_home_screen.dart';
 import 'package:joy_facepoint/ui/enrollment_preparation_screen.dart';
+import 'package:joy_facepoint/ui/enrollment_review_screen.dart';
 import 'package:joy_facepoint/ui/factory_setup_screen.dart';
 import 'package:joy_facepoint/ui/face_capture_screen.dart';
 import 'package:joy_facepoint/ui/shift_policy_screen.dart';
@@ -136,15 +137,25 @@ void main() {
           evaluate: previewEvaluation,
           verify: () async => previewEligibility(previewStaff.members[1]),
           preview: true,
-          onDone: (_) {}),
+          onDone: (_) => null),
       '0m-multi-angle-capture': FaceCaptureScreen(
           member: previewStaff.members[1],
-          front: const (embedding: [1.0], modelVersion: 'sample'),
+          front: previewCapture(),
           camera: PreviewFaceCamera.new,
           evaluate: previewEvaluation,
           verify: () async => previewEligibility(previewStaff.members[1]),
           preview: true,
-          onDone: (_) {}),
+          onDone: (_) => null),
+      '0n-enrollment-review': EnrollmentReviewScreen(
+          member: previewStaff.members[1],
+          factory: previewStaff.factory,
+          organization: 'Sample Organization',
+          captures: [previewCapture(), previewCapture(), previewCapture()],
+          verify: () async => previewEligibility(previewStaff.members[1]),
+          submit: (_) async {},
+          preview: true,
+          onSubmitted: () {},
+          onDone: () {}),
       '0d-qr-scanner': QrScannerScreen(
           mode: DeviceMode.factoryKiosk, camera: DeviceQrCamera.new, validate: pendingValidator, preview: true),
       '1-kiosk-home': home(),

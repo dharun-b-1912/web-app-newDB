@@ -10,7 +10,7 @@ import 'package:joy_facepoint/ui/face_capture_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
 const StaffMember _member = (id: 'e1', code: 'E1', name: 'Asha Raman', status: EnrollStatus.pending, enrolledAt: null);
-const FaceTemplate _front = (embedding: [1.0, 0.0], modelVersion: 'm1');
+final FaceCapture _front = (embedding: [1.0, 0.0], modelVersion: 'm1', photo: Uint8List(0), takenAt: DateTime(2026));
 
 class FakeCamera implements FaceCamera {
   FakeCamera(this.log);
@@ -41,7 +41,7 @@ FaceCaptureScreen screen({
   List<String>? log,
   List<List<double>>? faces,
   Future<Eligibility> Function()? verify,
-  void Function(List<FaceTemplate>)? onDone,
+  void Function(List<FaceCapture>)? onDone,
 }) {
   final queue =
       faces ??
@@ -64,7 +64,7 @@ FaceCaptureScreen screen({
     },
     verify: verify ?? () async => eligibilityFrom({'checkedAt': '2026-12-14T09:30:00Z'}),
     preview: false,
-    onDone: onDone ?? (_) {},
+    onDone: onDone ?? (_) => null,
   );
 }
 
@@ -94,7 +94,7 @@ void main() {
   });
 
   testWidgets('left then right, then all three go to review in order', (tester) async {
-    List<FaceTemplate>? done;
+    List<FaceCapture>? done;
     await tester.pumpWidget(app(screen(onDone: (t) => done = t)));
     await tester.pumpAndSettle();
     await take(tester, 'Left');
@@ -123,7 +123,7 @@ void main() {
   });
 
   testWidgets('retaking one angle leaves the others', (tester) async {
-    List<FaceTemplate>? done;
+    List<FaceCapture>? done;
     await tester.pumpWidget(app(screen(onDone: (t) => done = t)));
     await tester.pumpAndSettle();
     await take(tester, 'Left');

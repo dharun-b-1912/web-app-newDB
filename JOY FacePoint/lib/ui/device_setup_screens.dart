@@ -39,25 +39,26 @@ class VerifyDeviceScreen extends StatelessWidget {
       );
 }
 
-/// Route `/enrollment-review`, screen 14, not built yet.
-class EnrollmentReviewScreen extends StatelessWidget {
+/// Route `/enrollment-success`, screen 15, not built yet.
+class EnrollmentSuccessScreen extends StatelessWidget {
   final StaffMember member;
+  final bool preview;
   final VoidCallback onDone;
-  const EnrollmentReviewScreen({super.key, required this.member, required this.onDone});
+  const EnrollmentSuccessScreen({super.key, required this.member, required this.preview, required this.onDone});
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Enrollment Review')),
+        appBar: AppBar(title: const Text('Enrollment')),
         body: ListView(
           padding: const EdgeInsets.all(24),
           children: [
             Text('${member.name} (${member.code})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
-            const Text('Review and submission are not built yet. Nothing has been enrolled. '
-                'Enroll from the kiosk tools for now.'),
+            Text(preview
+                ? 'Preview sample: nothing was submitted.'
+                : 'The server accepted this enrollment. The success screen is not built yet.'),
             const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Back to captures')),
-            TextButton(onPressed: onDone, child: const Text('Go to kiosk')),
+            FilledButton(onPressed: onDone, child: const Text('Go to kiosk')),
           ],
         ),
       );

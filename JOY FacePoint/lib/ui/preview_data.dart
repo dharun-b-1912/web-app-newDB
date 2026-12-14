@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/services/camera_check.dart';
 import '../core/services/enrollment_service.dart';
+import 'face_capture_screen.dart';
 import '../core/services/registration_service.dart';
 import '../core/services/setup_service.dart';
 // Sample data for preview mode and screenshots only. Production screens never read this file.
@@ -110,6 +111,8 @@ Eligibility previewEligibility(StaffMember member) => (
       checkedAt: previewNow,
     );
 
+const _blank = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
 /// Screen 12 in preview: no camera, and a blank square instead of a photo.
 class PreviewFaceCamera implements FaceCamera {
   @override
@@ -122,12 +125,19 @@ class PreviewFaceCamera implements FaceCamera {
       );
 
   @override
-  Future<Uint8List> capture() async => base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+  Future<Uint8List> capture() async => base64Decode(_blank);
 
   @override
   Future<void> close() async {}
 }
+
+/// A blank square standing in for a photo.
+FaceCapture previewCapture() => (
+      embedding: const [1.0],
+      modelVersion: 'sample',
+      photo: base64Decode(_blank),
+      takenAt: previewNow,
+    );
 
 Future<Map<String, dynamic>> previewEvaluation(Uint8List _) async =>
     {'faceCount': 1, 'qualityOk': true, 'livenessScore': 1.0, 'embedding': [1.0], 'modelVersion': 'sample'};

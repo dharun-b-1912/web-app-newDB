@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -10,8 +11,8 @@ import 'motion.dart';
 import 'onboarding_widgets.dart';
 import 'theme.dart';
 
-/// One capture's face template. The photo itself is not kept or sent.
-typedef FaceTemplate = ({List<double> embedding, String modelVersion});
+/// One capture. The template is what gets sent; the photo stays in memory for the review.
+typedef FaceCapture = ({List<double> embedding, String modelVersion, Uint8List photo, DateTime takenAt});
 
 /// The server enrolls exactly three templates.
 enum FaceAngle {
@@ -51,8 +52,8 @@ enum _Step { consent, starting, live, capturing, review, submitting, summary }
 class FaceCaptureScreen extends StatefulWidget {
   final StaffMember member;
 
-  /// The template from screen 12. Null on screen 12 itself.
-  final FaceTemplate? front;
+  /// The capture from screen 12. Null on screen 12 itself.
+  final FaceCapture? front;
   final FaceCamera Function() camera;
 
   /// The on-device face engine.
@@ -62,8 +63,9 @@ class FaceCaptureScreen extends StatefulWidget {
   final Future<Eligibility> Function() verify;
   final bool preview;
 
-  /// The front template alone on screen 12; front, left and right on screen 13.
-  final void Function(List<FaceTemplate> templates) onDone;
+  /// The front capture alone on screen 12; front, left and right on screen 13, where answering with a
+  /// [FaceAngle] retakes that view.
+  final FutureOr<Object?> Function(List<FaceCapture> captures) onDone;
 
   const FaceCaptureScreen({
     super.key,
@@ -90,7 +92,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
   String? _notice;
   bool _agreed = false;
   bool _suspended = false;
-  final Map<FaceAngle, FaceTemplate> _accepted = {};
+  final Map<FaceAngle, FaceCapture> _accepted = {};
   late FaceAngle _angle = widget.front == null ? FaceAngle.front : FaceAngle.left;
 
   bool get _angles => widget.front != null;
@@ -199,13 +201,18 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
       _notice = problem;
     });
     if (problem != null) return;
-    final template = (
+    final capture = (
       embedding: [for (final n in _result['embedding'] as List) (n as num).toDouble()],
       modelVersion: '${_result['modelVersion']}',
+      photo: _photo!,
+      takenAt: _takenAt!,
     );
-    if (!_angles) return widget.onDone([template]);
+    if (!_angles) {
+      widget.onDone([capture]);
+      return;
+    }
     setState(() {
-      _accepted[_angle] = template;
+      _accepted[_angle] = capture;
       _photo = null;
       _step = _Step.summary;
     });
@@ -473,6 +480,14 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
     );
   }
 
+  Future<void> _reviewAll() async {
+    final answer = await widget.onDone([widget.front!, _accepted[FaceAngle.left]!, _accepted[FaceAngle.right]!]);
+    if (!mounted || answer is! FaceAngle) return;
+    // The front view belongs to screen 12.
+    if (answer == FaceAngle.front) return Navigator.of(context).pop();
+    _take(answer);
+  }
+
   Widget _progress() => SetupCard(
     icon: Icons.checklist,
     title: 'Capture Progress',
@@ -493,9 +508,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
       children: [
         _progress(),
         FilledButton(
-          onPressed: next != null
-              ? () => _take(next)
-              : () => widget.onDone([widget.front!, _accepted[FaceAngle.left]!, _accepted[FaceAngle.right]!]),
+          onPressed: next != null ? () => _take(next) : _reviewAll,
           child: Text(next != null ? 'Continue to Next Angle' : 'Review All Captures'),
         ),
         for (final a in _accepted.keys)

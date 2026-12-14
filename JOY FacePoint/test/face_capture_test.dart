@@ -58,7 +58,7 @@ FaceCaptureScreen screen({
   required FakeCamera Function() camera,
   Map<String, dynamic> Function()? eval,
   Future<Eligibility> Function()? verify,
-  void Function(FaceTemplate)? onAccepted,
+  void Function(FaceCapture)? onAccepted,
 }) => FaceCaptureScreen(
   member: _member,
   camera: camera,
@@ -173,7 +173,7 @@ void main() {
   });
 
   testWidgets('an accepted photo continues only after the server answers', (tester) async {
-    FaceTemplate? accepted;
+    FaceCapture? accepted;
     var asks = 0;
     await tester.pumpWidget(
       app(

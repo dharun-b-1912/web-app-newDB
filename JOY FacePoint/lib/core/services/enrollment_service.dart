@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import 'roster_service.dart';
 
 /// Only the states the server can tell apart. It has no re-enrollment or failed state.
@@ -70,3 +74,24 @@ String enrollmentProblem(RosterException e) => switch (e.status) {
   >= 500 => 'The server had a problem. Try again.',
   _ => e.message,
 };
+
+/// Sends one enrollment. Returns only if the server says it accepted it; sending again replaces, so a retry
+/// cannot create a second enrollment.
+Future<void> submitEnrollment(
+  Future<Map<String, dynamic>> Function(Map<String, dynamic> body) call, {
+  required String employeeId,
+  required String adminPin,
+  required List<List<double>> templates,
+  required String modelVersion,
+  required String consentNotice,
+}) async {
+  final answer = await call({
+    'action': 'enroll',
+    'adminPin': adminPin,
+    'employeeId': employeeId,
+    'embeddings': templates,
+    'modelVersion': modelVersion,
+    'consentNoticeHash': sha256.convert(utf8.encode(consentNotice)).toString(),
+  });
+  if (answer['ok'] != true) throw const RosterException(502, 'The server did not confirm the enrollment.');
+}

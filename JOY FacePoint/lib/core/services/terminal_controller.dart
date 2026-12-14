@@ -240,11 +240,15 @@ class TerminalController extends ChangeNotifier {
   }
 
   /// Enroll or revoke, then resync. Throws [RosterException] with the server's reason.
-  Future<void> callRoster(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> callRoster(Map<String, dynamic> body) async {
     final service = _rosterService;
     if (service == null) throw const RosterException(0, 'Terminal is not credentialed');
-    await service.call(body);
-    await refreshRoster();
+    final answer = await service.call(body);
+    // The server has already acted: a failed resync must not read as a failed call.
+    try {
+      await refreshRoster();
+    } catch (_) {}
+    return answer;
   }
 
   void _apply(Roster? next) {
