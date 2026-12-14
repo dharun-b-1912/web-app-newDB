@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/models/terminal_models.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 export '../core/models/terminal_models.dart' show Refusal, ScanResult;
@@ -76,11 +77,7 @@ class _ResultScreenState extends State<ResultScreen> {
                         padding: const EdgeInsets.fromLTRB(18, 22, 18, 8),
                         children: [
                           Center(
-                            child: CircleAvatar(
-                              radius: 38,
-                              backgroundColor: color,
-                              child: Icon(icon, size: 44, color: Colors.white),
-                            ),
+                            child: ResultBadge(color: color, icon: icon, drawCheck: r.status == SyncStatus.synced),
                           ),
                           const SizedBox(height: 14),
                           Semantics(
@@ -94,7 +91,8 @@ class _ResultScreenState extends State<ResultScreen> {
                           const SizedBox(height: 6),
                           Text(r.message,
                               textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.textMuted)),
-                          if (refused) ..._tips(r, color) else ..._details(r, color),
+                          for (final (i, card) in (refused ? _tips(r, color) : _details(r, color)).indexed)
+                            Entrance(index: i ~/ 2, child: card),
                         ],
                       ),
                     ),

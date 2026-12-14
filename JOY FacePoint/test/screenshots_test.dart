@@ -11,6 +11,7 @@ import 'package:joy_facepoint/ui/kiosk_home_screen.dart';
 import 'package:joy_facepoint/ui/result_screen.dart';
 import 'package:joy_facepoint/ui/scan_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
+import 'package:joy_facepoint/ui/welcome_screen.dart';
 
 Future<void> loadFont(String family, List<String> files) async {
   final root = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
@@ -32,6 +33,8 @@ void main() {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(786, 1704);
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 
     KioskHomeScreen home() => KioskHomeScreen(
           organization: previewOrganization,
@@ -47,6 +50,7 @@ void main() {
           onAdmin: () {},
         );
     final screens = <String, Widget>{
+      '0-welcome': WelcomeScreen(preview: true, onGetStarted: () {}),
       '1-kiosk-home': home(),
       '2-face-scan': ScanScreen(
         action: AttendanceAction.checkIn,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models/terminal_models.dart';
 import 'brand.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// Idle screen of the factory kiosk. Holds no state: everything shown is passed in.
@@ -77,9 +78,9 @@ class KioskHomeScreen extends StatelessWidget {
                         Column(
                           children: [
                             if (problem != null) _notice(problem!),
-                            _actions(),
+                            Entrance(index: 1, child: _actions()),
                             const SizedBox(height: 12),
-                            _footer(),
+                            Entrance(index: 2, child: _footer()),
                           ],
                         ),
                       ],
@@ -144,7 +145,8 @@ class KioskHomeScreen extends StatelessWidget {
   Widget _scanTile() => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
+          ScanGlow(
+            builder: (context, t) => Container(
             width: 176,
             height: 176,
             alignment: Alignment.center,
@@ -156,10 +158,10 @@ class KioskHomeScreen extends StatelessWidget {
                 colors: [Color(0xCC1565C0), Color(0xCC0B2E57)],
               ),
               border: Border.all(color: const Color(0xFF4FC3FF), width: 2),
-              boxShadow: const [BoxShadow(color: Color(0x8833A8FF), blurRadius: 34, spreadRadius: 3)],
+              boxShadow: [BoxShadow(color: const Color(0x8833A8FF), blurRadius: 24 + 22 * t, spreadRadius: 5 * t)],
             ),
             child: const FaceMark(size: 104),
-          ),
+          )),
           const SizedBox(height: 18),
           const Text(
             'Scan your face\nfor attendance',

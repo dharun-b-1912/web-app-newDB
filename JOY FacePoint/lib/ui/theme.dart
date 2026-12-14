@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 abstract final class FacePointColors {
   static const navy = Color(0xFF071B33);
   static const navy2 = Color(0xFF102C4C);
@@ -16,6 +18,9 @@ abstract final class FacePointColors {
 
 ThemeData facePointTheme() => ThemeData(
       useMaterial3: true,
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {for (final platform in TargetPlatform.values) platform: const FacePointTransitions()},
+      ),
       colorScheme: ColorScheme.fromSeed(seedColor: FacePointColors.blue, primary: FacePointColors.blue),
       scaffoldBackgroundColor: FacePointColors.background,
       filledButtonTheme: FilledButtonThemeData(

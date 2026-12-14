@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models/terminal_models.dart';
 import 'brand.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// Live scan: camera with a face frame, then the verifying view while the frame is checked.
@@ -36,7 +37,12 @@ class ScanScreen extends StatelessWidget {
             child: Column(
               children: [
                 _header(),
-                Expanded(child: busy ? _verifying() : _camera()),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: reducedMotion(context) ? Duration.zero : const Duration(milliseconds: 250),
+                    child: busy ? _verifying() : _camera(),
+                  ),
+                ),
                 _bottom(),
               ],
             ),
@@ -72,6 +78,7 @@ class ScanScreen extends StatelessWidget {
       );
 
   Widget _camera() => Padding(
+        key: const ValueKey('camera'),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(22),
@@ -79,11 +86,16 @@ class ScanScreen extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               camera,
-              const Center(
+              // Only the frame breathes; the camera underneath is not rebuilt.
+              Center(
                 child: FractionallySizedBox(
                   widthFactor: 0.7,
                   heightFactor: 0.68,
-                  child: CustomPaint(painter: BracketPainter(Color(0xFF22E06B), stroke: 7)),
+                  child: ScanGlow(
+                    builder: (context, t) => CustomPaint(
+                      painter: BracketPainter(const Color(0xFF22E06B).withValues(alpha: 0.65 + 0.35 * t), stroke: 7),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -93,6 +105,7 @@ class ScanScreen extends StatelessWidget {
 
   // The native check is one call, so no step is ticked before the result is known.
   Widget _verifying() => LayoutBuilder(
+        key: const ValueKey('verifying'),
         builder: (context, box) => SingleChildScrollView(
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: box.maxHeight),

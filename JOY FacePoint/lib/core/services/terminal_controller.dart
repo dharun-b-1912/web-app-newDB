@@ -22,6 +22,10 @@ class TerminalController extends ChangeNotifier {
   static const _seenKey = 'facepoint_last_seen';
 
   String _deviceToken = '';
+
+  /// False until the stored terminal key has been looked for.
+  bool loaded = false;
+  bool get hasKey => _deviceToken.isNotEmpty;
   DateTime? _lastSeen;
   TokenStore? _tokens;
   late final SyncLoop _loop = SyncLoop(_syncNow);
@@ -48,6 +52,17 @@ class TerminalController extends ChangeNotifier {
   String? statusBanner;
 
   Future<void> initialize() async {
+    try {
+      // A platform call that never answers must not strand the welcome screen.
+      await _start().timeout(const Duration(seconds: 10), onTimeout: () {});
+    } finally {
+      // Even a failed start must leave the welcome screen usable.
+      loaded = true;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _start() async {
     engineInfo = await NativeBiometricBridge.getEngineInfo();
     deviceIntegrity = await NativeBiometricBridge.checkDeviceIntegrity();
     isKioskLocked = await NativeBiometricBridge.isInLockTaskMode();

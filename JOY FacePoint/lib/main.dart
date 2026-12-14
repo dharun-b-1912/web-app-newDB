@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'core/models/terminal_models.dart';
 import 'core/services/terminal_controller.dart';
 import 'ui/kiosk_home_screen.dart';
+import 'ui/motion.dart';
 import 'ui/preview_data.dart';
 import 'ui/result_screen.dart';
 import 'ui/scan_screen.dart';
 import 'ui/theme.dart';
 import 'ui/tools_screen.dart';
+import 'ui/welcome_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -63,6 +65,9 @@ class _Kiosk extends StatefulWidget {
 class _KioskState extends State<_Kiosk> {
   late final Timer _clock;
 
+  /// Preview starts on welcome, as a new device does.
+  bool _entered = false;
+
   @override
   void initState() {
     super.initState();
@@ -80,9 +85,21 @@ class _KioskState extends State<_Kiosk> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: widget.ctrl,
-        builder: (context, _) {
+        builder: (context, _) => AnimatedSwitcher(
+          duration: reducedMotion(context) ? Duration.zero : const Duration(milliseconds: 300),
+          child: _root(context),
+        ),
+      );
+
+  Widget _root(BuildContext context) {
           final c = widget.ctrl;
           final preview = widget.preview;
+          if (preview && !_entered) {
+            return WelcomeScreen(preview: true, onGetStarted: () => setState(() => _entered = true));
+          }
+          if (!preview && !c.hasKey) {
+            return WelcomeScreen(onGetStarted: c.loaded ? () => _push(ToolsScreen(ctrl: c)) : null);
+          }
           final now = DateTime.now();
           final location = preview ? previewLocation : c.config.workLocationName;
           return KioskHomeScreen(
@@ -99,8 +116,7 @@ class _KioskState extends State<_Kiosk> {
             onAction: (action) => _push(_ScanPage(ctrl: c, action: action, location: location, preview: preview)),
             onAdmin: () => _push(ToolsScreen(ctrl: c)),
           );
-        },
-      );
+  }
 }
 
 class _ScanPage extends StatefulWidget {

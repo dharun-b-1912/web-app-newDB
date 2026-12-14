@@ -14,3 +14,19 @@
 | Welcome, mode, register, QR, factory, shift, sync settings | 2 | Needs a registration API |
 | Missed punch, regularization, my requests | 6 | Needs employee sign-in |
 | Admin dashboard, employees, devices, logs, policies | 7 | Needs an admin API; the web portal has the data |
+
+## Screen series 01-58 (build order)
+Built one at a time, each approved before the next. All share `lib/ui/theme.dart`, `motion.dart`, `brand.dart` and the single `Navigator`.
+
+| # | Screen | State |
+|---|--------|-------|
+| 01 | Welcome | built, awaiting approval |
+| 02-08 | Device mode, registration, QR, success, factory, shift and policy, sync review | not built |
+| 09-15 | Enrollment | one older screen covers the function; not restyled |
+| 16, 17, 19 | Kiosk idle, live face, verifying | built; capture is manual, no live face detection |
+| 18 | Liveness challenge | not built; the model is passive, no challenge exists |
+| 20-24, 27-29 | Results and refusals | built; breaks are preview only |
+| 25-26 | Late arrival, early departure | not built; needs the server's attendance rules |
+| 30-40 | Employee app and requests | not built; needs employee sign-in |
+| 41-46 | Offline and sync | offline result built; sync screens not restyled |
+| 47-58 | Factory administration | not built; needs admin authentication |
