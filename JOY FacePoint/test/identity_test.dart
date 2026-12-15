@@ -44,6 +44,7 @@ Future<void> show(WidgetTester tester, Future<Identification> Function() run, {r
           preview: false,
           identify: run,
           onAccepted: () => log.add('accepted'),
+          onMismatch: () => log.add('mismatch'),
           onRetry: () => log.add('retry'),
           onCancel: () => log.add('cancel'),
         ),
@@ -129,8 +130,6 @@ void main() {
       (IdentityStatus.expired, 'Your verification session has expired.'),
       (IdentityStatus.unavailable, 'Identity verification is temporarily unavailable.'),
       (IdentityStatus.noReference, 'An enrolled face reference could not be retrieved.'),
-      (IdentityStatus.rejected, 'Your identity could not be verified.'),
-      (IdentityStatus.ambiguous, 'We could not tell for certain who you are.'),
     ]) {
       final log = <String>[];
       await show(tester, () async => outcome(status), log: log);
@@ -142,6 +141,26 @@ void main() {
       expect(log, ['retry']);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('a face that does not match goes to the mismatch screen, not an inline error', (tester) async {
+    for (final status in [IdentityStatus.rejected, IdentityStatus.ambiguous]) {
+      final log = <String>[];
+      await show(tester, () async => outcome(status), log: log);
+      await tester.pump();
+      await tester.pump();
+      expect(log, ['mismatch'], reason: '$status');
+      expect(find.text('Scan Again'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a service problem is never sent to the mismatch screen', (tester) async {
+    final log = <String>[];
+    await show(tester, () async => outcome(IdentityStatus.unavailable), log: log);
+    await tester.pump();
+    await tester.pump();
+    expect(log, isNot(contains('mismatch')));
   });
 
   testWidgets('a failing match is a service problem, and an abandoned screen returns to idle', (tester) async {

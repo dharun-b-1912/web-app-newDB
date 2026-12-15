@@ -18,6 +18,9 @@ class IdentityScreen extends StatefulWidget {
   final bool preview;
   final Future<Identification> Function() identify;
   final VoidCallback onAccepted;
+
+  /// The face was compared and not accepted: Screen 27 takes over from here.
+  final VoidCallback onMismatch;
   final VoidCallback onRetry;
   final VoidCallback onCancel;
 
@@ -28,6 +31,7 @@ class IdentityScreen extends StatefulWidget {
     required this.preview,
     required this.identify,
     required this.onAccepted,
+    required this.onMismatch,
     required this.onRetry,
     required this.onCancel,
   });
@@ -70,6 +74,10 @@ class _IdentityScreenState extends State<IdentityScreen> {
     }
     if (!mounted) return;
     final status = found?.status ?? IdentityStatus.unavailable;
+    if (status == IdentityStatus.rejected || status == IdentityStatus.ambiguous) {
+      widget.onMismatch();
+      return;
+    }
     setState(() {
       _status = status;
       _detail = found?.detail;

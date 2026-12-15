@@ -23,6 +23,7 @@ import 'ui/enrollment_review_screen.dart';
 import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
+import 'ui/face_mismatch_screen.dart';
 import 'ui/identity_screen.dart';
 import 'ui/verification_success_screen.dart';
 import 'ui/kiosk_home_screen.dart';
@@ -152,8 +153,23 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               identify: () async => _ctrl.identifyHeld(),
               onAccepted: () =>
                   Navigator.of(context).pushReplacementNamed('/verification-success', arguments: action),
+              onMismatch: () => Navigator.of(context).pushReplacementNamed('/face-mismatch', arguments: action),
               onRetry: () =>
                   Navigator.of(context).pushReplacementNamed('/live-face-detection', arguments: action),
+              onCancel: () {
+                _ctrl.discardVerification();
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            );
+          },
+          '/face-mismatch': (context) {
+            final action =
+                ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
+            return FaceMismatchScreen(
+              action: action.label,
+              location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+              preview: widget.preview,
+              onRetry: () => Navigator.of(context).pushReplacementNamed('/live-face-detection', arguments: action),
               onCancel: () {
                 _ctrl.discardVerification();
                 Navigator.of(context).popUntil((route) => route.isFirst);
