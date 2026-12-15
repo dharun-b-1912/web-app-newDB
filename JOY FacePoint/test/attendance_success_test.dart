@@ -76,7 +76,116 @@ ScanResult breakStart({SyncStatus? status = SyncStatus.synced, String? type = 'L
       confirmation: confirmed ? PunchConfirmation(reference: 'break-1', recordedAt: at, breakType: type) : null,
     );
 
+ScanResult breakEnd({
+  SyncStatus? status = SyncStatus.synced,
+  bool confirmed = true,
+  DateTime? started,
+  DateTime? ended,
+  int? minutes = 33,
+  bool? exceeded = false,
+  String? work = 'WORKING',
+}) =>
+    ScanResult(
+      action: AttendanceAction.breakEnd,
+      status: status,
+      message: 'Server does not support breaks',
+      at: at,
+      name: 'Asha R',
+      code: 'EMP-7',
+      shift: 'General 09:00 AM - 06:00 PM',
+      confirmation: confirmed
+          ? PunchConfirmation(
+              reference: 'break-2',
+              recordedAt: ended ?? at,
+              breakStartedAt: started,
+              durationMinutes: minutes,
+              exceededLimit: exceeded,
+              workState: work,
+              breakType: 'Lunch')
+          : null,
+    );
+
 void main() {
+  testWidgets('a confirmed break end shows the server times, duration, policy and state', (tester) async {
+    final from = at.subtract(const Duration(minutes: 33));
+    await show(tester, breakEnd(started: from));
+    for (final text in [
+      'Break Ended',
+      'Your break has been successfully recorded.',
+      'BREAK END TIME',
+      'Break started',
+      clockText(from),
+      'Break ended',
+      'Actual duration',
+      '33 minutes',
+      'Lunch',
+      'Within Break Policy',
+      'General 09:00 AM - 06:00 PM',
+      'break-2',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.text(clockText(at)), findsNWidgets(2), reason: 'hero time and summary row');
+    expect(find.text('Back to Work'), findsNWidgets(2), reason: 'status card and employee card');
+    expect(find.textContaining('kiosk\'s clock'), findsNothing);
+    expect(find.textContaining('paid'), findsNothing);
+    expect(find.textContaining('End Break'), findsNothing);
+  });
+
+  testWidgets('a break end names the employee at the top, and beside the summary in landscape', (tester) async {
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    await show(tester, breakEnd());
+    expect(top('Asha R'), lessThan(top('BREAK END TIME')));
+
+    await tester.pumpWidget(const SizedBox());
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await show(tester, breakEnd());
+    expect(top('Asha R'), lessThan(top('BREAK END TIME')));
+    expect(tester.getTopLeft(find.text('Actual duration')).dx, greaterThan(640));
+  });
+
+  testWidgets('the policy result is only ever the server\'s', (tester) async {
+    await show(tester, breakEnd(minutes: 72, exceeded: true));
+    expect(find.text('1 hour 12 minutes'), findsOneWidget);
+    expect(find.text('Break Duration Exceeded'), findsOneWidget);
+    expect(find.text('Within Break Policy'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, breakEnd(exceeded: null, minutes: null, work: null));
+    expect(find.text('Break Recorded'), findsOneWidget);
+    expect(find.text('Break End Recorded'), findsOneWidget);
+    expect(find.text('Actual duration'), findsNothing);
+    expect(find.text('Break started'), findsNothing);
+    expect(find.text('Back to Work'), findsNothing);
+    expect(find.text('Within Break Policy'), findsNothing);
+  });
+
+  testWidgets('server UTC times are shown locally, with dates across midnight', (tester) async {
+    final from = DateTime(2026, 12, 13, 23, 50).toUtc();
+    final to = DateTime(2026, 12, 14, 0, 20).toUtc();
+    await show(tester, breakEnd(started: from, ended: to, minutes: 30));
+    expect(find.text('${clockText(from.toLocal())}, ${dateText(from.toLocal())}'), findsOneWidget);
+    expect(find.text(clockText(to.toLocal())), findsNWidgets(2));
+    expect(find.text('30 minutes'), findsOneWidget);
+  });
+
+  testWidgets('an unconfirmed break end is never shown as ended', (tester) async {
+    for (final (status, title) in [
+      (SyncStatus.pending, 'Break end not confirmed'),
+      (SyncStatus.flagged, 'Break needs HR review'),
+      (null, 'Your break could not be ended.'),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, breakEnd(status: status, confirmed: false));
+      expect(find.text(title), findsOneWidget, reason: title);
+      expect(find.text('Break Ended'), findsNothing);
+      expect(find.text('Back to Work'), findsNothing);
+      expect(find.textContaining('sent automatically'), findsNothing);
+    }
+  });
+
   testWidgets('a confirmed break shows its start, type and active status, with no countdown', (tester) async {
     await show(tester, breakStart());
     for (final text in [

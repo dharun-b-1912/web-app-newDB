@@ -245,6 +245,13 @@ class PunchConfirmation {
   /// Breaks only: the category the server stored. No kiosk service returns one yet.
   final String? breakType;
 
+  /// Break end only, all as `fn_record_break_event` returns them: `started_at`, `duration_minutes`,
+  /// `exceeds_limit` and `work_state`. Here [recordedAt] is `ended_at`.
+  final DateTime? breakStartedAt;
+  final int? durationMinutes;
+  final bool? exceededLimit;
+  final String? workState;
+
   const PunchConfirmation({
     required this.reference,
     required this.recordedAt,
@@ -253,6 +260,10 @@ class PunchConfirmation {
     this.shiftCode,
     this.workedMinutes,
     this.breakType,
+    this.breakStartedAt,
+    this.durationMinutes,
+    this.exceededLimit,
+    this.workState,
   });
 }
 

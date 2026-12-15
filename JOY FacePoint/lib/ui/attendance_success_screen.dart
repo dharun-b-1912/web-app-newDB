@@ -7,7 +7,7 @@ import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-/// Screens 21 to 23, routes `/check-in-success`, `/check-out-success` and `/break-started`.
+/// Screens 21 to 24, routes `/check-in-success`, `/check-out-success`, `/break-started` and `/break-ended`.
 ///
 /// Only a punch the server acknowledged is shown as successful; every other outcome says what it is.
 class AttendanceSuccessScreen extends StatefulWidget {
@@ -51,7 +51,12 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
 
   AttendanceAction get _action => widget.result?.action ?? widget.action;
   bool get _out => _action == AttendanceAction.checkOut;
-  bool get _break => _action == AttendanceAction.breakStart;
+  bool get _starting => _action == AttendanceAction.breakStart;
+  bool get _ending => _action == AttendanceAction.breakEnd;
+  bool get _break => _starting || _ending;
+
+  /// Only the server can say the employee is working again.
+  bool get _backAtWork => _ending && _confirmed?.workState == 'WORKING';
 
   ({String title, String message, String time, String footer}) get _words => switch (_action) {
         AttendanceAction.checkOut => (
@@ -66,7 +71,13 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
             time: 'BREAK START TIME',
             footer: 'Your break stays active after this screen closes.',
           ),
-        _ => (
+        AttendanceAction.breakEnd => (
+            title: 'Break Ended',
+            message: 'Your break has been successfully recorded.',
+            time: 'BREAK END TIME',
+            footer: 'Your break is complete.',
+          ),
+        AttendanceAction.checkIn => (
             title: 'Check-In Successful!',
             message: 'Your attendance has been recorded successfully.',
             time: 'CHECKED IN AT',
@@ -221,8 +232,79 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
         if (c.breakType != null) Text('Break type: ${c.breakType}', style: _white),
       ]);
 
+  static String _duration(int minutes) {
+    String count(int n, String unit) => '$n $unit${n == 1 ? '' : 's'}';
+    final hours = minutes ~/ 60, rest = minutes % 60;
+    return [if (hours > 0) count(hours, 'hour'), if (rest > 0 || hours == 0) count(rest, 'minute')].join(' ');
+  }
+
+  /// The duration is the server's; the kiosk does not subtract one time from another.
+  Widget _breakSummary(PunchConfirmation c) {
+    final end = c.recordedAt.toLocal();
+    final start = c.breakStartedAt?.toLocal();
+    final minutes = c.durationMinutes;
+    return _card([
+      if (start != null)
+        _row('Break started',
+            dateText(start) == dateText(end) ? clockText(start) : '${clockText(start)}, ${dateText(start)}'),
+      _row('Break ended', clockText(end)),
+      if (minutes != null) _row('Actual duration', _duration(minutes)),
+      if (c.breakType != null) _row('Break type', c.breakType!),
+    ]);
+  }
+
+  Widget _policy(PunchConfirmation c) {
+    final (icon, color, title, message) = switch (c.exceededLimit) {
+      true => (
+          Icons.warning_amber,
+          FacePointColors.warning,
+          'Break Duration Exceeded',
+          'Your break exceeded the applicable allowed duration.'
+        ),
+      false => (
+          Icons.check_circle,
+          FacePointColors.success,
+          'Within Break Policy',
+          'Your break was within the applicable duration.'
+        ),
+      null => (Icons.info_outline, FacePointColors.aiCyan, 'Break Recorded', null),
+    };
+    return _card(border: color, [
+      _statusLine(icon, color, title),
+      if (message != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(message, style: _white)),
+    ]);
+  }
+
+  Widget _statusLine(IconData icon, Color color, String title) => Row(
+        children: [
+          Icon(icon, color: color),
+          const SizedBox(width: 8),
+          Expanded(child: Text(title, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w800))),
+        ],
+      );
+
+  List<Widget> _body(PunchConfirmation c) => switch (_action) {
+        AttendanceAction.checkIn => [_classification(c)],
+        AttendanceAction.checkOut => [_departure(c)],
+        AttendanceAction.breakStart => [_onBreak(c)],
+        AttendanceAction.breakEnd => [
+            Entrance(index: 2, child: _breakSummary(c)),
+            Entrance(index: 3, child: _policy(c)),
+            Entrance(
+              index: 4,
+              child: _card([
+                _statusLine(
+                    _backAtWork ? Icons.work_outline : Icons.check,
+                    _backAtWork ? FacePointColors.success : FacePointColors.aiCyan,
+                    _backAtWork ? 'Back to Work' : 'Break End Recorded'),
+              ]),
+            ),
+          ],
+      };
+
   List<Widget> _time(PunchConfirmation c) => [
         _heading(Icons.check, FacePointColors.success, _words.title, _words.message),
+        if (_ending) _identity(),
         Entrance(
           index: 1,
           child: _card([
@@ -232,10 +314,10 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                 children: [
                   Text(_words.time, style: _muted.copyWith(letterSpacing: 2)),
                   FittedBox(
-                    child: Text(clockText(c.recordedAt),
+                    child: Text(clockText(c.recordedAt.toLocal()),
                         style: _white.copyWith(fontSize: 52, fontWeight: FontWeight.w800)),
                   ),
-                  Text(dateText(c.recordedAt), style: _white.copyWith(fontSize: 16)),
+                  Text(dateText(c.recordedAt.toLocal()), style: _white.copyWith(fontSize: 16)),
                   // A punch keeps the kiosk's time; a break service would stamp its own.
                   if (!_break) const Text('Time from this kiosk\'s clock', style: _muted),
                 ],
@@ -243,14 +325,10 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
             ),
           ]),
         ),
-        _break ? _onBreak(c) : (_out ? _departure(c) : _classification(c)),
       ];
 
-  List<Widget> _details(PunchConfirmation c) {
-    final r = widget.result!;
-    return [
-      Entrance(
-        index: 2,
+  Widget _identity() => Entrance(
+        index: 1,
         child: _card([
           Row(
             children: [
@@ -263,17 +341,24 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(r.name, style: _white.copyWith(fontSize: 19, fontWeight: FontWeight.w700)),
-                    Text(r.code, style: _muted),
-                    if (_out || _break)
-                      Text(_out ? 'Checked Out' : 'On Break', style: _muted.copyWith(color: FacePointColors.success)),
+                    Text(widget.result!.name, style: _white.copyWith(fontSize: 19, fontWeight: FontWeight.w700)),
+                    Text(widget.result!.code, style: _muted),
+                    if (_out || _starting || _backAtWork)
+                      Text(_out ? 'Checked Out' : (_starting ? 'On Break' : 'Back to Work'),
+                          style: _muted.copyWith(color: FacePointColors.success)),
                   ],
                 ),
               ),
             ],
           ),
         ]),
-      ),
+      );
+
+  List<Widget> _details(PunchConfirmation c) {
+    final r = widget.result!;
+    return [
+      // A finished break names the employee at the top instead, above its longer summary.
+      if (!_ending) _identity(),
       Entrance(
         index: 3,
         child: _card([
@@ -310,7 +395,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
       SyncStatus.pending when _break => (
           Icons.cloud_off,
           FacePointColors.information,
-          'Break not confirmed',
+          _ending ? 'Break end not confirmed' : 'Break not confirmed',
           '${r.message}. It is only saved on this kiosk.'
         ),
       // The queue resends by itself, so scanning again would only make a second punch.
@@ -329,7 +414,9 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
       null => (
           Icons.close,
           FacePointColors.error,
-          _break ? 'Your break could not be started.' : 'Your ${_out ? 'check-out' : 'check-in'} could not be completed.',
+          _break
+              ? 'Your break could not be ${_ending ? 'ended' : 'started'}.'
+              : 'Your ${_out ? 'check-out' : 'check-in'} could not be completed.',
           r.message
         ),
     };
@@ -378,12 +465,13 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                                     ? Row(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Expanded(child: Column(children: _time(c))),
+                                          // The break summary sits with the details, not under the time.
+                                          Expanded(child: Column(children: [..._time(c), if (!_ending) ..._body(c)])),
                                           const SizedBox(width: 24),
-                                          Expanded(child: Column(children: _details(c))),
+                                          Expanded(child: Column(children: [if (_ending) ..._body(c), ..._details(c)])),
                                         ],
                                       )
-                                    : Column(children: [..._time(c), ..._details(c)]),
+                                    : Column(children: [..._time(c), ..._body(c), ..._details(c)]),
                           ),
                         ),
                       ),

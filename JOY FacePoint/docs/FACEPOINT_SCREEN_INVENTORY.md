@@ -44,7 +44,8 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 21 | Check-In Success | approved; success only on server acknowledgement, time is the kiosk clock |
 | 22 | Check-Out Success | approved; shares screen 21, server gives no early-departure classification |
 | 23 | Break Started | approved as preview only: no service lets a kiosk record a break |
-| 24, 27-29 | Results and refusals | built; breaks are preview only |
+| 24 | Break Ended | built, awaiting approval; preview only: no service lets a kiosk record a break |
+| 27-29 | Results and refusals | built |
 | 25-26 | Late arrival, early departure | not built; needs the server's attendance rules |
 | 30-40 | Employee app and requests | not built; needs employee sign-in |
 | 41-46 | Offline and sync | offline result built; sync screens not restyled |

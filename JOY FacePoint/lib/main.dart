@@ -32,7 +32,6 @@ import 'ui/motion.dart';
 import 'ui/qr_scanner_screen.dart';
 import 'ui/preview_data.dart';
 import 'ui/registration_success_screen.dart';
-import 'ui/result_screen.dart';
 import 'ui/shift_policy_screen.dart';
 import 'ui/sync_review_screen.dart';
 import 'ui/theme.dart';
@@ -170,21 +169,9 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 AttendanceAction.checkIn => '/check-in-success',
                 AttendanceAction.checkOut => '/check-out-success',
                 AttendanceAction.breakStart => '/break-started',
-                _ => null,
+                AttendanceAction.breakEnd => '/break-ended',
               };
-              if (route != null) {
-                Navigator.of(context).pushReplacementNamed(route, arguments: result);
-                return;
-              }
-              Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-                  builder: (resultContext) => ResultScreen(
-                    result: result,
-                    location: location,
-                    onDone: () => Navigator.of(resultContext).pop(),
-                    onRetry: () =>
-                        Navigator.of(resultContext).pushReplacementNamed('/live-face-detection', arguments: action),
-                  ),
-                ));
+              Navigator.of(context).pushReplacementNamed(route, arguments: result);
             }
 
             return VerificationSuccessScreen(
@@ -208,6 +195,7 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
             ('/check-in-success', AttendanceAction.checkIn),
             ('/check-out-success', AttendanceAction.checkOut),
             ('/break-started', AttendanceAction.breakStart),
+            ('/break-ended', AttendanceAction.breakEnd),
           ])
             route: (context) => AttendanceSuccessScreen(
                   action: action,
