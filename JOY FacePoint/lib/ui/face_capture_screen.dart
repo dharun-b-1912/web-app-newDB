@@ -247,10 +247,9 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
     child: _screen(context),
   );
 
-  Widget _screen(BuildContext context) => Scaffold(
-    backgroundColor: FacePointColors.navy,
+  Widget _screen(BuildContext context) => KioskScaffold(
     appBar: AppBar(
-      backgroundColor: FacePointColors.navy,
+      backgroundColor: FacePointColors.darkBackground,
       foregroundColor: Colors.white,
       title: Text(_angles ? 'Multi-Angle Face Capture' : 'Front Face Capture'),
       actions: [IconButton(tooltip: 'Camera help', icon: const Icon(Icons.help_outline), onPressed: _help)],
@@ -275,7 +274,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
                         ? 'Follow the guidance to capture the required facial views.'
                         : 'Step 1 of 3: front, then angles, then review',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: FacePointColors.supporting, fontSize: 12.5),
+                    style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 12.5),
                   ),
                   if (widget.preview)
                     const SetupNote('Preview sample: no camera and no photo.', FacePointColors.warning),
@@ -378,7 +377,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
                         heightFactor: 0.75,
                         child: DecoratedBox(
                           decoration: ShapeDecoration(
-                            shape: OvalBorder(side: BorderSide(color: FacePointColors.cyan, width: 3)),
+                            shape: OvalBorder(side: BorderSide(color: FacePointColors.aiCyan, width: 3)),
                           ),
                         ),
                       ),
@@ -388,7 +387,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
         ),
         const SizedBox(height: 10),
         if (problem == null) ...[
-          if (_angles) Icon(_angle.icon, color: FacePointColors.cyan, size: 36, semanticLabel: _angle.instruction),
+          if (_angles) Icon(_angle.icon, color: FacePointColors.aiCyan, size: 36, semanticLabel: _angle.instruction),
           Semantics(
             liveRegion: true,
             child: Text(
@@ -404,7 +403,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
           Text(
             _angle.help,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: FacePointColors.supporting, fontSize: 13),
+            style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13),
           ),
           if (_angles) Text('Capture ${_angle.label}', style: _white),
         ],
@@ -437,7 +436,7 @@ class _FaceCaptureScreenState extends State<FaceCaptureScreen> with WidgetsBindi
               ? '${_angle.label}: check that your face is clear and positioned correctly.'
               : 'Make sure your face is clearly visible and positioned correctly.',
           textAlign: TextAlign.center,
-          style: const TextStyle(color: FacePointColors.supporting),
+          style: const TextStyle(color: FacePointColors.darkSecondaryText),
         ),
         const SizedBox(height: 10),
         SizedBox(

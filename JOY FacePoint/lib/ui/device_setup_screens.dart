@@ -21,7 +21,7 @@ class VerifyDeviceScreen extends StatelessWidget {
               const Text('Enter the terminal key printed when this device was provisioned.'),
               const SizedBox(height: 16),
               if (preview)
-                const Text('Preview: no key is checked or saved.', style: TextStyle(color: FacePointColors.textMuted))
+                const Text('Preview: no key is checked or saved.', style: TextStyle(color: FacePointColors.lightSecondaryText))
               else
                 KeyEntry(ctrl: ctrl),
               if (!preview && !ctrl.needsKey) ...[

@@ -101,8 +101,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
     return PopScope(
       // Leaving mid-request would hide whether the device got registered.
       canPop: !_busy,
-      child: Scaffold(
-        backgroundColor: FacePointColors.navy,
+      child: KioskScaffold(
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -122,7 +121,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
                                 style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white)),
                             const SizedBox(height: 6),
                             const Text('Connect this device securely to your organization.',
-                                style: TextStyle(color: FacePointColors.supporting)),
+                                style: TextStyle(color: FacePointColors.darkSecondaryText)),
                             const SizedBox(height: 16),
                             ...body,
                           ],
@@ -154,7 +153,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
                   children: [
                     Text(_error!.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
-                    Text(_error!.help, style: const TextStyle(color: FacePointColors.supporting, fontSize: 13)),
+                    Text(_error!.help, style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13)),
                   ],
                 ),
               ),
@@ -191,10 +190,10 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
         if (widget.preview) ...[
           const SizedBox(height: 10),
           const Text('Preview: nothing is sent to a server.',
-              textAlign: TextAlign.center, style: TextStyle(color: FacePointColors.supporting, fontSize: 12)),
+              textAlign: TextAlign.center, style: TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 12)),
           TextButton(
             onPressed: () => widget.onRegistered(widget.sample!),
-            style: TextButton.styleFrom(foregroundColor: FacePointColors.cyan),
+            style: TextButton.styleFrom(foregroundColor: FacePointColors.aiCyan),
             child: const Text('Show sample success screen'),
           ),
         ],
@@ -206,7 +205,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
             onTap: _busy ? null : widget.onQr,
             child: const Row(
               children: [
-                Icon(Icons.qr_code_scanner, color: FacePointColors.cyan, size: 30),
+                Icon(Icons.qr_code_scanner, color: FacePointColors.aiCyan, size: 30),
                 SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -216,7 +215,7 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
                           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                       SizedBox(height: 2),
                       Text('The server cannot check codes yet',
-                          style: TextStyle(color: FacePointColors.supporting, fontSize: 12)),
+                          style: TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -245,20 +244,20 @@ class _DeviceRegistrationScreenState extends State<DeviceRegistrationScreen> {
       onChanged: (_) => _edited(),
       onSubmitted: (_) => _submit(),
       style: const TextStyle(color: Colors.white),
-      cursorColor: FacePointColors.cyan,
+      cursorColor: FacePointColors.aiCyan,
       decoration: InputDecoration(
         labelText: 'Registration key *',
         hintText: 'Enter secure registration key',
         helperText: 'The terminal key issued when this device was provisioned.',
         helperMaxLines: 2,
-        labelStyle: const TextStyle(color: FacePointColors.supporting),
-        floatingLabelStyle: const TextStyle(color: FacePointColors.cyan),
+        labelStyle: const TextStyle(color: FacePointColors.darkSecondaryText),
+        floatingLabelStyle: const TextStyle(color: FacePointColors.aiCyan),
         hintStyle: const TextStyle(color: Colors.white38),
-        helperStyle: const TextStyle(color: FacePointColors.supporting),
+        helperStyle: const TextStyle(color: FacePointColors.darkSecondaryText),
         filled: true,
-        fillColor: const Color(0xB3102C4C),
+        fillColor: FacePointColors.glassCard,
         enabledBorder: border(_error == null ? Colors.white24 : FacePointColors.error),
-        focusedBorder: border(_error == null ? FacePointColors.cyan : FacePointColors.error, 2),
+        focusedBorder: border(_error == null ? FacePointColors.aiCyan : FacePointColors.error, 2),
         disabledBorder: border(Colors.white12),
         suffixIcon: Row(
           mainAxisSize: MainAxisSize.min,
@@ -309,11 +308,11 @@ class _ModeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Panel(
-        color: FacePointColors.cyan,
+        color: FacePointColors.aiCyan,
         child: Row(
           children: [
             Icon(mode == DeviceMode.factoryKiosk ? Icons.factory_outlined : Icons.smartphone,
-                color: FacePointColors.cyan),
+                color: FacePointColors.aiCyan),
             const SizedBox(width: 12),
             Expanded(
               child: Text(mode.label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
@@ -333,7 +332,7 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 2),
         child: Material(
-          color: const Color(0xB3102C4C),
+          color: FacePointColors.glassCard,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: color)),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
@@ -355,7 +354,7 @@ class _Line extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: Text(label, style: const TextStyle(color: FacePointColors.supporting, fontSize: 13))),
+            Expanded(child: Text(label, style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13))),
             const SizedBox(width: 10),
             Expanded(
               child: Text(value,

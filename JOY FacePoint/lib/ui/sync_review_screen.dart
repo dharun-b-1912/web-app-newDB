@@ -273,7 +273,7 @@ class _SyncReviewScreenState extends State<SyncReviewScreen> {
 
   Widget _connection(SyncState sync) {
     final (icon, color, title, detail) = _checking
-        ? (Icons.wifi_find, FacePointColors.blue, 'Checking connection', 'Asking JOY PeopleHR…')
+        ? (Icons.wifi_find, FacePointColors.information, 'Checking connection', 'Asking JOY PeopleHR…')
         : !sync.online
         ? (
             Icons.wifi_off,

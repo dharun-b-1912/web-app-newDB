@@ -161,10 +161,10 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
   }
 
   Color get _frameColor => switch (_steady.shown) {
-    FaceHint.ready => const Color(0xFF22E06B),
-    FaceHint.none => FacePointColors.cyan,
+    FaceHint.ready => FacePointColors.electricLime,
+    FaceHint.none => FacePointColors.aiCyan,
     FaceHint.multiple || FaceHint.dark || FaceHint.bright => FacePointColors.warning,
-    _ => FacePointColors.blue,
+    _ => FacePointColors.warning,
   };
 
   String? get _error => _detectorFailed ? 'Face detection could not be started.' : _problem?.help;
@@ -178,8 +178,7 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
       : _steady.shown.message;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: FacePointColors.navy,
+  Widget build(BuildContext context) => KioskScaffold(
     body: SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -187,7 +186,7 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
           children: [
             Row(
               children: [
-                const FaceMark(size: 32, color: FacePointColors.cyan),
+                const FaceMark(size: 32, color: FacePointColors.aiCyan),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -227,7 +226,7 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
             const Text(
               'Stand in front of the camera, keep your face in the frame and look straight ahead.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: FacePointColors.supporting, fontSize: 13),
+              style: TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13),
             ),
             if (widget.preview)
               Padding(
@@ -274,7 +273,7 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
           child: widget.preview
               ? const AspectRatio(
                   aspectRatio: 3 / 4,
-                  child: ColoredBox(color: Color(0xFF17406B)),
+                  child: ColoredBox(color: FacePointColors.darkElevatedSurface),
                 )
               : _camera!.preview(),
         ),

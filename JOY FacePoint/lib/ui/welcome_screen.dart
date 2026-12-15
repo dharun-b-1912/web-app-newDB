@@ -7,9 +7,9 @@ import 'motion.dart';
 import 'theme.dart';
 
 // Colours taken from the welcome artwork, which is light unlike the rest of the app.
-const _navy = Color(0xFF0B1F4D);
-const _green = Color(0xFF12802F);
-const _paper = Color(0xFFF2FBF8);
+const _navy = FacePointColors.lightPrimaryText;
+const _green = FacePointColors.deepEmerald;
+const _paper = FacePointColors.artworkPaper;
 
 // assets/welcome.webp: size, and the rows where its logo starts, is centred and ends.
 const _artWidth = 940.0, _artHeight = 1672.0, _logoTop = 440.0, _logoMiddle = 765.0, _logoBottom = 1100.0;
@@ -19,7 +19,7 @@ const _controlsHeight = 300.0;
 
 /// What the app actually knows about this device's registration.
 enum DeviceStatus {
-  checking('Checking this device...', 'Reading the saved registration', FacePointColors.supporting, Icons.sync),
+  checking('Checking this device...', 'Reading the saved registration', FacePointColors.darkSecondaryText, Icons.sync),
   notRegistered('Device not registered', 'Setup required', FacePointColors.warning, Icons.info_outline),
   registrationRequired('Registration required', 'The server did not accept the saved key', FacePointColors.warning,
       Icons.key_off_outlined),
@@ -176,7 +176,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 child: Text(
                   'Offline. Setup needs a network connection.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF8A4B00), fontSize: 13, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: FacePointColors.warningText, fontSize: 13, fontWeight: FontWeight.w700),
                 ),
               ),
             _step(
@@ -187,8 +187,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   style: FilledButton.styleFrom(
                     backgroundColor: _green,
                     foregroundColor: Colors.white,
-                    disabledBackgroundColor: const Color(0xFFD5E5DC),
-                    disabledForegroundColor: const Color(0xFF51665A),
+                    disabledBackgroundColor: FacePointColors.disabledSurface,
+                    disabledForegroundColor: FacePointColors.disabledText,
                     minimumSize: const Size.fromHeight(56),
                     shape: const StadiumBorder(),
                     elevation: 3,
@@ -229,7 +229,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Widget _footer() => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(color: const Color(0xCCFFFFFF), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.8), borderRadius: BorderRadius.circular(12)),
         child: Column(
           children: [
             const Text('Powered by JOY PeopleHR',
@@ -241,7 +241,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             ),
             if (widget.preview)
               const Text('Preview: sample data',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF8A4B00), fontWeight: FontWeight.w700)),
+                  style: TextStyle(fontSize: 11, color: FacePointColors.warningText, fontWeight: FontWeight.w700)),
           ],
         ),
       );
@@ -274,7 +274,7 @@ class _StatusCard extends StatelessWidget {
                   children: [
                     Text(status.label,
                         style: const TextStyle(color: _navy, fontWeight: FontWeight.w700, fontSize: 14)),
-                    Text(status.detail, style: const TextStyle(color: Color(0xFF4A5B78), fontSize: 12)),
+                    Text(status.detail, style: const TextStyle(color: FacePointColors.lightSecondaryText, fontSize: 12)),
                   ],
                 ),
               ),

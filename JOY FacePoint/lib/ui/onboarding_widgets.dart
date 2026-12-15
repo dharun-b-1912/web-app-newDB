@@ -35,7 +35,7 @@ class OnboardingHeader extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: Row(
                 children: [
-                  FaceMark(size: 24, color: FacePointColors.cyan),
+                  FaceMark(size: 24, color: FacePointColors.aiCyan),
                   SizedBox(width: 8),
                   Text(
                     'JOY FacePoint',
@@ -55,7 +55,7 @@ class OnboardingHeader extends StatelessWidget {
             fontSize: 11,
             letterSpacing: 2,
             fontWeight: FontWeight.w700,
-            color: FacePointColors.cyan,
+            color: FacePointColors.aiCyan,
           ),
         ),
       if (step case final step?)
@@ -72,13 +72,13 @@ class OnboardingHeader extends StatelessWidget {
                     value: value,
                     minHeight: 6,
                     borderRadius: BorderRadius.circular(3),
-                    color: FacePointColors.cyan,
+                    color: FacePointColors.aiCyan,
                     backgroundColor: Colors.white12,
                   ),
                 ),
               ),
               const SizedBox(width: 12),
-              Text('Step $step of $steps', style: const TextStyle(fontSize: 12, color: FacePointColors.supporting)),
+              Text('Step $step of $steps', style: const TextStyle(fontSize: 12, color: FacePointColors.darkSecondaryText)),
             ],
           ),
         ),
@@ -95,7 +95,6 @@ class ContinueButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final button = FilledButton(
       onPressed: onPressed,
-      style: FilledButton.styleFrom(disabledBackgroundColor: Colors.white12, disabledForegroundColor: Colors.white38),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -132,12 +131,12 @@ class SetupCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(icon, size: 20, color: FacePointColors.blue),
+              Icon(icon, size: 20, color: FacePointColors.deepEmerald),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(fontWeight: FontWeight.w800, color: FacePointColors.text),
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: FacePointColors.lightPrimaryText),
                 ),
               ),
             ],
@@ -162,14 +161,14 @@ class SetupRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Text(label, style: const TextStyle(color: FacePointColors.textMuted, fontSize: 13)),
+          child: Text(label, style: const TextStyle(color: FacePointColors.lightSecondaryText, fontSize: 13)),
         ),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
             (value ?? '').isEmpty ? 'Not available' : value!,
             textAlign: TextAlign.right,
-            style: const TextStyle(color: FacePointColors.text, fontSize: 13, fontWeight: FontWeight.w600),
+            style: const TextStyle(color: FacePointColors.lightPrimaryText, fontSize: 13, fontWeight: FontWeight.w600),
           ),
         ),
       ],
@@ -183,7 +182,7 @@ class SetupHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Text(text, style: const TextStyle(color: FacePointColors.textMuted, fontSize: 12.5, height: 1.4));
+      Text(text, style: const TextStyle(color: FacePointColors.lightSecondaryText, fontSize: 12.5, height: 1.4));
 }
 
 class SetupNote extends StatelessWidget {
@@ -199,7 +198,7 @@ class SetupNote extends StatelessWidget {
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: TextStyle(color: Color.alphaBlend(color.withValues(alpha: 0.85), Colors.black)),
+        style: TextStyle(color: Color.alphaBlend(color.withValues(alpha: 0.6), Colors.black)),
       ),
     ),
   );
@@ -225,13 +224,13 @@ class SetupScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: FacePointColors.background,
+    backgroundColor: FacePointColors.lightBackground,
     body: Column(
       children: [
         Container(
           width: double.infinity,
           padding: const EdgeInsets.only(bottom: 14),
-          color: FacePointColors.navy,
+          color: FacePointColors.darkBackground,
           child: SafeArea(
             bottom: false,
             child: OnboardingHeader(step: step, back: back),
@@ -250,10 +249,10 @@ class SetupScaffold extends StatelessWidget {
                     children: [
                       Text(
                         title,
-                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.text),
+                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.lightPrimaryText),
                       ),
                       const SizedBox(height: 4),
-                      Text(subtitle, style: const TextStyle(color: FacePointColors.textMuted)),
+                      Text(subtitle, style: const TextStyle(color: FacePointColors.lightSecondaryText)),
                       const SizedBox(height: 14),
                       ...children,
                     ],
@@ -271,10 +270,10 @@ class SetupScaffold extends StatelessWidget {
 enum CheckState {
   completed('Completed', Icons.check_circle, FacePointColors.success),
   verified('Verified', Icons.check_circle, FacePointColors.success),
-  pending('Pending', Icons.radio_button_unchecked, FacePointColors.textMuted),
+  pending('Pending', Icons.radio_button_unchecked, FacePointColors.lightSecondaryText),
   failed('Failed', Icons.cancel, FacePointColors.error),
   attention('Requires attention', Icons.warning_amber, FacePointColors.warning),
-  notApplicable('Not applicable', Icons.remove_circle_outline, FacePointColors.textMuted);
+  notApplicable('Not applicable', Icons.remove_circle_outline, FacePointColors.lightSecondaryText);
 
   final String label;
   final IconData icon;
@@ -303,7 +302,7 @@ class CheckRow extends StatelessWidget {
             child: Text(
               note ?? state.label,
               textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 12.5, color: FacePointColors.textMuted),
+              style: const TextStyle(fontSize: 12.5, color: FacePointColors.lightSecondaryText),
             ),
           ),
         ],

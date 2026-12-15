@@ -120,7 +120,7 @@ class _FactorySetupScreenState extends State<FactorySetupScreen> {
     Text(
       '${error.title}. ${error.help}',
       textAlign: TextAlign.center,
-      style: const TextStyle(color: FacePointColors.textMuted),
+      style: const TextStyle(color: FacePointColors.lightSecondaryText),
     ),
     const SizedBox(height: 18),
     FilledButton(onPressed: _load, child: const Text('Retry')),
@@ -156,7 +156,7 @@ class _FactorySetupScreenState extends State<FactorySetupScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.check_circle, color: FacePointColors.blue),
+                const Icon(Icons.check_circle, color: FacePointColors.deepEmerald),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(

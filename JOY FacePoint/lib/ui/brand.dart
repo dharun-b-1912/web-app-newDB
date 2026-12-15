@@ -75,13 +75,13 @@ class _FactoryPainter extends CustomPainter {
         ..shader = const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [FacePointColors.navy, Color(0xFF17406B), FacePointColors.navy],
+          colors: FacePointGradients.kiosk,
           stops: [0, 0.45, 1],
         ).createShader(Offset.zero & size),
     );
 
     final beam = Paint()
-      ..color = const Color(0x3362A8E8)
+      ..color = FacePointColors.beam
       ..strokeWidth = 2;
     final roof = h * 0.2, eave = h * 0.3;
     canvas.drawLine(Offset(0, roof), Offset(w, roof), beam);
@@ -91,7 +91,7 @@ class _FactoryPainter extends CustomPainter {
       canvas.drawLine(Offset(x + 23, roof), Offset(x + 46, eave), beam);
     }
 
-    final glass = Paint()..color = const Color(0x2290CDF4);
+    final glass = Paint()..color = FacePointColors.glass;
     for (var x = 14.0; x < w; x += 64) {
       canvas.drawRect(Rect.fromLTWH(x, h * 0.33, 40, h * 0.1), glass);
       canvas.drawLine(Offset(x - 12, eave), Offset(x - 12, h * 0.68), beam);
@@ -103,17 +103,17 @@ class _FactoryPainter extends CustomPainter {
         lamp,
         34,
         Paint()
-          ..color = const Color(0x55FFD58A)
+          ..color = FacePointColors.lampGlow
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
       );
-      canvas.drawCircle(lamp, 3, Paint()..color = const Color(0xFFFFE3A8));
+      canvas.drawCircle(lamp, 3, Paint()..color = FacePointColors.lamp);
     }
 
     for (var i = -3; i <= 3; i++) {
       canvas.drawLine(Offset(w / 2 + i * w * 0.07, h * 0.68), Offset(w / 2 + i * w * 0.34, h), beam);
     }
     // Darken so white text stays readable over the drawing.
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0x66071B33));
+    canvas.drawRect(Offset.zero & size, Paint()..color = FacePointColors.shade);
   }
 
   @override

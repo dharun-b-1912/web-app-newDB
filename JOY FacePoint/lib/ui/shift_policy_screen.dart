@@ -97,7 +97,7 @@ class _ShiftPolicyScreenState extends State<ShiftPolicyScreen> {
                       textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 6),
                   Text('${_error!.title}. ${_error!.help}',
-                      textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.textMuted)),
+                      textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.lightSecondaryText)),
                   const SizedBox(height: 18),
                   FilledButton(onPressed: _load, child: const Text('Retry')),
                   TextButton(onPressed: widget.onLater, child: const Text('Finish Later')),
@@ -224,7 +224,7 @@ class _ShiftTile extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: FacePointColors.background, borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: FacePointColors.lightBackground, borderRadius: BorderRadius.circular(14)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -237,7 +237,7 @@ class _ShiftTile extends StatelessWidget {
                 SetupHint('${shift.employees} ${shift.employees == 1 ? 'employee' : 'employees'}'),
                 if (isOvernight(shift.timing))
                   const Text('Overnight',
-                      style: TextStyle(color: FacePointColors.blue, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      style: TextStyle(color: FacePointColors.deepEmerald, fontSize: 12.5, fontWeight: FontWeight.w700)),
               ],
             ),
           ],
@@ -283,7 +283,7 @@ class _PolicyView extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 8, bottom: 2),
                 child: Text(_titles[group.key] ?? _words(group.key),
-                    style: const TextStyle(color: FacePointColors.blue, fontWeight: FontWeight.w700, fontSize: 13)),
+                    style: const TextStyle(color: FacePointColors.deepEmerald, fontWeight: FontWeight.w700, fontSize: 13)),
               ),
               for (final rule in group.value.entries) SetupRow(_words(rule.key), _value(rule.value)),
             ],

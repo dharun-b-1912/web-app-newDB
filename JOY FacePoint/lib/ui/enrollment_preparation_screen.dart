@@ -198,7 +198,7 @@ class _EnrollmentPreparationScreenState extends State<EnrollmentPreparationScree
             for (final (icon, title, text) in _instructions)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(icon, color: FacePointColors.blue),
+                leading: Icon(icon, color: FacePointColors.deepEmerald),
                 title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                 subtitle: Text(text),
               ),
@@ -224,7 +224,7 @@ class _EnrollmentPreparationScreenState extends State<EnrollmentPreparationScree
                   color: cameraReady
                       ? FacePointColors.success
                       : camera == null
-                      ? FacePointColors.textMuted
+                      ? FacePointColors.lightSecondaryText
                       : FacePointColors.error,
                 ),
               ),
@@ -296,10 +296,10 @@ class _FaceGuide extends StatelessWidget {
       width: 130,
       height: 165,
       decoration: const ShapeDecoration(
-        color: FacePointColors.background,
-        shape: OvalBorder(side: BorderSide(color: FacePointColors.cyan, width: 3)),
+        color: FacePointColors.lightBackground,
+        shape: OvalBorder(side: BorderSide(color: FacePointColors.aiCyan, width: 3)),
       ),
-      child: const Icon(Icons.person, size: 96, color: FacePointColors.textMuted),
+      child: const Icon(Icons.person, size: 96, color: FacePointColors.lightSecondaryText),
     ),
   );
 }

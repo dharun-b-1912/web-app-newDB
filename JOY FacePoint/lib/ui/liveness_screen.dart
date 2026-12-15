@@ -172,8 +172,7 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
         };
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: FacePointColors.navy,
+  Widget build(BuildContext context) => KioskScaffold(
     body: SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -181,7 +180,7 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
           children: [
             Row(
               children: [
-                const FaceMark(size: 32, color: FacePointColors.cyan),
+                const FaceMark(size: 32, color: FacePointColors.aiCyan),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -265,7 +264,7 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
       );
     }
     final accepted = _state == LivenessState.accepted;
-    if (accepted) return const Icon(Icons.check_circle, color: FacePointColors.success, size: 96);
+    if (accepted) return const Icon(Icons.check_circle, color: FacePointColors.aiCyan, size: 96);
     if (!widget.preview && !_open) return const CircularProgressIndicator();
     return Stack(
       alignment: Alignment.center,
@@ -275,7 +274,7 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
           child: widget.preview
               ? const AspectRatio(
                   aspectRatio: 3 / 4,
-                  child: ColoredBox(color: Color(0xFF17406B)),
+                  child: ColoredBox(color: FacePointColors.darkElevatedSurface),
                 )
               : _camera!.preview(),
         ),
@@ -286,7 +285,7 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
               heightFactor: 0.7,
               child: ScanGlow(
                 builder: (context, t) => CustomPaint(
-                  painter: BracketPainter(FacePointColors.cyan.withValues(alpha: 0.65 + 0.35 * t), stroke: 6),
+                  painter: BracketPainter(FacePointColors.aiCyan.withValues(alpha: 0.65 + 0.35 * t), stroke: 6),
                 ),
               ),
             ),

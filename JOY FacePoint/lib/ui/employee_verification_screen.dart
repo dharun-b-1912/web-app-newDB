@@ -139,8 +139,8 @@ class _EmployeeVerificationScreenState extends State<EmployeeVerificationScreen>
             Center(
               child: CircleAvatar(
                 radius: 34,
-                backgroundColor: FacePointColors.background,
-                foregroundColor: FacePointColors.blue,
+                backgroundColor: FacePointColors.lightBackground,
+                foregroundColor: FacePointColors.deepEmerald,
                 child: Text(initialsOf(member.name), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
               ),
             ),

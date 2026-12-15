@@ -165,13 +165,13 @@ class _EnrollmentHomeScreenState extends State<EnrollmentHomeScreen> {
     final head = _head(staff, visible);
     final tail = _tail(staff);
     return Scaffold(
-      backgroundColor: FacePointColors.background,
+      backgroundColor: FacePointColors.lightBackground,
       body: Column(
         children: [
           Container(
             width: double.infinity,
             padding: const EdgeInsets.only(bottom: 14),
-            color: FacePointColors.navy,
+            color: FacePointColors.darkBackground,
             child: const SafeArea(bottom: false, child: OnboardingHeader()),
           ),
           Expanded(
@@ -209,12 +209,12 @@ class _EnrollmentHomeScreenState extends State<EnrollmentHomeScreen> {
     return [
       const Text(
         'Employee Enrollment',
-        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.text),
+        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.lightPrimaryText),
       ),
       const SizedBox(height: 4),
       const Text(
         'Manage secure employee face enrollment at your factory.',
-        style: TextStyle(color: FacePointColors.textMuted),
+        style: TextStyle(color: FacePointColors.lightSecondaryText),
       ),
       const SizedBox(height: 12),
       if (widget.preview) const SetupNote('Preview sample: not real employees.', FacePointColors.warning),
@@ -318,13 +318,13 @@ class _EnrollmentHomeScreenState extends State<EnrollmentHomeScreen> {
 
   List<Widget> _empty(Staff staff) {
     if (staff.members.isEmpty) {
-      return const [SetupNote('No employees are available for this factory.', FacePointColors.textMuted)];
+      return const [SetupNote('No employees are available for this factory.', FacePointColors.lightSecondaryText)];
     }
     if (_search.text.isEmpty && _filter == EnrollStatus.pending && _current) {
       return const [SetupNote('All eligible employees have completed enrollment.', FacePointColors.success)];
     }
     return [
-      const SetupNote('No employees match your search.', FacePointColors.textMuted),
+      const SetupNote('No employees match your search.', FacePointColors.lightSecondaryText),
       TextButton(
         onPressed: () => setState(() {
           _search.clear();
@@ -414,10 +414,10 @@ class _Stat extends StatelessWidget {
                 duration: reducedMotion(context) ? Duration.zero : const Duration(milliseconds: 400),
                 builder: (context, n, _) => Text(
                   '$n',
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.blue),
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: FacePointColors.deepEmerald),
                 ),
               ),
-              Text(label, style: const TextStyle(color: FacePointColors.textMuted, fontSize: 13)),
+              Text(label, style: const TextStyle(color: FacePointColors.lightSecondaryText, fontSize: 13)),
             ],
           ),
         ),
@@ -447,8 +447,8 @@ class _EmployeeCard extends StatelessWidget {
         child: ListTile(
           onTap: onTap,
           leading: CircleAvatar(
-            backgroundColor: FacePointColors.background,
-            foregroundColor: FacePointColors.blue,
+            backgroundColor: FacePointColors.lightBackground,
+            foregroundColor: FacePointColors.deepEmerald,
             child: Text(initialsOf(member.name)),
           ),
           title: Text(member.name, style: const TextStyle(fontWeight: FontWeight.w700)),

@@ -66,8 +66,7 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: FacePointColors.navy,
+  Widget build(BuildContext context) => KioskScaffold(
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -90,7 +89,7 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
                                     ? _problem(_error!)
                                     : const [
                                         SizedBox(height: 80),
-                                        Center(child: CircularProgressIndicator(color: FacePointColors.cyan)),
+                                        Center(child: CircularProgressIndicator(color: FacePointColors.aiCyan)),
                                         SizedBox(height: 16),
                                         Text('Checking registration with the server…',
                                             textAlign: TextAlign.center, style: TextStyle(color: Colors.white)),
@@ -129,7 +128,7 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
           textAlign: TextAlign.center,
           style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
       const SizedBox(height: 8),
-      Text(detail, textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.supporting)),
+      Text(detail, textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.darkSecondaryText)),
       const SizedBox(height: 20),
       FilledButton(
         onPressed: redo ? widget.onBackToSetup : _load,
@@ -165,7 +164,7 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
                 style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w800)),
             SizedBox(height: 8),
             Text('Your JOY FacePoint device has been securely registered and connected to your organization.',
-                textAlign: TextAlign.center, style: TextStyle(color: FacePointColors.supporting)),
+                textAlign: TextAlign.center, style: TextStyle(color: FacePointColors.darkSecondaryText)),
             SizedBox(height: 10),
             _Badge('REGISTRATION VERIFIED'),
           ],
@@ -206,10 +205,10 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
           title: 'What\'s Next?',
           children: [
             Text('Let\'s configure your factory location, attendance gates and operating settings.',
-                style: TextStyle(color: FacePointColors.supporting, fontSize: 13)),
+                style: TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13)),
             SizedBox(height: 8),
             _Row(Icons.check_circle, 'Device registration', 'Completed', color: FacePointColors.success),
-            _Row(Icons.arrow_circle_right, 'Factory setup', 'Next', color: FacePointColors.cyan),
+            _Row(Icons.arrow_circle_right, 'Factory setup', 'Next', color: FacePointColors.aiCyan),
             _Row(Icons.radio_button_unchecked, 'Final configuration', 'Pending', color: Colors.white38),
           ],
         ),
@@ -234,7 +233,7 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
       ),
       TextButton(
         onPressed: () => _details(confirmed, mode),
-        style: TextButton.styleFrom(foregroundColor: FacePointColors.cyan),
+        style: TextButton.styleFrom(foregroundColor: FacePointColors.aiCyan),
         child: const Text('View Registration Details'),
       ),
     ];
@@ -243,7 +242,7 @@ class _RegistrationSuccessScreenState extends State<RegistrationSuccessScreen> {
   void _details(Confirmed confirmed, DeviceMode mode) => showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: FacePointColors.navy2,
+        backgroundColor: FacePointColors.darkSurface,
         builder: (context) => SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
@@ -311,7 +310,7 @@ class _Badge extends StatelessWidget {
         ),
         child: Text(text,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF6EE7A0), fontSize: 11, fontWeight: FontWeight.w800)),
+            style: const TextStyle(color: FacePointColors.electricLime, fontSize: 11, fontWeight: FontWeight.w800)),
       );
 }
 
@@ -324,7 +323,7 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: const Color(0xCC102C4C),
+          color: FacePointColors.glassCardStrong,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: Colors.white12),
         ),
@@ -344,7 +343,7 @@ class _Row extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
-  const _Row(this.icon, this.label, this.value, {this.color = FacePointColors.cyan});
+  const _Row(this.icon, this.label, this.value, {this.color = FacePointColors.aiCyan});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -354,7 +353,7 @@ class _Row extends StatelessWidget {
           children: [
             Icon(icon, size: 17, color: color),
             const SizedBox(width: 10),
-            Expanded(child: Text(label, style: const TextStyle(color: FacePointColors.supporting, fontSize: 13))),
+            Expanded(child: Text(label, style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13))),
             const SizedBox(width: 10),
             Expanded(
               child: Text(value.isEmpty ? 'Not available' : value,

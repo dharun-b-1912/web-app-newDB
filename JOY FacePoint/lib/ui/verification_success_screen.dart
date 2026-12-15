@@ -102,7 +102,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
     margin: const EdgeInsets.only(top: 12),
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: FacePointColors.navy2,
+      color: FacePointColors.darkSurface,
       borderRadius: BorderRadius.circular(16),
       border: Border.all(color: Colors.white12),
     ),
@@ -115,7 +115,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
       children: [
         SizedBox(
           width: 96,
-          child: Text(label, style: const TextStyle(color: FacePointColors.supporting, fontSize: 13)),
+          child: Text(label, style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13)),
         ),
         Expanded(
           child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
@@ -128,7 +128,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
     Entrance(
       scaleFrom: 0.6,
       duration: const Duration(milliseconds: 500),
-      child: const Icon(Icons.check_circle, color: FacePointColors.success, size: 84),
+      child: const Icon(Icons.check_circle, color: FacePointColors.aiCyan, size: 84),
     ),
     const SizedBox(height: 8),
     const Text(
@@ -169,7 +169,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
         const SizedBox(height: 4),
         const Text(
           'This kiosk cannot see your attendance status. Check that this is what you want.',
-          style: TextStyle(color: FacePointColors.supporting, fontSize: 13),
+          style: TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13),
         ),
         if (person.earlier != null) ...[
           const SizedBox(height: 8),
@@ -187,8 +187,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
     final person = _person;
     return PopScope(
       canPop: !_busy,
-      child: Scaffold(
-        backgroundColor: FacePointColors.navy,
+      child: KioskScaffold(
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -197,7 +196,7 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    const FaceMark(size: 30, color: FacePointColors.cyan),
+                    const FaceMark(size: 30, color: FacePointColors.aiCyan),
                     Expanded(
                       child: Center(
                         child: SingleChildScrollView(

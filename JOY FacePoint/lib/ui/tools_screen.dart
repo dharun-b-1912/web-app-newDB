@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'theme.dart';
+
 import '../core/services/terminal_controller.dart';
 import '../enrollment_screen.dart';
 
@@ -133,11 +135,11 @@ class _SyncStatusScreen extends StatelessWidget {
       children: [
         Row(
           children: [
-            _kpi('Local', '${ctrl.totalCount}', Colors.indigo),
+            _kpi('Local', '${ctrl.totalCount}', FacePointColors.lightPrimaryText),
             const SizedBox(width: 8),
-            _kpi('Synced', '${ctrl.syncedCount}', Colors.green),
+            _kpi('Synced', '${ctrl.syncedCount}', FacePointColors.deepEmerald),
             const SizedBox(width: 8),
-            _kpi('Pending', '${ctrl.pendingCount}', Colors.orange),
+            _kpi('Pending', '${ctrl.pendingCount}', FacePointColors.information),
           ],
         ),
         const SizedBox(height: 14),

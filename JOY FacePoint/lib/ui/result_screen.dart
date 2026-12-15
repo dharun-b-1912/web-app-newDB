@@ -40,16 +40,16 @@ class _ResultScreenState extends State<ResultScreen> {
     return switch (r.status) {
       SyncStatus.synced => switch (r.action) {
           AttendanceAction.checkIn => (FacePointColors.success, Icons.check, 'Check-In Successful'),
-          AttendanceAction.checkOut => (FacePointColors.blue, Icons.check, 'Check-Out Successful'),
-          AttendanceAction.breakStart => (const Color(0xFFE08600), Icons.coffee, 'Break Started'),
-          AttendanceAction.breakEnd => (const Color(0xFF6D3FD1), Icons.coffee, 'Break Ended'),
+          AttendanceAction.checkOut => (FacePointColors.success, Icons.check, 'Check-Out Successful'),
+          AttendanceAction.breakStart => (FacePointColors.success, Icons.coffee, 'Break Started'),
+          AttendanceAction.breakEnd => (FacePointColors.success, Icons.coffee, 'Break Ended'),
         },
-      SyncStatus.pending => (FacePointColors.blue, Icons.cloud_off, 'Attendance Saved (Offline)'),
-      SyncStatus.flagged => (const Color(0xFFE08600), Icons.flag, 'Needs HR review'),
+      SyncStatus.pending => (FacePointColors.information, Icons.cloud_off, 'Attendance Saved (Offline)'),
+      SyncStatus.flagged => (FacePointColors.warning, Icons.flag, 'Needs HR review'),
       null => switch (r.refusal) {
           Refusal.unknownFace => (FacePointColors.error, Icons.no_accounts, 'Face Not Recognized'),
           Refusal.liveness => (FacePointColors.error, Icons.gpp_bad, 'Liveness Check Failed'),
-          Refusal.quality => (const Color(0xFFE08600), Icons.warning_amber, 'Camera Quality Issue'),
+          Refusal.quality => (FacePointColors.warning, Icons.warning_amber, 'Camera Quality Issue'),
           Refusal.other => (FacePointColors.error, Icons.close, 'Not recorded'),
         },
     };
@@ -90,7 +90,7 @@ class _ResultScreenState extends State<ResultScreen> {
                           ),
                           const SizedBox(height: 6),
                           Text(r.message,
-                              textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.textMuted)),
+                              textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.lightSecondaryText)),
                           for (final (i, card) in (refused ? _tips(r, color) : _details(r, color)).indexed)
                             Entrance(index: i ~/ 2, child: card),
                         ],
@@ -137,7 +137,7 @@ class _ResultScreenState extends State<ResultScreen> {
           label: const Text('Back to home'),
         ),
         const SizedBox(height: 8),
-        const Text('Need help? Contact HR.', style: TextStyle(color: FacePointColors.textMuted, fontSize: 13)),
+        const Text('Need help? Contact HR.', style: TextStyle(color: FacePointColors.lightSecondaryText, fontSize: 13)),
       ],
     );
   }
@@ -201,10 +201,10 @@ class _ResultScreenState extends State<ResultScreen> {
                 gradient: const LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0xFFDCEBFF), Color(0xFFB9D3F7)],
+                  colors: [FacePointColors.mintSurface, FacePointColors.lightBorder],
                 ),
               ),
-              child: const Icon(Icons.person, size: 50, color: FacePointColors.navy2),
+              child: const Icon(Icons.person, size: 50, color: FacePointColors.darkSurface),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -212,13 +212,13 @@ class _ResultScreenState extends State<ResultScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(r.name, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-                  Text(r.code, style: const TextStyle(color: FacePointColors.textMuted)),
+                  Text(r.code, style: const TextStyle(color: FacePointColors.lightSecondaryText)),
                   if (r.department.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Row(
                         children: [
-                          const Icon(Icons.groups_outlined, size: 18, color: FacePointColors.textMuted),
+                          const Icon(Icons.groups_outlined, size: 18, color: FacePointColors.lightSecondaryText),
                           const SizedBox(width: 6),
                           Expanded(child: Text(r.department)),
                         ],
@@ -244,7 +244,7 @@ class _ResultScreenState extends State<ResultScreen> {
                   Text(timeLabel, style: TextStyle(color: _darker(color), fontWeight: FontWeight.w600)),
                   Text(clockText(r.at),
                       style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: _darker(color))),
-                  Text(dateText(r.at), style: const TextStyle(color: FacePointColors.textMuted)),
+                  Text(dateText(r.at), style: const TextStyle(color: FacePointColors.lightSecondaryText)),
                 ],
               ),
             ),
@@ -257,12 +257,12 @@ class _ResultScreenState extends State<ResultScreen> {
         child: Column(
           children: [
             for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0) const Divider(height: 18, color: FacePointColors.border),
+              if (i > 0) const Divider(height: 18, color: FacePointColors.lightBorder),
               Row(
                 children: [
-                  Icon(rows[i].$1, size: 20, color: FacePointColors.textMuted),
+                  Icon(rows[i].$1, size: 20, color: FacePointColors.lightSecondaryText),
                   const SizedBox(width: 10),
-                  Text(rows[i].$2, style: const TextStyle(color: FacePointColors.textMuted)),
+                  Text(rows[i].$2, style: const TextStyle(color: FacePointColors.lightSecondaryText)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(rows[i].$3,
@@ -283,8 +283,8 @@ class _ResultScreenState extends State<ResultScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: FacePointColors.border),
-          boxShadow: const [BoxShadow(color: Color(0x14101828), blurRadius: 12, offset: Offset(0, 4))],
+          border: Border.all(color: FacePointColors.lightBorder),
+          boxShadow: const [BoxShadow(color: FacePointColors.softShadow, blurRadius: 12, offset: Offset(0, 4))],
         ),
         child: child,
       );

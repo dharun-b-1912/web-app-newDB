@@ -132,7 +132,7 @@ class _IdentityScreenState extends State<IdentityScreen> {
         Icon(
           passed == null ? Icons.hourglass_top : (passed ? Icons.check_circle : Icons.cancel),
           size: 18,
-          color: passed == null ? FacePointColors.cyan : (passed ? FacePointColors.success : FacePointColors.error),
+          color: passed == null ? FacePointColors.aiCyan : (passed ? FacePointColors.aiCyan : FacePointColors.error),
         ),
         const SizedBox(width: 8),
         Flexible(
@@ -145,14 +145,13 @@ class _IdentityScreenState extends State<IdentityScreen> {
   @override
   Widget build(BuildContext context) {
     final color = switch (_status) {
-      null => FacePointColors.cyan,
-      IdentityStatus.accepted => FacePointColors.success,
+      null => FacePointColors.aiCyan,
+      IdentityStatus.accepted => FacePointColors.aiCyan,
       IdentityStatus.rejected => FacePointColors.error,
       _ => FacePointColors.warning,
     };
     final liveDone = !widget.preview && _status != IdentityStatus.noLiveness && _status != IdentityStatus.expired;
-    return Scaffold(
-      backgroundColor: FacePointColors.navy,
+    return KioskScaffold(
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -160,7 +159,7 @@ class _IdentityScreenState extends State<IdentityScreen> {
             children: [
               Row(
                 children: [
-                  const FaceMark(size: 32, color: FacePointColors.cyan),
+                  const FaceMark(size: 32, color: FacePointColors.aiCyan),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -211,7 +210,7 @@ class _IdentityScreenState extends State<IdentityScreen> {
                           Text(
                             _hint,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: FacePointColors.supporting, fontSize: 14),
+                            style: const TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 14),
                           ),
                           const SizedBox(height: 16),
                           if (liveDone) _stage('Liveness check passed on this device', true),

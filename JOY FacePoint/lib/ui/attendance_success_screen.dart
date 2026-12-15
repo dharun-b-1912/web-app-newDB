@@ -114,9 +114,9 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   }
 
   static const _white = TextStyle(color: Colors.white);
-  static const _muted = TextStyle(color: FacePointColors.supporting, fontSize: 13);
+  static const _muted = TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13);
 
-  Widget _card(List<Widget> children, {Color border = Colors.white12, Color color = FacePointColors.navy2}) =>
+  Widget _card(List<Widget> children, {Color border = Colors.white12, Color color = FacePointColors.darkSurface}) =>
       Container(
         width: double.infinity,
         margin: const EdgeInsets.only(top: 12),
@@ -154,7 +154,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                 textAlign: TextAlign.center, style: _white.copyWith(fontSize: 26, fontWeight: FontWeight.w800)),
           ),
           const SizedBox(height: 6),
-          Text(message, textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.supporting)),
+          Text(message, textAlign: TextAlign.center, style: const TextStyle(color: FacePointColors.darkSecondaryText)),
         ],
       );
 
@@ -178,7 +178,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                 ? ('On Time', FacePointColors.success, ["You're on time. Have a productive day!"])
                 : (
                     c.status ?? 'Attendance status not returned by the server',
-                    FacePointColors.cyan,
+                    FacePointColors.aiCyan,
                     const <String>[]
                   );
     return _card(border: color, [
@@ -190,7 +190,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   /// The server classifies no departure as early or on time, so neither does the kiosk.
   Widget _departure(PunchConfirmation c) {
     final status = c.status;
-    final color = status == 'Half Day' || status == 'Absent' ? FacePointColors.warning : FacePointColors.cyan;
+    final color = status == 'Half Day' || status == 'Absent' ? FacePointColors.warning : FacePointColors.aiCyan;
     final worked = c.workedMinutes;
     return _card(border: color, [
       Text('Departure Recorded', style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w800)),
@@ -255,8 +255,8 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
           Row(
             children: [
               const CircleAvatar(
-                backgroundColor: FacePointColors.navy,
-                child: Icon(Icons.person, color: FacePointColors.cyan),
+                backgroundColor: FacePointColors.darkBackground,
+                child: Icon(Icons.person, color: FacePointColors.aiCyan),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -309,14 +309,14 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
       // Breaks have no server route, so nothing will send them later.
       SyncStatus.pending when _break => (
           Icons.cloud_off,
-          FacePointColors.blue,
+          FacePointColors.information,
           'Break not confirmed',
           '${r.message}. It is only saved on this kiosk.'
         ),
       // The queue resends by itself, so scanning again would only make a second punch.
       SyncStatus.pending => (
           Icons.cloud_off,
-          FacePointColors.blue,
+          FacePointColors.information,
           '${_out ? 'Check-out' : 'Check-in'} not confirmed yet',
           '${r.message}. It is saved on this kiosk and will be sent automatically. Do not scan again.'
         ),
@@ -345,8 +345,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   Widget build(BuildContext context) {
     final c = _confirmed;
     final refused = widget.result != null && widget.result!.status == null;
-    return Scaffold(
-      backgroundColor: FacePointColors.navy,
+    return KioskScaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) {
@@ -361,7 +360,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const FaceMark(size: 28, color: FacePointColors.cyan),
+                          const FaceMark(size: 28, color: FacePointColors.aiCyan),
                           const SizedBox(width: 10),
                           Flexible(child: Text('JOY FacePoint · ${widget.organization}', style: _muted)),
                         ],

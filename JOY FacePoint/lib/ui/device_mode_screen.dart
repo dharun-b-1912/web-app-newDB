@@ -72,8 +72,7 @@ class _DeviceModeScreenState extends State<DeviceModeScreen> {
         ),
     ];
 
-    return Scaffold(
-      backgroundColor: FacePointColors.navy,
+    return KioskScaffold(
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -142,7 +141,7 @@ class _DeviceModeScreenState extends State<DeviceModeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('About ${mode.label}',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: FacePointColors.text)),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: FacePointColors.lightPrimaryText)),
                 const SizedBox(height: 8),
                 for (final point in _Copy.of(mode).details)
                   Padding(
@@ -176,7 +175,7 @@ class _Title extends StatelessWidget {
               style: TextStyle(fontSize: 15, color: Colors.white)),
           SizedBox(height: 6),
           Text('The mode decides how the device is registered, who can use it and how attendance works.',
-              style: TextStyle(fontSize: 13, height: 1.4, color: FacePointColors.supporting)),
+              style: TextStyle(fontSize: 13, height: 1.4, color: FacePointColors.darkSecondaryText)),
         ],
       );
 }
@@ -251,11 +250,11 @@ class _ModeCard extends StatelessWidget {
         child: AnimatedContainer(
           duration: motion,
           decoration: BoxDecoration(
-            color: selected ? const Color(0xE6123F6B) : const Color(0xB3102C4C),
+            color: selected ? FacePointColors.glassSelected : FacePointColors.glassCard,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: selected ? FacePointColors.cyan : Colors.white24, width: 2),
+            border: Border.all(color: selected ? FacePointColors.aiCyan : Colors.white24, width: 2),
             boxShadow: [
-              if (selected) BoxShadow(color: FacePointColors.cyan.withValues(alpha: 0.3), blurRadius: 18),
+              if (selected) BoxShadow(color: FacePointColors.aiCyan.withValues(alpha: 0.3), blurRadius: 18),
             ],
           ),
           child: Material(
@@ -276,7 +275,7 @@ class _ModeCard extends StatelessWidget {
                           height: 56,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(14),
-                            color: selected ? FacePointColors.blue : Colors.white12,
+                            color: selected ? FacePointColors.deepEmerald : Colors.white12,
                           ),
                           child: Icon(copy.icon, size: 32, color: Colors.white),
                         ),
@@ -290,7 +289,7 @@ class _ModeCard extends StatelessWidget {
                           child: Icon(
                             selected ? Icons.check_circle : Icons.radio_button_unchecked,
                             key: ValueKey(selected),
-                            color: selected ? FacePointColors.cyan : Colors.white54,
+                            color: selected ? FacePointColors.aiCyan : Colors.white54,
                           ),
                         ),
                       ],
@@ -300,24 +299,24 @@ class _ModeCard extends StatelessWidget {
                         margin: const EdgeInsets.only(top: 10),
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: const Color(0x3316C7E8),
+                          color: FacePointColors.cyanWash,
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(copy.badge!,
                             style: const TextStyle(
-                                fontSize: 11, fontWeight: FontWeight.w700, color: FacePointColors.cyan)),
+                                fontSize: 11, fontWeight: FontWeight.w700, color: FacePointColors.aiCyan)),
                       ),
                     const SizedBox(height: 10),
                     Text(copy.subtitle,
                         style: TextStyle(
-                            fontSize: 13, height: 1.4, color: selected ? Colors.white : FacePointColors.supporting)),
+                            fontSize: 13, height: 1.4, color: selected ? Colors.white : FacePointColors.darkSecondaryText)),
                     const SizedBox(height: 10),
                     for (final (icon, label) in copy.features)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Row(
                           children: [
-                            Icon(icon, size: 17, color: FacePointColors.cyan),
+                            Icon(icon, size: 17, color: FacePointColors.aiCyan),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(label, style: const TextStyle(fontSize: 13, color: Colors.white)),
@@ -330,7 +329,7 @@ class _ModeCard extends StatelessWidget {
                       child: TextButton(
                         key: Key('learn-${mode.value}'),
                         onPressed: onLearnMore,
-                        style: TextButton.styleFrom(foregroundColor: FacePointColors.cyan),
+                        style: TextButton.styleFrom(foregroundColor: FacePointColors.aiCyan),
                         child: const Text('Learn more'),
                       ),
                     ),

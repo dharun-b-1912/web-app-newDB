@@ -131,7 +131,7 @@ class _EnrollmentSuccessScreenState extends State<EnrollmentSuccessScreen> {
       const Text(
         'The employee\'s face enrollment has been successfully processed and recorded.',
         textAlign: TextAlign.center,
-        style: TextStyle(color: FacePointColors.textMuted),
+        style: TextStyle(color: FacePointColors.lightSecondaryText),
       ),
       const SizedBox(height: 16),
       Entrance(

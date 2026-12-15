@@ -135,11 +135,10 @@ class _EnrollmentReviewScreenState extends State<EnrollmentReviewScreen> {
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
-        backgroundColor: FacePointColors.navy,
-        child: Scaffold(
-          backgroundColor: FacePointColors.navy,
+        backgroundColor: FacePointColors.darkBackground,
+        child: KioskScaffold(
           appBar: AppBar(
-            backgroundColor: FacePointColors.navy,
+            backgroundColor: FacePointColors.darkBackground,
             foregroundColor: Colors.white,
             leading: IconButton(
               tooltip: 'Close',
@@ -270,7 +269,7 @@ class _EnrollmentReviewScreenState extends State<EnrollmentReviewScreen> {
       ),
       if (!_complete) const SetupNote('Required face capture is missing.', FacePointColors.error),
       if (_failure != null) SetupNote(_failure!, FacePointColors.error),
-      if (_busy) const SetupNote('Submitting enrollment…', FacePointColors.blue),
+      if (_busy) const SetupNote('Submitting enrollment…', FacePointColors.information),
       PressScale(
         child: FilledButton(
           onPressed: _complete && !_busy && !_blocked ? _submit : null,

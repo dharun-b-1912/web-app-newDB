@@ -112,8 +112,7 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
     ];
     final footer = Entrance(index: 2, child: _footer());
 
-    return Scaffold(
-      backgroundColor: FacePointColors.navy,
+    return KioskScaffold(
       body: FactoryBackdrop(
         child: SafeArea(
           child: Center(
@@ -167,7 +166,7 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
 
   Widget _header() => Row(
     children: [
-      const FaceMark(size: 40, color: FacePointColors.cyan),
+      const FaceMark(size: 40, color: FacePointColors.aiCyan),
       const SizedBox(width: 12),
       Expanded(
         child: Column(
@@ -189,7 +188,7 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
     ],
   );
 
-  static const _green = Color(0xFF22E06B);
+  static const _green = FacePointColors.electricLime;
 
   Widget _siteBar() => _glass(
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -229,12 +228,12 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
               gradient: const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xCC1565C0), Color(0xCC0B2E57)],
+                colors: FacePointGradients.scanning,
               ),
-              boxShadow: [BoxShadow(color: const Color(0x8833A8FF), blurRadius: 24 + 22 * t, spreadRadius: 5 * t)],
+              boxShadow: [BoxShadow(color: FacePointColors.glassGlow, blurRadius: 24 + 22 * t, spreadRadius: 5 * t)],
             ),
             child: CustomPaint(
-              foregroundPainter: const BracketPainter(FacePointColors.cyan, stroke: 6),
+              foregroundPainter: const BracketPainter(FacePointColors.aiCyan, stroke: 6),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
@@ -245,7 +244,7 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
                       top: 24 + 126 * t,
                       left: 28,
                       right: 28,
-                      child: Container(height: 2, color: FacePointColors.cyan),
+                      child: Container(height: 2, color: FacePointColors.aiCyan),
                     ),
                 ],
               ),
@@ -290,12 +289,12 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
         children: [
           _action(AttendanceAction.checkIn, 'Check-In', Icons.login, _green),
           const SizedBox(width: 8),
-          _action(AttendanceAction.checkOut, 'Check-Out', Icons.logout, const Color(0xFF4FA8FF)),
+          _action(AttendanceAction.checkOut, 'Check-Out', Icons.logout, FacePointColors.aiCyan),
           if (widget.breaksEnabled) ...[
             const SizedBox(width: 8),
             _action(AttendanceAction.breakStart, 'Start Break', Icons.coffee, FacePointColors.warning),
             const SizedBox(width: 8),
-            _action(AttendanceAction.breakEnd, 'End Break', Icons.coffee_outlined, const Color(0xFFB794F6)),
+            _action(AttendanceAction.breakEnd, 'End Break', Icons.coffee_outlined, FacePointColors.primaryGreen),
           ],
         ],
       ),
@@ -321,10 +320,10 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
         child: Opacity(
           opacity: enabled ? 1 : 0.4,
           child: Material(
-            color: chosen ? FacePointColors.blue : const Color(0x991B3A5E),
+            color: chosen ? FacePointColors.deepEmerald : FacePointColors.glassElevated,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: chosen ? FacePointColors.cyan : const Color(0x554FA8FF), width: chosen ? 2 : 1),
+              side: BorderSide(color: chosen ? FacePointColors.aiCyan : FacePointColors.glassBorder, width: chosen ? 2 : 1),
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
@@ -426,7 +425,7 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
     width: double.infinity,
     padding: padding,
     decoration: BoxDecoration(
-      color: const Color(0x80102C4C),
+      color: FacePointColors.glassCardFaint,
       borderRadius: BorderRadius.circular(14),
       border: Border.all(color: Colors.white12),
     ),
@@ -440,7 +439,7 @@ class _KioskHomeScreenState extends State<KioskHomeScreen> {
     decoration: BoxDecoration(color: FacePointColors.warning, borderRadius: BorderRadius.circular(12)),
     child: Text(
       text,
-      style: const TextStyle(color: FacePointColors.text, fontWeight: FontWeight.w600),
+      style: const TextStyle(color: FacePointColors.lightPrimaryText, fontWeight: FontWeight.w600),
     ),
   );
 }

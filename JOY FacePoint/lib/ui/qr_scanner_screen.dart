@@ -129,8 +129,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
   @override
   Widget build(BuildContext context) {
     final mode = widget.mode;
-    return Scaffold(
-      backgroundColor: FacePointColors.navy,
+    return KioskScaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -153,7 +152,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
                         const Text(
                           'Position the organization-issued QR code inside the scanning frame.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: FacePointColors.supporting),
+                          style: TextStyle(color: FacePointColors.darkSecondaryText),
                         ),
                         if (mode == null) ...[
                           const SizedBox(height: 20),
@@ -167,7 +166,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
                           Text(
                             mode.label,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: FacePointColors.cyan, fontWeight: FontWeight.w700),
+                            style: const TextStyle(color: FacePointColors.aiCyan, fontWeight: FontWeight.w700),
                           ),
                           const SizedBox(height: 14),
                           ..._body(context, mode),
@@ -234,10 +233,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
               fit: StackFit.expand,
               children: [
                 if (_state == _State.starting)
-                  const Center(child: CircularProgressIndicator(color: FacePointColors.cyan))
+                  const Center(child: CircularProgressIndicator(color: FacePointColors.aiCyan))
                 else
                   widget.preview
-                      ? const ColoredBox(color: FacePointColors.navy2)
+                      ? const ColoredBox(color: FacePointColors.darkSurface)
                       : _camera?.preview() ?? const SizedBox(),
                 ScanGlow(
                   builder: (context, t) => CustomPaint(
@@ -279,7 +278,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
       const Text(
         'Hold it steady, keep the whole code visible and use good light.',
         textAlign: TextAlign.center,
-        style: TextStyle(color: FacePointColors.supporting, fontSize: 13),
+        style: TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13),
       ),
       const SizedBox(height: 10),
       if (widget.preview) ...[
@@ -313,7 +312,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
           child: TextButton.icon(
             onPressed: _state == _State.ready && !_noTorch ? _toggleTorch : null,
             style: TextButton.styleFrom(
-              foregroundColor: _torch ? FacePointColors.cyan : Colors.white,
+              foregroundColor: _torch ? FacePointColors.aiCyan : Colors.white,
               disabledForegroundColor: Colors.white38,
             ),
             icon: Icon(_torch ? Icons.flashlight_on : Icons.flashlight_off),
@@ -409,7 +408,7 @@ class _Notice extends StatelessWidget {
         Text(
           detail,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: FacePointColors.supporting),
+          style: const TextStyle(color: FacePointColors.darkSecondaryText),
         ),
         for (final line in lines)
           Padding(
@@ -436,7 +435,7 @@ class _FramePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final color = found ? FacePointColors.success : FacePointColors.cyan;
+    final color = found ? FacePointColors.electricLime : FacePointColors.aiCyan;
     final frame = Rect.fromCenter(
       center: size.center(Offset.zero),
       width: size.width * (found ? 0.68 : 0.72),
@@ -448,7 +447,7 @@ class _FramePainter extends CustomPainter {
         Path()..addRect(Offset.zero & size),
         Path()..addRRect(RRect.fromRectAndRadius(frame, const Radius.circular(12))),
       ),
-      Paint()..color = const Color(0x99030D1C),
+      Paint()..color = FacePointColors.scrim,
     );
     canvas.save();
     canvas.translate(frame.left, frame.top);
