@@ -46,7 +46,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 23 | Break Started | approved as preview only: no service lets a kiosk record a break |
 | 24 | Break Ended | approved as preview only: no service lets a kiosk record a break |
 | 27-29 | Results and refusals | built |
-| 25 | Late Arrival Result | built, awaiting approval; shares screen 21; the server returns late minutes but no shift start, grace period or approval |
+| 25 | Late Arrival Result | approved; shares screen 21; the server returns late minutes but no shift start, grace period or approval |
 | 26 | Early departure | not built; the server returns no early-departure classification |
 | 30-40 | Employee app and requests | not built; needs employee sign-in |
 | 41-46 | Offline and sync | offline result built; sync screens not restyled |
