@@ -30,6 +30,10 @@ ScanResult previewResult(AttendanceAction action, {bool offline = false}) => Sca
         AttendanceAction.breakStart => DateTime(2026, 5, 1, 11),
         AttendanceAction.breakEnd => DateTime(2026, 5, 1, 11, 30),
       },
+      confirmation: offline || action != AttendanceAction.checkIn
+          ? null
+          : PunchConfirmation(
+              reference: 'PREVIEW-0000', recordedAt: previewNow, status: 'PRESENT', lateMinutes: 0, shiftCode: 'SAMPLE'),
       name: 'Ramesh Kumar',
       code: 'EMP10234',
       department: 'Production - Line A',

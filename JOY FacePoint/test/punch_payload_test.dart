@@ -18,4 +18,28 @@ void main() {
     expect(syncOutcome(200, {}, 'e1').status, SyncStatus.pending);
     expect(syncOutcome(201, {'status': 'SUCCESS', 'employee_id': 'e2'}, 'e1').status, SyncStatus.flagged);
   });
+
+  test('a check-in the server counted as a check-out is not shown as a check-in', () {
+    final body = {
+      'status': 'SUCCESS',
+      'employee_id': 'e1',
+      'daily_outcome': {'status': 'PRESENT', 'totalWorkMinutes': 300},
+    };
+    expect(syncOutcome(201, body, 'e1', direction: 'IN').status, SyncStatus.flagged);
+    expect(syncOutcome(201, body, 'e1', direction: 'OUT').status, SyncStatus.synced);
+  });
+
+  test('reads the confirmation the server returns', () {
+    final got = punchConfirmation({
+      'punch_id': 'punch-9',
+      'punch_time': '2026-12-14T04:12:00.000Z',
+      'daily_outcome': {'status': 'LATE', 'lateMinutes': 12, 'shiftCode': 'GEN-01'},
+    })!;
+    expect(got.reference, 'punch-9');
+    expect(got.recordedAt, DateTime.utc(2026, 12, 14, 4, 12).toLocal());
+    expect((got.status, got.lateMinutes, got.shiftCode), ('LATE', 12, 'GEN-01'));
+    expect(punchConfirmation({'punch_id': 'p', 'punch_time': '2026-12-14T04:12:00Z', 'daily_outcome': null})!.status, isNull);
+    expect(punchConfirmation({'punch_time': '2026-12-14T04:12:00Z'}), isNull);
+    expect(punchConfirmation({'punch_id': 'p', 'punch_time': 'soon'}), isNull);
+  });
 }

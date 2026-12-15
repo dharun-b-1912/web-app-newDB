@@ -227,6 +227,27 @@ class OfflineAttendanceEvent {
   }
 }
 
+/// What the server said about a punch it stored.
+class PunchConfirmation {
+  final String reference;
+
+  /// The stored punch time. The server keeps the time the kiosk sent; it does not stamp its own.
+  final DateTime recordedAt;
+
+  /// The server's attendance status for the day, or null when it returned none.
+  final String? status;
+  final int? lateMinutes;
+  final String? shiftCode;
+
+  const PunchConfirmation({
+    required this.reference,
+    required this.recordedAt,
+    this.status,
+    this.lateMinutes,
+    this.shiftCode,
+  });
+}
+
 /// What one scan produced. [status] is null when nothing was recorded.
 /// Why a scan recorded nothing.
 enum Refusal { unknownFace, liveness, quality, other }
@@ -243,6 +264,9 @@ class ScanResult {
   final List<(String, String)> extra;
   final Refusal refusal;
 
+  /// Only for a punch the server has just acknowledged.
+  final PunchConfirmation? confirmation;
+
   const ScanResult({
     required this.action,
     required this.status,
@@ -254,6 +278,7 @@ class ScanResult {
     this.department = '',
     this.extra = const [],
     this.refusal = Refusal.other,
+    this.confirmation,
   });
 
   const ScanResult.refused(AttendanceAction action, String message, DateTime at, {Refusal refusal = Refusal.other})
@@ -270,5 +295,6 @@ class ScanResult {
         shift: shift,
         department: department,
         extra: extra,
+        confirmation: confirmation,
       );
 }

@@ -21,6 +21,8 @@ import 'setup_service.dart';
 import 'sync_loop.dart';
 import 'token_store.dart';
 
+typedef _Sent = ({String note, PunchConfirmation? confirmation});
+
 class TerminalController extends ChangeNotifier {
   static const String _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
@@ -398,7 +400,8 @@ class TerminalController extends ChangeNotifier {
       isOnline: isOnline,
     );
     var note = 'Offline: will sync when the network is back';
-    if (isOnline) note = await _sendAndStore(queued);
+    PunchConfirmation? confirmation;
+    if (isOnline) (note: note, confirmation: confirmation) = await _sendAndStore(queued);
     events = await _queue.listAllEvents();
     notifyListeners();
     return ScanResult(
@@ -409,21 +412,25 @@ class TerminalController extends ChangeNotifier {
       name: candidate.displayName,
       code: candidate.employeeCode,
       shift: candidate.shiftTiming.isEmpty ? candidate.shiftName : '${candidate.shiftName} ${candidate.shiftTiming}',
+      confirmation: confirmation,
     );
   }
 
   // One send at a time, and never for a row another pass has already settled.
-  Future<String> _sendAndStore(OfflineAttendanceEvent ev) => _sends.run(() async {
-        if (!await _queue.isPending(ev.eventId)) return 'Already sent';
+  Future<_Sent> _sendAndStore(OfflineAttendanceEvent ev) => _sends.run(() async {
+        if (!await _queue.isPending(ev.eventId)) return (note: 'Already sent', confirmation: null);
         final result = await _pushEventToSupabase(ev);
         await _queue.setResult(ev.eventId, result.status, result.note);
-        return result.note;
+        return (note: result.note, confirmation: result.confirmation);
       });
 
-  Future<({SyncStatus status, String note})> _pushEventToSupabase(OfflineAttendanceEvent ev) async {
+  Future<({SyncStatus status, String note, PunchConfirmation? confirmation})> _pushEventToSupabase(
+      OfflineAttendanceEvent ev) async {
+    ({SyncStatus status, String note, PunchConfirmation? confirmation}) pending(String note) =>
+        (status: SyncStatus.pending, note: note, confirmation: null);
     final direction = punchDirection(ev.action);
-    if (direction == null) return (status: SyncStatus.pending, note: 'Server does not support breaks');
-    if (!hasCloudCredentials) return (status: SyncStatus.pending, note: 'Cloud credentials not configured');
+    if (direction == null) return pending('Server does not support breaks');
+    if (!hasCloudCredentials) return pending('Cloud credentials not configured');
     try {
       final response = await http
           .post(
@@ -454,9 +461,15 @@ class TerminalController extends ChangeNotifier {
           )
           .timeout(const Duration(seconds: 12));
       final decoded = jsonDecode(response.body);
-      return syncOutcome(response.statusCode, decoded is Map<String, dynamic> ? decoded : const {}, ev.employeeId);
+      final body = decoded is Map<String, dynamic> ? decoded : const <String, dynamic>{};
+      final outcome = syncOutcome(response.statusCode, body, ev.employeeId, direction: direction);
+      return (
+        status: outcome.status,
+        note: outcome.note,
+        confirmation: outcome.status == SyncStatus.synced ? punchConfirmation(body) : null,
+      );
     } catch (_) {
-      return (status: SyncStatus.pending, note: 'Could not reach the server');
+      return pending('Could not reach the server');
     }
   }
 

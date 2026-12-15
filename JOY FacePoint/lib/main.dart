@@ -11,6 +11,7 @@ import 'core/services/enrollment_service.dart';
 import 'core/services/native_biometric_bridge.dart';
 import 'core/services/terminal_controller.dart';
 import 'enrollment_screen.dart' show consentNotice;
+import 'ui/check_in_success_screen.dart';
 import 'ui/admin_pin_dialog.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
@@ -164,7 +165,12 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
             final action =
                 ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
             final location = widget.preview ? previewLocation : _ctrl.config.workLocationName;
-            void show(ScanResult result) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+            void show(ScanResult result) {
+              if (action == AttendanceAction.checkIn) {
+                Navigator.of(context).pushReplacementNamed('/check-in-success', arguments: result);
+                return;
+              }
+              Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
                   builder: (resultContext) => ResultScreen(
                     result: result,
                     location: location,
@@ -173,6 +179,8 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                         Navigator.of(resultContext).pushReplacementNamed('/live-face-detection', arguments: action),
                   ),
                 ));
+            }
+
             return VerificationSuccessScreen(
               action: action,
               organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
@@ -190,6 +198,17 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               },
             );
           },
+          '/check-in-success': (context) => CheckInSuccessScreen(
+                result: ModalRoute.of(context)!.settings.arguments as ScanResult? ??
+                    (widget.preview ? previewResult(AttendanceAction.checkIn) : null),
+                organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
+                location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+                terminal: widget.preview ? previewStaff.device : _ctrl.config.serialNumber,
+                preview: widget.preview,
+                onDone: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                onRetry: () => Navigator.of(context)
+                    .pushReplacementNamed('/live-face-detection', arguments: AttendanceAction.checkIn),
+              ),
           '/device-mode-selection': (context) => DeviceModeScreen(
                 onContinue: (mode) async {
                   await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);

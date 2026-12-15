@@ -68,9 +68,9 @@ void main() {
     await tapVisible(tester, find.text('Continue (preview)'));
     await tapVisible(tester, find.text('Continue (preview)'));
     await tapVisible(tester, find.text('Continue to Check-In'));
-    expect(find.text('Check-In Successful'), findsOneWidget);
-    expect(find.text('Preview only: nothing was recorded'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Check-In Successful!'), findsOneWidget);
+    expect(find.text('Preview: sample data. Nothing was recorded.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 11));
     await tester.pumpAndSettle();
     expect(find.text('Ready to Scan'), findsOneWidget);
   });
