@@ -20,12 +20,14 @@ final previewNow = DateTime(2026, 5, 1, 9, 2);
 const VerifiedPerson previewPerson =
     (name: 'Sample Asha', code: 'SAMPLE-101', shift: previewShift, earlier: null, remaining: Duration(seconds: 30));
 
-ScanResult previewResult(AttendanceAction action, {bool offline = false}) => ScanResult(
+final _previewLateAt = DateTime(2026, 5, 1, 9, 18);
+
+ScanResult previewResult(AttendanceAction action, {bool offline = false, bool late = false}) => ScanResult(
       action: action,
       status: offline ? SyncStatus.pending : SyncStatus.synced,
       message: 'Preview only: nothing was recorded',
       at: switch (action) {
-        AttendanceAction.checkIn => previewNow,
+        AttendanceAction.checkIn => late ? _previewLateAt : previewNow,
         AttendanceAction.checkOut => DateTime(2026, 5, 1, 18, 8),
         AttendanceAction.breakStart => DateTime(2026, 5, 1, 11),
         AttendanceAction.breakEnd => DateTime(2026, 5, 1, 11, 30),
@@ -33,8 +35,11 @@ ScanResult previewResult(AttendanceAction action, {bool offline = false}) => Sca
       confirmation: offline
           ? null
           : switch (action) {
-              AttendanceAction.checkIn => PunchConfirmation(
-                  reference: 'PREVIEW-0000', recordedAt: previewNow, status: 'PRESENT', lateMinutes: 0, shiftCode: 'SAMPLE'),
+              AttendanceAction.checkIn => late
+                  ? PunchConfirmation(
+                      reference: 'PREVIEW-0000', recordedAt: _previewLateAt, status: 'LATE', lateMinutes: 18, shiftCode: 'SAMPLE')
+                  : PunchConfirmation(
+                      reference: 'PREVIEW-0000', recordedAt: previewNow, status: 'PRESENT', lateMinutes: 0, shiftCode: 'SAMPLE'),
               AttendanceAction.checkOut => PunchConfirmation(
                   reference: 'PREVIEW-0000', recordedAt: DateTime(2026, 5, 1, 18, 8), status: 'PRESENT', workedMinutes: 546),
               AttendanceAction.breakStart => PunchConfirmation(

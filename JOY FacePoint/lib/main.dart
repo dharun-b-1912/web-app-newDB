@@ -165,12 +165,7 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
             final location = widget.preview ? previewLocation : _ctrl.config.workLocationName;
             void show(ScanResult result) {
-              final route = switch (action) {
-                AttendanceAction.checkIn => '/check-in-success',
-                AttendanceAction.checkOut => '/check-out-success',
-                AttendanceAction.breakStart => '/break-started',
-                AttendanceAction.breakEnd => '/break-ended',
-              };
+              final route = attendanceRoute(result);
               Navigator.of(context).pushReplacementNamed(route, arguments: result);
             }
 
@@ -191,16 +186,17 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               },
             );
           },
-          for (final (route, action) in const [
-            ('/check-in-success', AttendanceAction.checkIn),
-            ('/check-out-success', AttendanceAction.checkOut),
-            ('/break-started', AttendanceAction.breakStart),
-            ('/break-ended', AttendanceAction.breakEnd),
+          for (final (route, action, late) in const [
+            ('/check-in-success', AttendanceAction.checkIn, false),
+            ('/late-arrival', AttendanceAction.checkIn, true),
+            ('/check-out-success', AttendanceAction.checkOut, false),
+            ('/break-started', AttendanceAction.breakStart, false),
+            ('/break-ended', AttendanceAction.breakEnd, false),
           ])
             route: (context) => AttendanceSuccessScreen(
                   action: action,
                   result: ModalRoute.of(context)!.settings.arguments as ScanResult? ??
-                      (widget.preview ? previewResult(action) : null),
+                      (widget.preview ? previewResult(action, late: late) : null),
                   organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
                   location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
                   terminal: widget.preview ? previewStaff.device : _ctrl.config.serialNumber,

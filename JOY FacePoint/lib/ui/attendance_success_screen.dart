@@ -7,7 +7,16 @@ import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-/// Screens 21 to 24, routes `/check-in-success`, `/check-out-success`, `/break-started` and `/break-ended`.
+/// Where a recorded result is shown. Only the server's own late result leads to the late arrival screen.
+String attendanceRoute(ScanResult r) => switch (r.action) {
+      AttendanceAction.checkIn =>
+        r.status == SyncStatus.synced && (r.confirmation?.late ?? false) ? '/late-arrival' : '/check-in-success',
+      AttendanceAction.checkOut => '/check-out-success',
+      AttendanceAction.breakStart => '/break-started',
+      AttendanceAction.breakEnd => '/break-ended',
+    };
+
+/// Screens 21 to 25, routes `/check-in-success`, `/late-arrival`, `/check-out-success`, `/break-started` and `/break-ended`.
 ///
 /// Only a punch the server acknowledged is shown as successful; every other outcome says what it is.
 class AttendanceSuccessScreen extends StatefulWidget {
@@ -56,6 +65,9 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   bool get _break => _starting || _ending;
 
   /// Only the server can say the employee is working again.
+  /// A late check-in is still a recorded one; it only changes what is said about it.
+  bool get _late => _action == AttendanceAction.checkIn && (_confirmed?.late ?? false);
+
   bool get _backAtWork => _ending && _confirmed?.workState == 'WORKING';
 
   ({String title, String message, String time, String footer}) get _words => switch (_action) {
@@ -80,7 +92,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
         AttendanceAction.checkIn => (
             title: 'Check-In Successful!',
             message: 'Your attendance has been recorded successfully.',
-            time: 'CHECKED IN AT',
+            time: _late ? 'ACTUAL CHECK-IN' : 'CHECKED IN AT',
             footer: 'Your check-in is complete. You can continue with your scheduled work.',
           ),
       };
@@ -169,29 +181,33 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
         ],
       );
 
+  /// The late result, in the server's numbers. The shift start and any grace period are not in its answer.
+  Widget _lateArrival(PunchConfirmation c) {
+    final minutes = c.lateMinutes ?? 0;
+    return Semantics(
+      liveRegion: true,
+      child: _card(border: FacePointColors.warning, [
+        _statusLine(Icons.schedule, FacePointColors.warning, 'Late Arrival'),
+        const SizedBox(height: 4),
+        const Text('Your check-in was recorded as late under the applicable attendance policy.', style: _white),
+        if (minutes > 0) ...[
+          const SizedBox(height: 8),
+          Text('$minutes min',
+              style: const TextStyle(color: FacePointColors.warning, fontSize: 36, fontWeight: FontWeight.w800)),
+          Text('Recorded $minutes minutes after the scheduled start.', style: _muted),
+        ],
+        if (c.status == 'Half Day') const Text('Marked as Half Day by the attendance policy.', style: _white),
+      ]),
+    );
+  }
+
   /// The server's classification, in words. Nothing is worked out on the device.
   Widget _classification(PunchConfirmation c) {
-    final late = c.lateMinutes ?? 0;
-    final half = c.status == 'Half Day';
-    final (title, color, lines) = late > 0 || c.status == 'LATE'
-        ? (
-            'Late Arrival',
-            FacePointColors.warning,
-            [
-              'Your check-in has been recorded as late.',
-              if (late > 0) 'Recorded $late minutes after the scheduled start.',
-              if (half) 'Marked as Half Day by the attendance policy.',
-            ]
-          )
-        : half
-            ? ('Half Day', FacePointColors.warning, ['Marked as Half Day by the attendance policy.'])
-            : c.status == 'PRESENT' && c.lateMinutes == 0
-                ? ('On Time', FacePointColors.success, ["You're on time. Have a productive day!"])
-                : (
-                    c.status ?? 'Attendance status not returned by the server',
-                    FacePointColors.aiCyan,
-                    const <String>[]
-                  );
+    final (title, color, lines) = c.status == 'Half Day'
+        ? ('Half Day', FacePointColors.warning, ['Marked as Half Day by the attendance policy.'])
+        : c.status == 'PRESENT' && c.lateMinutes == 0
+            ? ('On Time', FacePointColors.success, ["You're on time. Have a productive day!"])
+            : (c.status ?? 'Attendance status not returned by the server', FacePointColors.aiCyan, const <String>[]);
     return _card(border: color, [
       Text(title, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w800)),
       for (final line in lines) Padding(padding: const EdgeInsets.only(top: 4), child: Text(line, style: _white)),
@@ -284,7 +300,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
       );
 
   List<Widget> _body(PunchConfirmation c) => switch (_action) {
-        AttendanceAction.checkIn => [_classification(c)],
+        AttendanceAction.checkIn => _late ? const [] : [_classification(c)],
         AttendanceAction.checkOut => [_departure(c)],
         AttendanceAction.breakStart => [_onBreak(c)],
         AttendanceAction.breakEnd => [
@@ -305,6 +321,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   List<Widget> _time(PunchConfirmation c) => [
         _heading(Icons.check, FacePointColors.success, _words.title, _words.message),
         if (_ending) _identity(),
+        if (_late) _lateArrival(c),
         Entrance(
           index: 1,
           child: _card([

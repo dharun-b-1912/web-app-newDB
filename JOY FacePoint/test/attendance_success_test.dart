@@ -305,6 +305,46 @@ void main() {
     expect(find.text('On Time'), findsNothing);
   });
 
+  testWidgets('a late check-in is a success, with the late result above the time and nothing invented',
+      (tester) async {
+    await show(tester, checkIn(outcome: 'LATE', late: 18));
+    for (final text in [
+      'Check-In Successful!',
+      'Your attendance has been recorded successfully.',
+      'Late Arrival',
+      'Your check-in was recorded as late under the applicable attendance policy.',
+      '18 min',
+      'Recorded 18 minutes after the scheduled start.',
+      'ACTUAL CHECK-IN',
+      "Time from this kiosk's clock",
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    for (final text in ['On Time', 'CHECKED IN AT', 'Scheduled start', 'Grace', 'Approved']) {
+      expect(find.textContaining(text), findsNothing, reason: text);
+    }
+    expect(tester.getTopLeft(find.text('Late Arrival')).dy, lessThan(tester.getTopLeft(find.text('ACTUAL CHECK-IN')).dy));
+  });
+
+  testWidgets('a late result without minutes shows no number', (tester) async {
+    await show(tester, checkIn(outcome: 'LATE', late: null));
+    expect(find.text('Late Arrival'), findsOneWidget);
+    expect(find.textContaining('min'), findsNothing);
+    expect(find.textContaining('Recorded'), findsNothing);
+  });
+
+  test('only a confirmed late check-in goes to the late arrival screen', () {
+    expect(attendanceRoute(checkIn(outcome: 'LATE', late: 18)), '/late-arrival');
+    expect(attendanceRoute(checkIn(outcome: 'Half Day', late: 40)), '/late-arrival');
+    expect(attendanceRoute(checkIn(outcome: 'PRESENT', late: 0)), '/check-in-success');
+    expect(attendanceRoute(checkIn(outcome: null, late: null)), '/check-in-success');
+    expect(attendanceRoute(checkIn(outcome: 'LATE', late: 18, confirmed: false)), '/check-in-success');
+    expect(attendanceRoute(checkIn(status: SyncStatus.pending, outcome: 'LATE', late: 18)), '/check-in-success');
+    expect(attendanceRoute(checkOut()), '/check-out-success');
+    expect(attendanceRoute(breakStart()), '/break-started');
+    expect(attendanceRoute(breakEnd()), '/break-ended');
+  });
+
   testWidgets('a half day and a missing status are never called on time', (tester) async {
     await show(tester, checkIn(outcome: 'Half Day', late: 40));
     expect(find.text('Marked as Half Day by the attendance policy.'), findsOneWidget);

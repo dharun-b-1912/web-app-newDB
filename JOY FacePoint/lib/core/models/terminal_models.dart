@@ -252,6 +252,9 @@ class PunchConfirmation {
   final bool? exceededLimit;
   final String? workState;
 
+  /// The server's own word for a late check-in: minutes after the shift start, or status LATE.
+  bool get late => (lateMinutes ?? 0) > 0 || status == 'LATE';
+
   const PunchConfirmation({
     required this.reference,
     required this.recordedAt,
