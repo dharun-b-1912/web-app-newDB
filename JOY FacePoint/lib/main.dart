@@ -24,6 +24,7 @@ import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
 import 'ui/face_mismatch_screen.dart';
+import 'ui/liveness_failed_screen.dart';
 import 'ui/identity_screen.dart';
 import 'ui/verification_success_screen.dart';
 import 'ui/kiosk_home_screen.dart';
@@ -137,6 +138,21 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 _ctrl.holdLiveness(evidence);
                 Navigator.of(context).pushReplacementNamed('/identity-verification-progress', arguments: action);
               },
+              onFailed: () => Navigator.of(context).pushReplacementNamed('/liveness-failed', arguments: action),
+              onCancel: () {
+                _ctrl.discardVerification();
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            );
+          },
+          '/liveness-failed': (context) {
+            final action =
+                ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
+            return LivenessFailedScreen(
+              action: action.label,
+              location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+              preview: widget.preview,
+              onRetry: () => Navigator.of(context).pushReplacementNamed('/liveness-challenge', arguments: action),
               onCancel: () {
                 _ctrl.discardVerification();
                 Navigator.of(context).popUntil((route) => route.isFirst);

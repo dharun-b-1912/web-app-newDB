@@ -11,11 +11,9 @@ import 'theme.dart';
 /// Shows no name, score or reason, and records nothing. A retry starts a fresh liveness scan,
 /// so the old one is never reused. shortcut: the terminal has no server attempt count or cooldown
 /// to show, so retries are not limited here; add them when the server provides them.
-class FaceMismatchScreen extends StatefulWidget {
+class FaceMismatchScreen extends StatelessWidget {
   final String action;
   final String location;
-
-  /// Only changes the footer note: nothing in the preview was compared.
   final bool preview;
   final VoidCallback onRetry;
   final VoidCallback onCancel;
@@ -30,10 +28,77 @@ class FaceMismatchScreen extends StatefulWidget {
   });
 
   @override
-  State<FaceMismatchScreen> createState() => _FaceMismatchScreenState();
+  Widget build(BuildContext context) => VerificationRecoveryScreen(
+    action: action,
+    location: location,
+    preview: preview,
+    onRetry: onRetry,
+    onCancel: onCancel,
+    title: 'Face Not Matched',
+    message: "We couldn't verify your identity. Please adjust your position and try again.",
+    statusLabel: 'Identity Verification Unsuccessful',
+    resultTitle: 'Not Matched',
+    resultLines: const ['No attendance was recorded.'],
+    previewNote: 'Preview: no face was compared.',
+    assistance: 'Please ask your factory supervisor for assistance.',
+    guidance: const [
+      (Icons.center_focus_strong, 'Face positioning', [
+        'Look directly at the camera.',
+        'Keep your face inside the scanning frame and fully visible.',
+        'Keep a comfortable distance and hold still.',
+        'If your face is partly covered, show as much of it as you comfortably can.',
+        'Make sure only you are in front of the camera.',
+      ]),
+      (Icons.wb_sunny_outlined, 'Lighting', [
+        'Face the light where possible.',
+        'Avoid strong light directly behind you.',
+        'Avoid deep shadows across your face.',
+        'Move to a better-lit spot if needed.',
+      ]),
+    ],
+  );
 }
 
-class _FaceMismatchScreenState extends State<FaceMismatchScreen> {
+/// The shared "it did not work, here is how to try again" screen of Screens 27 and 28.
+class VerificationRecoveryScreen extends StatefulWidget {
+  final String action;
+  final String location;
+
+  /// Only adds the preview note: nothing in the preview was checked.
+  final bool preview;
+  final VoidCallback onRetry;
+  final VoidCallback onCancel;
+  final String title;
+  final String message;
+  final String statusLabel;
+  final String resultTitle;
+  final List<String> resultLines;
+  final String previewNote;
+  final String assistance;
+  final List<(IconData, String, List<String>)> guidance;
+
+  const VerificationRecoveryScreen({
+    super.key,
+    required this.action,
+    required this.location,
+    required this.preview,
+    required this.onRetry,
+    required this.onCancel,
+    required this.title,
+    required this.message,
+    required this.statusLabel,
+    required this.resultTitle,
+    required this.resultLines,
+    required this.previewNote,
+    required this.assistance,
+    required this.guidance,
+  });
+
+  @override
+  State<VerificationRecoveryScreen> createState() => _VerificationRecoveryScreenState();
+}
+
+class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen> {
   static const _idleLimit = Duration(seconds: 45);
   static const _white = TextStyle(color: Colors.white, fontSize: 14);
   static const _muted = TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13);
@@ -109,21 +174,17 @@ class _FaceMismatchScreenState extends State<FaceMismatchScreen> {
       const SizedBox(height: 16),
       Semantics(
         liveRegion: true,
-        child: const Text(
-          'Face Not Matched',
+        child: Text(
+          widget.title,
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
         ),
       ),
       const SizedBox(height: 8),
-      const Text(
-        "We couldn't verify your identity. Please adjust your position and try again.",
-        textAlign: TextAlign.center,
-        style: _white,
-      ),
+      Text(widget.message, textAlign: TextAlign.center, style: _white),
       const SizedBox(height: 10),
-      const Text(
-        'Identity Verification Unsuccessful',
+      Text(
+        widget.statusLabel,
         textAlign: TextAlign.center,
         style: TextStyle(color: FacePointColors.warning, fontSize: 13, fontWeight: FontWeight.w600),
       ),
@@ -132,10 +193,10 @@ class _FaceMismatchScreenState extends State<FaceMismatchScreen> {
 
   List<Widget> _status() => [
     _card(border: FacePointColors.warning, [
-      _title(Icons.face_retouching_off, FacePointColors.warning, 'Not Matched'),
+      _title(Icons.face_retouching_off, FacePointColors.warning, widget.resultTitle),
       const SizedBox(height: 6),
-      const Text('No attendance was recorded.', style: _white),
-      if (widget.preview) const Text('Preview: no face was compared.', style: _muted),
+      for (final line in widget.resultLines) Text(line, style: _white),
+      if (widget.preview) Text(widget.previewNote, style: _muted),
     ]),
     _card([
       _title(Icons.refresh, FacePointColors.aiCyan, 'Retry Available'),
@@ -145,21 +206,8 @@ class _FaceMismatchScreenState extends State<FaceMismatchScreen> {
   ];
 
   List<Widget> _guidance() => [
-    _card([
-      _title(Icons.center_focus_strong, FacePointColors.aiCyan, 'Face positioning'),
-      _tip('Look directly at the camera.'),
-      _tip('Keep your face inside the scanning frame and fully visible.'),
-      _tip('Keep a comfortable distance and hold still.'),
-      _tip('If your face is partly covered, show as much of it as you comfortably can.'),
-      _tip('Make sure only you are in front of the camera.'),
-    ]),
-    _card([
-      _title(Icons.wb_sunny_outlined, FacePointColors.aiCyan, 'Lighting'),
-      _tip('Face the light where possible.'),
-      _tip('Avoid strong light directly behind you.'),
-      _tip('Avoid deep shadows across your face.'),
-      _tip('Move to a better-lit spot if needed.'),
-    ]),
+    for (final (icon, title, tips) in widget.guidance)
+      _card([_title(icon, FacePointColors.aiCyan, title), for (final tip in tips) _tip(tip)]),
   ];
 
   List<Widget> _actions() => [
@@ -170,7 +218,7 @@ class _FaceMismatchScreenState extends State<FaceMismatchScreen> {
     ),
     const SizedBox(height: 4),
     if (_help)
-      const SetupHelp('Please ask your factory supervisor for assistance.')
+      SetupHelp(widget.assistance)
     else
       OutlinedButton(
         onPressed: () => setState(() => _help = true),

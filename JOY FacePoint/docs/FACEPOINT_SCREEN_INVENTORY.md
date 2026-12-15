@@ -46,7 +46,8 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 23 | Break Started | approved as preview only: no service lets a kiosk record a break |
 | 24 | Break Ended | approved as preview only: no service lets a kiosk record a break |
 | 27 | Face Mismatch / Retry | approved; the match runs on the device, so there is no server attempt count, cooldown or lockout |
-| 28-29 | Results and refusals | built |
+| 28 | Liveness Failed | built, awaiting approval; the check is passive and on the device, so no server attempt count, cooldown, challenge or replay control |
+| 29 | Results and refusals | built |
 | 25 | Late Arrival Result | approved; shares screen 21; the server returns late minutes but no shift start, grace period or approval |
 | 26 | Early Departure Result | approved as preview only: the punch function returns no early-exit minutes, shift end, grace or approval |
 | 30-40 | Employee app and requests | not built; needs employee sign-in |

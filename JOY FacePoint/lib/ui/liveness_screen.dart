@@ -27,6 +27,9 @@ class LivenessScreen extends StatefulWidget {
   final void Function(LivenessEvidence evidence) onAccepted;
   final VoidCallback onCancel;
 
+  /// A real look at the face found no live presence: Screen 28 takes over, after the camera is released.
+  final VoidCallback onFailed;
+
   const LivenessScreen({
     super.key,
     required this.action,
@@ -37,6 +40,7 @@ class LivenessScreen extends StatefulWidget {
     required this.camera,
     required this.evaluate,
     required this.onAccepted,
+    required this.onFailed,
     required this.onCancel,
   });
 
@@ -143,7 +147,11 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
     switch (state) {
       case LivenessState.checking || LivenessState.noFace:
         _next = Timer(_gap, () => _shoot(camera));
-      case LivenessState.rejected || LivenessState.unavailable:
+      case LivenessState.rejected:
+        _idle?.cancel();
+        await _release();
+        if (mounted) widget.onFailed();
+      case LivenessState.unavailable:
         _release();
       case LivenessState.accepted:
         _idle?.cancel();
@@ -155,7 +163,6 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
   String? get _error =>
       _problem?.help ??
       switch (_state) {
-        LivenessState.rejected => 'Live presence could not be confirmed.',
         LivenessState.unavailable => 'Unable to start liveness verification.',
         _ => null,
       };
@@ -265,6 +272,8 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
     }
     final accepted = _state == LivenessState.accepted;
     if (accepted) return const Icon(Icons.check_circle, color: FacePointColors.aiCyan, size: 96);
+    // Rejected: the camera is released and Screen 28 is opening.
+    if (_state == LivenessState.rejected) return const CircularProgressIndicator();
     if (!widget.preview && !_open) return const CircularProgressIndicator();
     return Stack(
       alignment: Alignment.center,

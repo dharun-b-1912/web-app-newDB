@@ -40,6 +40,7 @@ Future<void> show(
   CameraStatus status = CameraStatus.ready,
   List<LivenessEvidence>? accepted,
   VoidCallback? onCancel,
+  VoidCallback? onFailed,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: facePointTheme(),
@@ -56,6 +57,7 @@ Future<void> show(
         accepted?.add(e);
         log.add('accepted');
       },
+      onFailed: onFailed ?? () => log.add('failed'),
       onCancel: onCancel ?? () {},
     ),
   ),
@@ -116,15 +118,12 @@ void main() {
     expect(accepted.single.embedding, [1.0, 0.0]);
   });
 
-  testWidgets('a rejected check says so and can be tried again', (tester) async {
+  testWidgets('a rejected check releases the camera and opens the failure screen once', (tester) async {
     final log = <String>[];
     await show(tester, log: log, eval: () => shot(score: 0.1));
     await run(tester);
-    expect(find.text('Live presence could not be confirmed.'), findsOneWidget);
-    expect(log, ['open', 'close']);
-    await tester.tap(find.text('Try Again'));
-    await tester.pump();
-    expect(log.last, 'open');
+    expect(log, ['open', 'close', 'failed']);
+    expect(find.text('Try Again'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -133,6 +132,7 @@ void main() {
     await show(tester, log: log, eval: () => shot(model: null));
     await run(tester, 3);
     expect(find.text('Unable to start liveness verification.'), findsOneWidget);
+    expect(log.contains('failed'), false);
     await tester.pumpWidget(const SizedBox());
     await show(tester, log: log, status: CameraStatus.denied);
     await run(tester, 3);
