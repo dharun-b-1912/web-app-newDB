@@ -11,12 +11,14 @@ import 'theme.dart';
 String attendanceRoute(ScanResult r) => switch (r.action) {
       AttendanceAction.checkIn =>
         r.status == SyncStatus.synced && (r.confirmation?.late ?? false) ? '/late-arrival' : '/check-in-success',
-      AttendanceAction.checkOut => '/check-out-success',
+      AttendanceAction.checkOut =>
+        r.status == SyncStatus.synced && (r.confirmation?.early ?? false) ? '/early-departure' : '/check-out-success',
       AttendanceAction.breakStart => '/break-started',
       AttendanceAction.breakEnd => '/break-ended',
     };
 
-/// Screens 21 to 25, routes `/check-in-success`, `/late-arrival`, `/check-out-success`, `/break-started` and `/break-ended`.
+/// Screens 21 to 26, routes `/check-in-success`, `/late-arrival`, `/check-out-success`, `/early-departure`,
+/// `/break-started` and `/break-ended`.
 ///
 /// Only a punch the server acknowledged is shown as successful; every other outcome says what it is.
 class AttendanceSuccessScreen extends StatefulWidget {
@@ -68,13 +70,15 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   /// A late check-in is still a recorded one; it only changes what is said about it.
   bool get _late => _action == AttendanceAction.checkIn && (_confirmed?.late ?? false);
 
+  bool get _early => _out && (_confirmed?.early ?? false);
+
   bool get _backAtWork => _ending && _confirmed?.workState == 'WORKING';
 
   ({String title, String message, String time, String footer}) get _words => switch (_action) {
         AttendanceAction.checkOut => (
             title: 'Check-Out Successful!',
             message: 'Your departure has been recorded successfully.',
-            time: 'CHECKED OUT AT',
+            time: _early ? 'ACTUAL CHECK-OUT' : 'CHECKED OUT AT',
             footer: 'Your check-out is complete.',
           ),
         AttendanceAction.breakStart => (
@@ -201,6 +205,23 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
     );
   }
 
+  /// The early result, in the server's number. The shift end, grace period and any approval are not in its answer.
+  Widget _earlyDeparture(PunchConfirmation c) {
+    final minutes = c.earlyExitMinutes!;
+    return Semantics(
+      liveRegion: true,
+      child: _card(border: FacePointColors.warning, [
+        _statusLine(Icons.schedule, FacePointColors.warning, 'Early Departure'),
+        const SizedBox(height: 4),
+        const Text('Your check-out was recorded before the scheduled shift end.', style: _white),
+        const SizedBox(height: 8),
+        Text('$minutes min',
+            style: const TextStyle(color: FacePointColors.warning, fontSize: 36, fontWeight: FontWeight.w800)),
+        Text('Recorded $minutes minutes before the scheduled end.', style: _muted),
+      ]),
+    );
+  }
+
   /// The server's classification, in words. Nothing is worked out on the device.
   Widget _classification(PunchConfirmation c) {
     final (title, color, lines) = c.status == 'Half Day'
@@ -322,6 +343,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
         _heading(Icons.check, FacePointColors.success, _words.title, _words.message),
         if (_ending) _identity(),
         if (_late) _lateArrival(c),
+        if (_early) _earlyDeparture(c),
         Entrance(
           index: 1,
           child: _card([

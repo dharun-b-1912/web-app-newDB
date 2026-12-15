@@ -49,6 +49,7 @@ ScanResult checkOut({
   SyncStatus? status = SyncStatus.synced,
   String? outcome = 'PRESENT',
   int? worked = 510,
+  int? early,
   bool confirmed = true,
 }) =>
     ScanResult(
@@ -60,7 +61,8 @@ ScanResult checkOut({
       code: 'EMP-7',
       shift: 'Night 10:00 PM - 06:00 AM',
       confirmation: confirmed
-          ? PunchConfirmation(reference: 'punch-456', recordedAt: at, status: outcome, workedMinutes: worked)
+          ? PunchConfirmation(
+              reference: 'punch-456', recordedAt: at, status: outcome, workedMinutes: worked, earlyExitMinutes: early)
           : null,
     );
 
@@ -331,6 +333,43 @@ void main() {
     expect(find.text('Late Arrival'), findsOneWidget);
     expect(find.textContaining('min'), findsNothing);
     expect(find.textContaining('Recorded'), findsNothing);
+  });
+
+  testWidgets('an early check-out is a success, with the early result above the time and nothing invented',
+      (tester) async {
+    await show(tester, checkOut(early: 48));
+    for (final text in [
+      'Check-Out Successful!',
+      'Your departure has been recorded successfully.',
+      'Early Departure',
+      'Your check-out was recorded before the scheduled shift end.',
+      '48 min',
+      'Recorded 48 minutes before the scheduled end.',
+      'ACTUAL CHECK-OUT',
+      "Time from this kiosk's clock",
+      'Departure Recorded',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    for (final text in ['CHECKED OUT AT', 'Approved', 'Pending', 'Rejected', 'Grace', 'Scheduled shift']) {
+      expect(find.textContaining(text), findsNothing, reason: text);
+    }
+    expect(tester.getTopLeft(find.text('Early Departure')).dy,
+        lessThan(tester.getTopLeft(find.text('ACTUAL CHECK-OUT')).dy));
+  });
+
+  testWidgets('a check-out with no early minutes is the ordinary one', (tester) async {
+    await show(tester, checkOut(early: 0));
+    expect(find.text('Early Departure'), findsNothing);
+    expect(find.text('CHECKED OUT AT'), findsOneWidget);
+  });
+
+  test('only a confirmed early check-out goes to the early departure screen', () {
+    expect(attendanceRoute(checkOut(early: 48)), '/early-departure');
+    expect(attendanceRoute(checkOut(early: 0)), '/check-out-success');
+    expect(attendanceRoute(checkOut(early: null)), '/check-out-success');
+    expect(attendanceRoute(checkOut(early: 48, confirmed: false)), '/check-out-success');
+    expect(attendanceRoute(checkOut(early: 48, status: SyncStatus.pending)), '/check-out-success');
   });
 
   test('only a confirmed late check-in goes to the late arrival screen', () {

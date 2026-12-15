@@ -252,6 +252,12 @@ class PunchConfirmation {
   final bool? exceededLimit;
   final String? workState;
 
+  /// Departures only: minutes before the shift end, as the existing `attendance_daily.early_exit_minutes` holds them.
+  /// `biometric-punch-ingestion` does not return it yet, so only the preview fills this in.
+  final int? earlyExitMinutes;
+
+  bool get early => (earlyExitMinutes ?? 0) > 0;
+
   /// The server's own word for a late check-in: minutes after the shift start, or status LATE.
   bool get late => (lateMinutes ?? 0) > 0 || status == 'LATE';
 
@@ -267,6 +273,7 @@ class PunchConfirmation {
     this.durationMinutes,
     this.exceededLimit,
     this.workState,
+    this.earlyExitMinutes,
   });
 }
 

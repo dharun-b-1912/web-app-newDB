@@ -186,17 +186,19 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               },
             );
           },
-          for (final (route, action, late) in const [
+          // [flagged]: the preview sample is the late or early variant of the result.
+          for (final (route, action, flagged) in const [
             ('/check-in-success', AttendanceAction.checkIn, false),
             ('/late-arrival', AttendanceAction.checkIn, true),
             ('/check-out-success', AttendanceAction.checkOut, false),
+            ('/early-departure', AttendanceAction.checkOut, true),
             ('/break-started', AttendanceAction.breakStart, false),
             ('/break-ended', AttendanceAction.breakEnd, false),
           ])
             route: (context) => AttendanceSuccessScreen(
                   action: action,
                   result: ModalRoute.of(context)!.settings.arguments as ScanResult? ??
-                      (widget.preview ? previewResult(action, late: late) : null),
+                      (widget.preview ? previewResult(action, late: flagged && action == AttendanceAction.checkIn, early: flagged && action == AttendanceAction.checkOut) : null),
                   organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
                   location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
                   terminal: widget.preview ? previewStaff.device : _ctrl.config.serialNumber,

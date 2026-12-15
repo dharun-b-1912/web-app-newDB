@@ -85,6 +85,7 @@ void main() {
       ('/break-started', 'Break Started'),
       ('/break-ended', 'Break Ended'),
       ('/late-arrival', 'Late Arrival'),
+      ('/early-departure', 'Early Departure'),
     ]) {
       tester.state<NavigatorState>(find.byType(Navigator).first).pushNamed(route);
       await tester.pumpAndSettle();
