@@ -77,6 +77,15 @@ class VerificationRecoveryScreen extends StatefulWidget {
   final String assistance;
   final List<(IconData, String, List<String>)> guidance;
 
+  /// What the retry card says.
+  final String retryLine;
+
+  /// Failures the person cannot fix by moving are red; ones they can are amber.
+  final Color accent;
+
+  /// Opens the app's own Android settings. When it is given, coming back from them tries again.
+  final VoidCallback? onSettings;
+
   const VerificationRecoveryScreen({
     super.key,
     required this.action,
@@ -92,13 +101,16 @@ class VerificationRecoveryScreen extends StatefulWidget {
     required this.previewNote,
     required this.assistance,
     required this.guidance,
+    this.retryLine = 'Please adjust your position and try again.',
+    this.accent = FacePointColors.warning,
+    this.onSettings,
   });
 
   @override
   State<VerificationRecoveryScreen> createState() => _VerificationRecoveryScreenState();
 }
 
-class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen> {
+class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen> with WidgetsBindingObserver {
   static const _idleLimit = Duration(seconds: 45);
   static const _white = TextStyle(color: Colors.white, fontSize: 14);
   static const _muted = TextStyle(color: FacePointColors.darkSecondaryText, fontSize: 13);
@@ -106,18 +118,32 @@ class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen>
   late final Timer _timer;
   bool _retrying = false;
   bool _help = false;
+  bool _inSettings = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _timer = Timer(_idleLimit, widget.onCancel);
+  }
+
+  // Back from Settings: the camera is tried again, which asks Android; nothing is assumed granted.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _inSettings) {
+      _inSettings = false;
+      _retry();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer.cancel();
     super.dispose();
   }
+
+  Color get _accentText => widget.accent == FacePointColors.error ? FacePointColors.errorOnDark : widget.accent;
 
   void _retry() {
     if (_retrying) return;
@@ -167,9 +193,9 @@ class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen>
         alignment: Alignment.center,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(color: FacePointColors.warning, width: 2),
+          border: Border.all(color: widget.accent, width: 2),
         ),
-        child: const FaceMark(size: 52, color: FacePointColors.warning),
+        child: FaceMark(size: 52, color: widget.accent),
       ),
       const SizedBox(height: 16),
       Semantics(
@@ -186,14 +212,14 @@ class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen>
       Text(
         widget.statusLabel,
         textAlign: TextAlign.center,
-        style: TextStyle(color: FacePointColors.warning, fontSize: 13, fontWeight: FontWeight.w600),
+        style: TextStyle(color: _accentText, fontSize: 13, fontWeight: FontWeight.w600),
       ),
     ],
   );
 
   List<Widget> _status() => [
-    _card(border: FacePointColors.warning, [
-      _title(Icons.face_retouching_off, FacePointColors.warning, widget.resultTitle),
+    _card(border: widget.accent, [
+      _title(Icons.face_retouching_off, _accentText, widget.resultTitle),
       const SizedBox(height: 6),
       for (final line in widget.resultLines) Text(line, style: _white),
       if (widget.preview) Text(widget.previewNote, style: _muted),
@@ -201,7 +227,7 @@ class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen>
     _card([
       _title(Icons.refresh, FacePointColors.aiCyan, 'Retry Available'),
       const SizedBox(height: 6),
-      const Text('Please adjust your position and try again.', style: _white),
+      Text(widget.retryLine, style: _white),
     ]),
   ];
 
@@ -217,6 +243,16 @@ class _VerificationRecoveryScreenState extends State<VerificationRecoveryScreen>
       label: const Text('Try Again'),
     ),
     const SizedBox(height: 4),
+    if (widget.onSettings != null)
+      OutlinedButton.icon(
+        onPressed: () {
+          _inSettings = true;
+          widget.onSettings!();
+        },
+        icon: const Icon(Icons.settings),
+        style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+        label: const Text('Camera Settings'),
+      ),
     if (_help)
       SetupHelp(widget.assistance)
     else

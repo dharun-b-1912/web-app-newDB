@@ -101,6 +101,15 @@ class NativeBiometricBridge {
     }
   }
 
+  /// Opens this app's own page in Android Settings. False when the device does not allow it (for example in kiosk lock).
+  static Future<bool> openAppSettings() async {
+    try {
+      return await _kioskChannel.invokeMethod<bool>('openAppSettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> isInLockTaskMode() async {
     try {
       final locked = await _kioskChannel.invokeMethod<bool>('isInLockTaskMode');

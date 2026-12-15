@@ -36,6 +36,9 @@ abstract final class FacePointColors {
   static const success = primaryGreen;
   static const warning = Color(0xFFF59E0B);
   static const error = Color(0xFFDC2626);
+
+  /// Red text on the dark kiosk background; [error] itself is too dark for small text there.
+  static const errorOnDark = Color(0xFFFF8A8A);
   static const information = Color(0xFF0866E8);
   static const scanning = aiCyan;
   static const disabled = lightMutedText;

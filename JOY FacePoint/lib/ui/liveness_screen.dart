@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/services/camera_check.dart';
 import '../core/services/liveness_check.dart';
+import 'camera_error_screen.dart';
 import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
@@ -30,6 +31,9 @@ class LivenessScreen extends StatefulWidget {
   /// A real look at the face found no live presence: Screen 28 takes over, after the camera is released.
   final VoidCallback onFailed;
 
+  /// The camera could not start or broke: Screen 29 takes over, after the camera is released.
+  final void Function(CameraErrorKind kind) onProblem;
+
   const LivenessScreen({
     super.key,
     required this.action,
@@ -41,6 +45,7 @@ class LivenessScreen extends StatefulWidget {
     required this.evaluate,
     required this.onAccepted,
     required this.onFailed,
+    required this.onProblem,
     required this.onCancel,
   });
 
@@ -126,7 +131,12 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
       _open = status == CameraStatus.ready;
       _problem = _open ? null : status;
     });
-    if (_open) _next = Timer(_gap, () => _shoot(camera));
+    if (_open) {
+      _next = Timer(_gap, () => _shoot(camera));
+    } else {
+      await _release();
+      if (mounted) widget.onProblem(cameraErrorKind(status));
+    }
   }
 
   /// One photo at a time; the next is taken only after this one was judged.
@@ -138,8 +148,10 @@ class _LivenessScreenState extends State<LivenessScreen> with WidgetsBindingObse
       shot = await widget.evaluate(photo);
     } catch (_) {
       if (!mounted || _camera != camera) return;
-      _release();
-      return setState(() => _problem = CameraStatus.failed);
+      await _release();
+      if (!mounted) return;
+      setState(() => _problem = CameraStatus.failed);
+      return widget.onProblem(CameraErrorKind.startFailed);
     }
     if (!mounted || _camera != camera) return;
     final state = _check.add(shot);

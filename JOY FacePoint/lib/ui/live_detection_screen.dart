@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/services/camera_check.dart';
 import '../core/services/face_position.dart';
+import 'camera_error_screen.dart';
 import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
@@ -22,6 +23,9 @@ class LiveDetectionScreen extends StatefulWidget {
 
   /// Called once, after the camera has been released.
   final VoidCallback onReady;
+
+  /// The camera or detector could not start: Screen 29 takes over, after the camera is released.
+  final void Function(CameraErrorKind kind) onProblem;
   final VoidCallback onCancel;
 
   const LiveDetectionScreen({
@@ -32,6 +36,7 @@ class LiveDetectionScreen extends StatefulWidget {
     required this.camera,
     required this.detect,
     required this.onReady,
+    required this.onProblem,
     required this.onCancel,
   });
 
@@ -125,6 +130,10 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
       _open = status == CameraStatus.ready;
       _problem = _open ? null : status;
     });
+    if (!_open) {
+      await _release();
+      if (mounted) widget.onProblem(cameraErrorKind(status));
+    }
   }
 
   /// One frame at a time; the rest are dropped.
@@ -143,9 +152,10 @@ class _LiveDetectionScreenState extends State<LiveDetectionScreen> with WidgetsB
     } catch (_) {
       if (!mounted || _camera != camera) return;
       if (++_failures >= _detectorTries) {
-        _release();
+        await _release();
+        if (!mounted) return;
         setState(() => _detectorFailed = true);
-        return;
+        return widget.onProblem(CameraErrorKind.detector);
       }
     }
     await Future<void>.delayed(_frameGap);

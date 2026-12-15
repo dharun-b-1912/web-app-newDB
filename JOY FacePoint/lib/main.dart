@@ -23,6 +23,7 @@ import 'ui/enrollment_review_screen.dart';
 import 'ui/enrollment_success_screen.dart';
 import 'ui/face_capture_screen.dart';
 import 'ui/factory_setup_screen.dart';
+import 'ui/camera_error_screen.dart';
 import 'ui/face_mismatch_screen.dart';
 import 'ui/liveness_failed_screen.dart';
 import 'ui/identity_screen.dart';
@@ -120,6 +121,8 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               camera: DeviceFaceCamera.new,
               detect: NativeBiometricBridge.detectFaces,
               onReady: () => Navigator.of(context).pushReplacementNamed('/liveness-challenge', arguments: action),
+              onProblem: (kind) => Navigator.of(context)
+                  .pushReplacementNamed('/camera-error', arguments: (action: action, from: '/live-face-detection', kind: kind)),
               onCancel: () => Navigator.of(context).popUntil((route) => route.isFirst),
             );
           },
@@ -139,6 +142,26 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 Navigator.of(context).pushReplacementNamed('/identity-verification-progress', arguments: action);
               },
               onFailed: () => Navigator.of(context).pushReplacementNamed('/liveness-failed', arguments: action),
+              onProblem: (kind) => Navigator.of(context)
+                  .pushReplacementNamed('/camera-error', arguments: (action: action, from: '/liveness-challenge', kind: kind)),
+              onCancel: () {
+                _ctrl.discardVerification();
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            );
+          },
+          '/camera-error': (context) {
+            final args =
+                ModalRoute.of(context)!.settings.arguments as ({AttendanceAction action, String from, CameraErrorKind kind})?;
+            final action = args?.action ?? AttendanceAction.checkIn;
+            final from = args?.from ?? '/live-face-detection';
+            return CameraErrorScreen(
+              action: action.label,
+              location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+              preview: widget.preview,
+              kind: args?.kind ?? CameraErrorKind.permission,
+              onRetry: () => Navigator.of(context).pushReplacementNamed(from, arguments: action),
+              onSettings: NativeBiometricBridge.openAppSettings,
               onCancel: () {
                 _ctrl.discardVerification();
                 Navigator.of(context).popUntil((route) => route.isFirst);

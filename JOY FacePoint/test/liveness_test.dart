@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/core/services/camera_check.dart';
 import 'package:joy_facepoint/core/services/liveness_check.dart';
+import 'package:joy_facepoint/ui/camera_error_screen.dart';
 import 'package:joy_facepoint/ui/liveness_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
@@ -41,6 +42,7 @@ Future<void> show(
   List<LivenessEvidence>? accepted,
   VoidCallback? onCancel,
   VoidCallback? onFailed,
+  void Function(CameraErrorKind)? onProblem,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: facePointTheme(),
@@ -57,6 +59,7 @@ Future<void> show(
         accepted?.add(e);
         log.add('accepted');
       },
+      onProblem: onProblem ?? (kind) => log.add('problem:${kind.name}'),
       onFailed: onFailed ?? () => log.add('failed'),
       onCancel: onCancel ?? () {},
     ),
@@ -134,8 +137,10 @@ void main() {
     expect(find.text('Unable to start liveness verification.'), findsOneWidget);
     expect(log.contains('failed'), false);
     await tester.pumpWidget(const SizedBox());
+    log.clear();
     await show(tester, log: log, status: CameraStatus.denied);
     await run(tester, 3);
+    expect(log, contains('problem:permission'));
     expect(find.textContaining('Camera access is required'), findsOneWidget);
     expect(log.contains('accepted'), false);
     await tester.pumpWidget(const SizedBox());

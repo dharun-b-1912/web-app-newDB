@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/core/services/camera_check.dart';
 import 'package:joy_facepoint/core/services/face_position.dart';
+import 'package:joy_facepoint/ui/camera_error_screen.dart';
 import 'package:joy_facepoint/ui/live_detection_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
@@ -50,6 +51,7 @@ LiveDetectionScreen screen(
   List<String>? log,
   VoidCallback? onReady,
   VoidCallback? onCancel,
+  void Function(CameraErrorKind)? onProblem,
 }) {
   final events = log ?? [];
   return LiveDetectionScreen(
@@ -62,6 +64,7 @@ LiveDetectionScreen screen(
     },
     detect: detect ?? (_) async => frame([face()]),
     onReady: onReady ?? () => events.add('ready'),
+    onProblem: onProblem ?? (kind) => events.add('problem:${kind.name}'),
     onCancel: onCancel ?? () {},
   );
 }
@@ -131,10 +134,19 @@ void main() {
     await tester.pump();
     await feed(tester, cameras, 3);
     expect(find.text('Face detection could not be started.'), findsOneWidget);
-    expect(log, ['open', 'close']);
+    expect(log, ['open', 'close', 'problem:detector']);
     await tester.tap(find.text('Retry'));
     await tester.pump();
     expect(log.last, 'open');
+  });
+
+  testWidgets('a camera problem hands over to the camera error screen, and a detector fault does too', (tester) async {
+    final log = <String>[];
+    await tester.pumpWidget(app(screen([], status: CameraStatus.noFront, log: log)));
+    await tester.pump();
+    await tester.pump();
+    expect(log, contains('problem:unavailable'));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a camera problem is explained', (tester) async {

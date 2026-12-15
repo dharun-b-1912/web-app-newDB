@@ -37,6 +37,7 @@ void main() {
       ('dark description', FacePointColors.darkSecondaryText, FacePointColors.darkCard),
       ('cyan on dark', FacePointColors.aiCyan, FacePointColors.darkBackground),
       ('lime on dark', FacePointColors.electricLime, FacePointColors.darkCard),
+      ('error text on dark', FacePointColors.errorOnDark, FacePointColors.darkSurface),
     ]) {
       expect(contrast(fg, bg), greaterThanOrEqualTo(4.5), reason: name);
     }

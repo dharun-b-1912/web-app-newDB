@@ -2,6 +2,9 @@ package com.joypeoplehr.joy_facepoint
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.StatFs
@@ -128,6 +131,16 @@ class MainActivity : FlutterActivity() {
                             } else {
                                 stopLockTask()
                             }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "openAppSettings" -> {
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                            )
                             result.success(true)
                         } catch (e: Exception) {
                             result.success(false)
