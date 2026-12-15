@@ -41,7 +41,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 | 19 | Identity Verification | approved; on-device match against the terminal roster, not verified by the server |
 | 20 | Verification Success | approved; punches only on the button, attendance status not available to the kiosk |
 | 18 | Liveness challenge | not built; the model is passive, no challenge exists |
-| 21 | Check-In Success | built, awaiting approval; success only on server acknowledgement, time is the kiosk clock |
+| 21 | Check-In Success | approved; success only on server acknowledgement, time is the kiosk clock |
 | 22-24, 27-29 | Results and refusals | built; breaks are preview only |
 | 25-26 | Late arrival, early departure | not built; needs the server's attendance rules |
 | 30-40 | Employee app and requests | not built; needs employee sign-in |
