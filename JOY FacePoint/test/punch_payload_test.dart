@@ -29,6 +29,25 @@ void main() {
     expect(syncOutcome(201, body, 'e1', direction: 'OUT').status, SyncStatus.synced);
   });
 
+  test('a check-out the server counted as a check-in is not shown as a check-out', () {
+    final body = {
+      'status': 'SUCCESS',
+      'employee_id': 'e1',
+      'daily_outcome': {'status': 'LATE', 'lateMinutes': 0},
+    };
+    expect(syncOutcome(201, body, 'e1', direction: 'OUT').status, SyncStatus.flagged);
+    expect(syncOutcome(201, body, 'e1', direction: 'IN').status, SyncStatus.synced);
+  });
+
+  test('reads the worked minutes of a departure', () {
+    final got = punchConfirmation({
+      'punch_id': 'p',
+      'punch_time': '2026-12-14T12:30:00Z',
+      'daily_outcome': {'status': 'PRESENT', 'totalWorkMinutes': 510},
+    })!;
+    expect(got.workedMinutes, 510);
+  });
+
   test('reads the confirmation the server returns', () {
     final got = punchConfirmation({
       'punch_id': 'punch-9',

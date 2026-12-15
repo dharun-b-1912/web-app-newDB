@@ -239,12 +239,16 @@ class PunchConfirmation {
   final int? lateMinutes;
   final String? shiftCode;
 
+  /// Departures only: minutes from check-in to check-out, before break deductions.
+  final int? workedMinutes;
+
   const PunchConfirmation({
     required this.reference,
     required this.recordedAt,
     this.status,
     this.lateMinutes,
     this.shiftCode,
+    this.workedMinutes,
   });
 }
 

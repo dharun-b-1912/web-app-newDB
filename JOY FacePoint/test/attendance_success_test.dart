@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joy_facepoint/core/models/terminal_models.dart';
-import 'package:joy_facepoint/ui/check_in_success_screen.dart';
+import 'package:joy_facepoint/ui/attendance_success_screen.dart';
 import 'package:joy_facepoint/ui/theme.dart';
 
 final at = DateTime(2026, 12, 14, 9, 42);
@@ -35,7 +35,7 @@ Future<void> show(
     tester.pumpWidget(MaterialApp(
       theme: facePointTheme(),
       builder: (context, c) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: c!),
-      home: CheckInSuccessScreen(
+      home: AttendanceSuccessScreen(
         result: result,
         organization: 'Org One',
         location: 'Plant A',
@@ -45,7 +45,72 @@ Future<void> show(
       ),
     ));
 
+ScanResult checkOut({
+  SyncStatus? status = SyncStatus.synced,
+  String? outcome = 'PRESENT',
+  int? worked = 510,
+  bool confirmed = true,
+}) =>
+    ScanResult(
+      action: AttendanceAction.checkOut,
+      status: status,
+      message: 'Accepted by the server',
+      at: at,
+      name: 'Asha R',
+      code: 'EMP-7',
+      shift: 'Night 10:00 PM - 06:00 AM',
+      confirmation: confirmed
+          ? PunchConfirmation(reference: 'punch-456', recordedAt: at, status: outcome, workedMinutes: worked)
+          : null,
+    );
+
 void main() {
+  testWidgets('a confirmed check-out shows the recorded time, shift and day summary', (tester) async {
+    await show(tester, checkOut());
+    for (final text in [
+      'Check-Out Successful!',
+      'Your departure has been recorded successfully.',
+      'CHECKED OUT AT',
+      clockText(at),
+      dateText(at),
+      'Departure Recorded',
+      'Attendance for the day: PRESENT',
+      '8 h 30 min, before break deductions',
+      'Asha R',
+      'Checked Out',
+      'Night 10:00 PM - 06:00 AM',
+      'punch-456',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    // The server classifies neither, so the kiosk does not either.
+    expect(find.textContaining('Early'), findsNothing);
+    expect(find.textContaining('On-Time'), findsNothing);
+    expect(find.text('On Time'), findsNothing);
+  });
+
+  testWidgets('a check-out without a day summary is still recorded, with nothing invented', (tester) async {
+    await show(tester, checkOut(outcome: null, worked: null));
+    expect(find.text('Check-Out Successful!'), findsOneWidget);
+    expect(find.text("The server did not return the day's attendance."), findsOneWidget);
+    expect(find.textContaining('before break deductions'), findsNothing);
+  });
+
+  testWidgets('an unconfirmed check-out is never successful', (tester) async {
+    for (final (result, title) in [
+      (checkOut(confirmed: false), "We couldn't retrieve your attendance confirmation."),
+      (checkOut(status: SyncStatus.pending, confirmed: false), 'Check-out not confirmed yet'),
+      (checkOut(status: SyncStatus.flagged, confirmed: false), 'Check-out needs HR review'),
+      (checkOut(status: null, confirmed: false), 'Your check-out could not be completed.'),
+    ]) {
+      await show(tester, result);
+      expect(find.text(title), findsOneWidget, reason: title);
+      expect(find.text('Check-Out Successful!'), findsNothing, reason: title);
+      expect(find.text('CHECKED OUT AT'), findsNothing, reason: title);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('a confirmed check-in shows the recorded time, person, shift and reference', (tester) async {
     await show(tester, checkIn());
     for (final text in [
@@ -166,7 +231,7 @@ void main() {
           builder: (context, c) => MediaQuery(
               data: MediaQuery.of(context).copyWith(disableAnimations: true, textScaler: TextScaler.linear(scale)),
               child: c!),
-          home: CheckInSuccessScreen(
+          home: AttendanceSuccessScreen(
             result: checkIn(outcome: 'LATE', late: 12),
             organization: 'Org One',
             location: 'Plant A',

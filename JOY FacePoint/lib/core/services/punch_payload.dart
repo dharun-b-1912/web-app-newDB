@@ -17,10 +17,14 @@ String? punchDirection(AttendanceAction action) => switch (action) {
       final linked = body['employee_id'];
       if (linked == null) return (status: SyncStatus.flagged, note: 'Stored, but not linked to an employee');
       if (linked != employeeId) return (status: SyncStatus.flagged, note: 'Stored against a different employee');
-      // After 1 PM the server closes an open day even for an IN punch; only a check-out has work minutes.
+      // The server picks the direction itself: after 1 PM an IN punch closes an open day (it then has
+      // work minutes), and an OUT punch with no check-in that day opens one (it then has late minutes).
       final outcome = body['daily_outcome'];
       if (direction == 'IN' && outcome is Map && outcome.containsKey('totalWorkMinutes')) {
         return (status: SyncStatus.flagged, note: 'Recorded, but the server counted it as a check-out. Ask HR to check.');
+      }
+      if (direction == 'OUT' && outcome is Map && outcome.containsKey('lateMinutes')) {
+        return (status: SyncStatus.flagged, note: 'Recorded, but the server counted it as a check-in. Ask HR to check.');
       }
       return (status: SyncStatus.synced, note: 'Accepted by the server');
     }
@@ -41,5 +45,6 @@ PunchConfirmation? punchConfirmation(Map<String, dynamic> body) {
     status: daily['status'] as String?,
     lateMinutes: (daily['lateMinutes'] as num?)?.toInt(),
     shiftCode: daily['shiftCode'] as String?,
+    workedMinutes: (daily['totalWorkMinutes'] as num?)?.toInt(),
   );
 }

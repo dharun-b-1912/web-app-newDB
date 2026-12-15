@@ -11,7 +11,7 @@ import 'core/services/enrollment_service.dart';
 import 'core/services/native_biometric_bridge.dart';
 import 'core/services/terminal_controller.dart';
 import 'enrollment_screen.dart' show consentNotice;
-import 'ui/check_in_success_screen.dart';
+import 'ui/attendance_success_screen.dart';
 import 'ui/admin_pin_dialog.dart';
 import 'ui/device_mode_screen.dart';
 import 'ui/device_registration_screen.dart';
@@ -166,8 +166,13 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
                 ModalRoute.of(context)!.settings.arguments as AttendanceAction? ?? AttendanceAction.checkIn;
             final location = widget.preview ? previewLocation : _ctrl.config.workLocationName;
             void show(ScanResult result) {
-              if (action == AttendanceAction.checkIn) {
-                Navigator.of(context).pushReplacementNamed('/check-in-success', arguments: result);
+              final route = switch (action) {
+                AttendanceAction.checkIn => '/check-in-success',
+                AttendanceAction.checkOut => '/check-out-success',
+                _ => null,
+              };
+              if (route != null) {
+                Navigator.of(context).pushReplacementNamed(route, arguments: result);
                 return;
               }
               Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
@@ -198,17 +203,21 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               },
             );
           },
-          '/check-in-success': (context) => CheckInSuccessScreen(
-                result: ModalRoute.of(context)!.settings.arguments as ScanResult? ??
-                    (widget.preview ? previewResult(AttendanceAction.checkIn) : null),
-                organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
-                location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
-                terminal: widget.preview ? previewStaff.device : _ctrl.config.serialNumber,
-                preview: widget.preview,
-                onDone: () => Navigator.of(context).popUntil((route) => route.isFirst),
-                onRetry: () => Navigator.of(context)
-                    .pushReplacementNamed('/live-face-detection', arguments: AttendanceAction.checkIn),
-              ),
+          for (final (route, action) in const [
+            ('/check-in-success', AttendanceAction.checkIn),
+            ('/check-out-success', AttendanceAction.checkOut),
+          ])
+            route: (context) => AttendanceSuccessScreen(
+                  action: action,
+                  result: ModalRoute.of(context)!.settings.arguments as ScanResult? ??
+                      (widget.preview ? previewResult(action) : null),
+                  organization: widget.preview ? previewOrganization : _ctrl.config.organizationName,
+                  location: widget.preview ? previewLocation : _ctrl.config.workLocationName,
+                  terminal: widget.preview ? previewStaff.device : _ctrl.config.serialNumber,
+                  preview: widget.preview,
+                  onDone: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  onRetry: () => Navigator.of(context).pushReplacementNamed('/live-face-detection', arguments: action),
+                ),
           '/device-mode-selection': (context) => DeviceModeScreen(
                 onContinue: (mode) async {
                   await Navigator.of(context).pushNamed('/device-registration', arguments: mode.value);

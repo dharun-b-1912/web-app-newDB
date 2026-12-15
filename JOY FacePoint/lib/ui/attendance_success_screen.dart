@@ -7,12 +7,15 @@ import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-/// Screen 21, route `/check-in-success`.
+/// Screens 21 and 22, routes `/check-in-success` and `/check-out-success`.
 ///
 /// Only a punch the server acknowledged is shown as successful; every other outcome says what it is.
-class CheckInSuccessScreen extends StatefulWidget {
-  /// Null when the screen was reached without a check-in.
+class AttendanceSuccessScreen extends StatefulWidget {
+  /// Null when the screen was reached without a punch.
   final ScanResult? result;
+
+  /// Which confirmation was asked for, used when there is no [result].
+  final AttendanceAction action;
   final String organization;
   final String location;
   final String terminal;
@@ -21,7 +24,7 @@ class CheckInSuccessScreen extends StatefulWidget {
   final VoidCallback onDone;
   final VoidCallback onRetry;
 
-  const CheckInSuccessScreen({
+  const AttendanceSuccessScreen({
     super.key,
     required this.result,
     required this.organization,
@@ -29,21 +32,25 @@ class CheckInSuccessScreen extends StatefulWidget {
     required this.terminal,
     required this.onDone,
     required this.onRetry,
+    this.action = AttendanceAction.checkIn,
     this.preview = false,
     this.confirmFor = const Duration(seconds: 10),
   });
 
   @override
-  State<CheckInSuccessScreen> createState() => _CheckInSuccessScreenState();
+  State<AttendanceSuccessScreen> createState() => _AttendanceSuccessScreenState();
 }
 
-class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with WidgetsBindingObserver {
+class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with WidgetsBindingObserver {
   /// How long an unconfirmed outcome stays before an abandoned kiosk goes back to idle.
   static const _idleLimit = Duration(seconds: 45);
 
   Timer? _timer;
   late int _left;
   bool _finished = false;
+
+  bool get _out => (widget.result?.action ?? widget.action) == AttendanceAction.checkOut;
+  String get _punch => _out ? 'check-out' : 'check-in';
 
   PunchConfirmation? get _confirmed =>
       widget.result?.status == SyncStatus.synced ? widget.result!.confirmation : null;
@@ -158,9 +165,34 @@ class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with Widget
     ]);
   }
 
+  /// The server classifies no departure as early or on time, so neither does the kiosk.
+  Widget _departure(PunchConfirmation c) {
+    final status = c.status;
+    final color = status == 'Half Day' || status == 'Absent' ? FacePointColors.warning : FacePointColors.cyan;
+    final worked = c.workedMinutes;
+    return _card(border: color, [
+      Text('Departure Recorded', style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 4),
+      Text(status == null ? "The server did not return the day's attendance." : 'Attendance for the day: $status',
+          style: _white),
+      if (worked != null) ...[
+        const SizedBox(height: 8),
+        const Text('Check-in to check-out', style: _muted),
+        Text('${worked ~/ 60} h ${worked % 60} min, before break deductions', style: _white),
+      ],
+      const SizedBox(height: 8),
+      const Text('This is not a final payroll result.', style: _muted),
+    ]);
+  }
+
   List<Widget> _time(PunchConfirmation c) => [
-        _heading(Icons.check, FacePointColors.success, 'Check-In Successful!',
-            'Your attendance has been recorded successfully.'),
+        _heading(
+            Icons.check,
+            FacePointColors.success,
+            _out ? 'Check-Out Successful!' : 'Check-In Successful!',
+            _out
+                ? 'Your departure has been recorded successfully.'
+                : 'Your attendance has been recorded successfully.'),
         Entrance(
           index: 1,
           child: _card([
@@ -168,7 +200,7 @@ class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with Widget
               width: double.infinity,
               child: Column(
                 children: [
-                  Text('CHECKED IN AT', style: _muted.copyWith(letterSpacing: 2)),
+                  Text(_out ? 'CHECKED OUT AT' : 'CHECKED IN AT', style: _muted.copyWith(letterSpacing: 2)),
                   FittedBox(
                     child: Text(clockText(c.recordedAt),
                         style: _white.copyWith(fontSize: 52, fontWeight: FontWeight.w800)),
@@ -180,7 +212,7 @@ class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with Widget
             ),
           ]),
         ),
-        _classification(c),
+        _out ? _departure(c) : _classification(c),
       ];
 
   List<Widget> _details(PunchConfirmation c) {
@@ -202,6 +234,7 @@ class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with Widget
                   children: [
                     Text(r.name, style: _white.copyWith(fontSize: 19, fontWeight: FontWeight.w700)),
                     Text(r.code, style: _muted),
+                    if (_out) Text('Checked Out', style: _muted.copyWith(color: FacePointColors.success)),
                   ],
                 ),
               ),
@@ -221,8 +254,10 @@ class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with Widget
         ]),
       ),
       const SizedBox(height: 12),
-      const Text('Your check-in is complete. You can continue with your scheduled work.',
-          textAlign: TextAlign.center, style: _muted),
+      Text(
+          _out ? 'Your check-out is complete.' : 'Your check-in is complete. You can continue with your scheduled work.',
+          textAlign: TextAlign.center,
+          style: _muted),
     ];
   }
 
@@ -246,11 +281,11 @@ class _CheckInSuccessScreenState extends State<CheckInSuccessScreen> with Widget
       SyncStatus.pending => (
           Icons.cloud_off,
           FacePointColors.blue,
-          'Check-in not confirmed yet',
+          '${_out ? 'Check-out' : 'Check-in'} not confirmed yet',
           '${r.message}. It is saved on this kiosk and will be sent automatically. Do not scan again.'
         ),
-      SyncStatus.flagged => (Icons.flag, FacePointColors.warning, 'Check-in needs HR review', r.message),
-      null => (Icons.close, FacePointColors.error, 'Your check-in could not be completed.', r.message),
+      SyncStatus.flagged => (Icons.flag, FacePointColors.warning, '${_out ? 'Check-out' : 'Check-in'} needs HR review', r.message),
+      null => (Icons.close, FacePointColors.error, 'Your $_punch could not be completed.', r.message),
     };
     return Column(
       children: [

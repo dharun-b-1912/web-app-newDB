@@ -74,4 +74,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ready to Scan'), findsOneWidget);
   });
+
+  testWidgets('each attendance result route opens its own confirmation', (tester) async {
+    still(tester);
+    await tester.pumpWidget(const JoyFacePointApp(preview: true));
+    await tester.pumpAndSettle();
+    for (final (route, title) in [
+      ('/check-in-success', 'Check-In Successful!'),
+      ('/check-out-success', 'Check-Out Successful!'),
+    ]) {
+      tester.state<NavigatorState>(find.byType(Navigator).first).pushNamed(route);
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget, reason: route);
+      await tapVisible(tester, find.text('Done'));
+    }
+  });
 }
