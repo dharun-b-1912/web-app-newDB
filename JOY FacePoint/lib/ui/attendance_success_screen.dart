@@ -7,7 +7,7 @@ import 'brand.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-/// Screens 21 and 22, routes `/check-in-success` and `/check-out-success`.
+/// Screens 21 to 23, routes `/check-in-success`, `/check-out-success` and `/break-started`.
 ///
 /// Only a punch the server acknowledged is shown as successful; every other outcome says what it is.
 class AttendanceSuccessScreen extends StatefulWidget {
@@ -49,8 +49,30 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
   late int _left;
   bool _finished = false;
 
-  bool get _out => (widget.result?.action ?? widget.action) == AttendanceAction.checkOut;
-  String get _punch => _out ? 'check-out' : 'check-in';
+  AttendanceAction get _action => widget.result?.action ?? widget.action;
+  bool get _out => _action == AttendanceAction.checkOut;
+  bool get _break => _action == AttendanceAction.breakStart;
+
+  ({String title, String message, String time, String footer}) get _words => switch (_action) {
+        AttendanceAction.checkOut => (
+            title: 'Check-Out Successful!',
+            message: 'Your departure has been recorded successfully.',
+            time: 'CHECKED OUT AT',
+            footer: 'Your check-out is complete.',
+          ),
+        AttendanceAction.breakStart => (
+            title: 'Break Started',
+            message: 'Your break has been successfully recorded.',
+            time: 'BREAK START TIME',
+            footer: 'Your break stays active after this screen closes.',
+          ),
+        _ => (
+            title: 'Check-In Successful!',
+            message: 'Your attendance has been recorded successfully.',
+            time: 'CHECKED IN AT',
+            footer: 'Your check-in is complete. You can continue with your scheduled work.',
+          ),
+      };
 
   PunchConfirmation? get _confirmed =>
       widget.result?.status == SyncStatus.synced ? widget.result!.confirmation : null;
@@ -185,14 +207,22 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
     ]);
   }
 
+  Widget _onBreak(PunchConfirmation c) => _card(border: FacePointColors.success, [
+        const Row(
+          children: [
+            Icon(Icons.coffee, color: FacePointColors.success),
+            SizedBox(width: 8),
+            Text('On Break',
+                style: TextStyle(color: FacePointColors.success, fontSize: 18, fontWeight: FontWeight.w800)),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text('Your break is currently active.', style: _white),
+        if (c.breakType != null) Text('Break type: ${c.breakType}', style: _white),
+      ]);
+
   List<Widget> _time(PunchConfirmation c) => [
-        _heading(
-            Icons.check,
-            FacePointColors.success,
-            _out ? 'Check-Out Successful!' : 'Check-In Successful!',
-            _out
-                ? 'Your departure has been recorded successfully.'
-                : 'Your attendance has been recorded successfully.'),
+        _heading(Icons.check, FacePointColors.success, _words.title, _words.message),
         Entrance(
           index: 1,
           child: _card([
@@ -200,19 +230,20 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
               width: double.infinity,
               child: Column(
                 children: [
-                  Text(_out ? 'CHECKED OUT AT' : 'CHECKED IN AT', style: _muted.copyWith(letterSpacing: 2)),
+                  Text(_words.time, style: _muted.copyWith(letterSpacing: 2)),
                   FittedBox(
                     child: Text(clockText(c.recordedAt),
                         style: _white.copyWith(fontSize: 52, fontWeight: FontWeight.w800)),
                   ),
                   Text(dateText(c.recordedAt), style: _white.copyWith(fontSize: 16)),
-                  const Text('Time from this kiosk\'s clock', style: _muted),
+                  // A punch keeps the kiosk's time; a break service would stamp its own.
+                  if (!_break) const Text('Time from this kiosk\'s clock', style: _muted),
                 ],
               ),
             ),
           ]),
         ),
-        _out ? _departure(c) : _classification(c),
+        _break ? _onBreak(c) : (_out ? _departure(c) : _classification(c)),
       ];
 
   List<Widget> _details(PunchConfirmation c) {
@@ -234,7 +265,8 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
                   children: [
                     Text(r.name, style: _white.copyWith(fontSize: 19, fontWeight: FontWeight.w700)),
                     Text(r.code, style: _muted),
-                    if (_out) Text('Checked Out', style: _muted.copyWith(color: FacePointColors.success)),
+                    if (_out || _break)
+                      Text(_out ? 'Checked Out' : 'On Break', style: _muted.copyWith(color: FacePointColors.success)),
                   ],
                 ),
               ),
@@ -254,10 +286,7 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
         ]),
       ),
       const SizedBox(height: 12),
-      Text(
-          _out ? 'Your check-out is complete.' : 'Your check-in is complete. You can continue with your scheduled work.',
-          textAlign: TextAlign.center,
-          style: _muted),
+      Text(_words.footer, textAlign: TextAlign.center, style: _muted),
     ];
   }
 
@@ -277,6 +306,13 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
           "We couldn't retrieve your attendance confirmation.",
           'Ask your administrator to check before trying again.'
         ),
+      // Breaks have no server route, so nothing will send them later.
+      SyncStatus.pending when _break => (
+          Icons.cloud_off,
+          FacePointColors.blue,
+          'Break not confirmed',
+          '${r.message}. It is only saved on this kiosk.'
+        ),
       // The queue resends by itself, so scanning again would only make a second punch.
       SyncStatus.pending => (
           Icons.cloud_off,
@@ -284,8 +320,18 @@ class _AttendanceSuccessScreenState extends State<AttendanceSuccessScreen> with 
           '${_out ? 'Check-out' : 'Check-in'} not confirmed yet',
           '${r.message}. It is saved on this kiosk and will be sent automatically. Do not scan again.'
         ),
-      SyncStatus.flagged => (Icons.flag, FacePointColors.warning, '${_out ? 'Check-out' : 'Check-in'} needs HR review', r.message),
-      null => (Icons.close, FacePointColors.error, 'Your $_punch could not be completed.', r.message),
+      SyncStatus.flagged => (
+          Icons.flag,
+          FacePointColors.warning,
+          '${_break ? 'Break' : (_out ? 'Check-out' : 'Check-in')} needs HR review',
+          r.message
+        ),
+      null => (
+          Icons.close,
+          FacePointColors.error,
+          _break ? 'Your break could not be started.' : 'Your ${_out ? 'check-out' : 'check-in'} could not be completed.',
+          r.message
+        ),
     };
     return Column(
       children: [

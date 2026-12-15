@@ -242,6 +242,9 @@ class PunchConfirmation {
   /// Departures only: minutes from check-in to check-out, before break deductions.
   final int? workedMinutes;
 
+  /// Breaks only: the category the server stored. No kiosk service returns one yet.
+  final String? breakType;
+
   const PunchConfirmation({
     required this.reference,
     required this.recordedAt,
@@ -249,6 +252,7 @@ class PunchConfirmation {
     this.lateMinutes,
     this.shiftCode,
     this.workedMinutes,
+    this.breakType,
   });
 }
 

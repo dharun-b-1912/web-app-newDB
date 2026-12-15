@@ -37,12 +37,14 @@ ScanResult previewResult(AttendanceAction action, {bool offline = false}) => Sca
                   reference: 'PREVIEW-0000', recordedAt: previewNow, status: 'PRESENT', lateMinutes: 0, shiftCode: 'SAMPLE'),
               AttendanceAction.checkOut => PunchConfirmation(
                   reference: 'PREVIEW-0000', recordedAt: DateTime(2026, 5, 1, 18, 8), status: 'PRESENT', workedMinutes: 546),
+              AttendanceAction.breakStart => PunchConfirmation(
+                  reference: 'PREVIEW-0000', recordedAt: DateTime(2026, 5, 1, 11), breakType: 'Lunch'),
               _ => null,
             },
       name: 'Ramesh Kumar',
       code: 'EMP10234',
       department: 'Production - Line A',
-      shift: action == AttendanceAction.checkIn || action == AttendanceAction.checkOut ? previewShift : '',
+      shift: action == AttendanceAction.breakEnd ? '' : previewShift,
       extra: switch (action) {
         AttendanceAction.checkIn => const [],
         AttendanceAction.checkOut => const [('Total work', '09 hrs 06 mins')],

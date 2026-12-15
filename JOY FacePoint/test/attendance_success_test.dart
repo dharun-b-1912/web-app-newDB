@@ -64,7 +64,63 @@ ScanResult checkOut({
           : null,
     );
 
+ScanResult breakStart({SyncStatus? status = SyncStatus.synced, String? type = 'Lunch', bool confirmed = true}) =>
+    ScanResult(
+      action: AttendanceAction.breakStart,
+      status: status,
+      message: 'Server does not support breaks',
+      at: at,
+      name: 'Asha R',
+      code: 'EMP-7',
+      shift: 'General 09:00 AM - 06:00 PM',
+      confirmation: confirmed ? PunchConfirmation(reference: 'break-1', recordedAt: at, breakType: type) : null,
+    );
+
 void main() {
+  testWidgets('a confirmed break shows its start, type and active status, with no countdown', (tester) async {
+    await show(tester, breakStart());
+    for (final text in [
+      'Break Started',
+      'Your break has been successfully recorded.',
+      'BREAK START TIME',
+      clockText(at),
+      dateText(at),
+      'Your break is currently active.',
+      'Break type: Lunch',
+      'Asha R',
+      'General 09:00 AM - 06:00 PM',
+      'break-1',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.text('On Break'), findsNWidgets(2));
+    expect(find.textContaining('remaining'), findsNothing);
+    expect(find.textContaining('kiosk\'s clock'), findsNothing);
+    expect(find.textContaining('End Break'), findsNothing);
+  });
+
+  testWidgets('a break without a type shows no invented one', (tester) async {
+    await show(tester, breakStart(type: null));
+    expect(find.text('Break Started'), findsOneWidget);
+    expect(find.textContaining('Break type'), findsNothing);
+  });
+
+  testWidgets('an unconfirmed break is never shown as active, nor promised to sync', (tester) async {
+    for (final (result, title) in [
+      (breakStart(confirmed: false), "We couldn't retrieve your attendance confirmation."),
+      (breakStart(status: SyncStatus.pending, confirmed: false), 'Break not confirmed'),
+      (breakStart(status: SyncStatus.flagged, confirmed: false), 'Break needs HR review'),
+      (breakStart(status: null, confirmed: false), 'Your break could not be started.'),
+    ]) {
+      await show(tester, result);
+      expect(find.text(title), findsOneWidget, reason: title);
+      expect(find.text('Break Started'), findsNothing, reason: title);
+      expect(find.text('On Break'), findsNothing, reason: title);
+      expect(find.textContaining('sent automatically'), findsNothing, reason: title);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('a confirmed check-out shows the recorded time, shift and day summary', (tester) async {
     await show(tester, checkOut());
     for (final text in [

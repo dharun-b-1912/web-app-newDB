@@ -169,6 +169,7 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
               final route = switch (action) {
                 AttendanceAction.checkIn => '/check-in-success',
                 AttendanceAction.checkOut => '/check-out-success',
+                AttendanceAction.breakStart => '/break-started',
                 _ => null,
               };
               if (route != null) {
@@ -206,6 +207,7 @@ class _JoyFacePointAppState extends State<JoyFacePointApp> {
           for (final (route, action) in const [
             ('/check-in-success', AttendanceAction.checkIn),
             ('/check-out-success', AttendanceAction.checkOut),
+            ('/break-started', AttendanceAction.breakStart),
           ])
             route: (context) => AttendanceSuccessScreen(
                   action: action,

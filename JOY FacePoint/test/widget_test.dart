@@ -82,6 +82,7 @@ void main() {
     for (final (route, title) in [
       ('/check-in-success', 'Check-In Successful!'),
       ('/check-out-success', 'Check-Out Successful!'),
+      ('/break-started', 'Break Started'),
     ]) {
       tester.state<NavigatorState>(find.byType(Navigator).first).pushNamed(route);
       await tester.pumpAndSettle();
