@@ -28,7 +28,7 @@ void main() {
     expect(find.text('Terminal key'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Smart Factory Attendance'), findsOneWidget);
+    expect(find.bySemanticsLabel('JOY FacePoint. AI face attendance and access'), findsOneWidget);
     await tapVisible(tester, find.byTooltip('Settings'));
     expect(find.text('Terminal tools'), findsOneWidget);
   });

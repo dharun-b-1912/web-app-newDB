@@ -1,9 +1,21 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
 
-import 'brand.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import 'motion.dart';
 import 'theme.dart';
-import 'welcome_hero.dart';
+
+// Colours taken from the welcome artwork, which is light unlike the rest of the app.
+const _navy = Color(0xFF0B1F4D);
+const _green = Color(0xFF12802F);
+const _paper = Color(0xFFF2FBF8);
+
+// assets/welcome.webp: size, and the rows where its logo starts, is centred and ends.
+const _artWidth = 940.0, _artHeight = 1672.0, _logoTop = 440.0, _logoMiddle = 765.0, _logoBottom = 1100.0;
+
+/// Height the controls need under the logo.
+const _controlsHeight = 300.0;
 
 /// What the app actually knows about this device's registration.
 enum DeviceStatus {
@@ -63,159 +75,175 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     }
   }
 
-  static const _features = [
-    (Icons.face_outlined, 'Face Recognition', 'Fast employee identification'),
-    (Icons.shield_outlined, 'Liveness Verification', 'Anti-spoof security checks'),
-    (Icons.wifi_off, 'Offline Attendance', 'Capture events during network outages'),
-    (Icons.sync, 'Automatic Synchronization', 'Sync when connectivity returns'),
-  ];
-
   @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final twoColumns = size.width >= 700 && size.width > size.height;
-
-    final top = [
-      _step(0, 550, _header(), scaleFrom: 0.94),
-      const SizedBox(height: 14),
-      _step(100, 450, _StatusCard(status: widget.status)),
-      const SizedBox(height: 18),
-      _step(150, 500, _heroTitle()),
-      const SizedBox(height: 8),
-      _step(200, 650, const Center(child: WelcomeHero(height: 190)), scaleFrom: 0.9),
-    ];
-    final bottom = [
-      for (var i = 0; i < _features.length; i++) _step(300 + i * 80, 400, _FeatureRow(_features[i])),
-      const SizedBox(height: 10),
-      _step(620, 450, _actions()),
-      const SizedBox(height: 14),
-      _step(750, 350, _footer(), offsetY: 0),
-    ];
-
-    return Scaffold(
-      backgroundColor: FacePointColors.navy,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          const Entrance(
-            duration: Duration(milliseconds: 400),
-            offsetY: 0,
-            child: FactoryBackdrop(lamps: false, child: SizedBox.expand()),
-          ),
-          SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: twoColumns ? 1040 : 480),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(18),
-                  child: twoColumns
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: Column(children: top)),
-                            const SizedBox(width: 32),
-                            Expanded(child: Column(children: bottom)),
-                          ],
-                        )
-                      : Column(children: [...top, const SizedBox(height: 14), ...bottom]),
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark,
+        child: Scaffold(
+          backgroundColor: _paper,
+          body: LayoutBuilder(
+            builder: (context, box) => Stack(
+              children: [
+                box.maxWidth >= 700 && box.maxWidth > box.maxHeight ? _wide(box) : _tall(box),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: IconButton(
+                        onPressed: widget.onSettings,
+                        tooltip: 'Settings',
+                        style: IconButton.styleFrom(backgroundColor: Colors.white, minimumSize: const Size(48, 48)),
+                        icon: const Icon(Icons.settings_outlined, color: _navy),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _step(int delayMs, int durationMs, Widget child, {double scaleFrom = 1, double offsetY = 16}) => Entrance(
-        delay: Duration(milliseconds: delayMs),
-        duration: Duration(milliseconds: durationMs),
-        scaleFrom: scaleFrom,
-        offsetY: offsetY,
-        child: child,
-      );
-
-  Widget _header() => Row(
-        children: [
-          const FaceMark(size: 42, color: FacePointColors.cyan),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('JOY FacePoint', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Colors.white)),
-                Text('Factory Attendance Terminal', style: TextStyle(fontSize: 13, color: FacePointColors.supporting)),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: widget.onSettings,
-            tooltip: 'Settings',
-            style: IconButton.styleFrom(backgroundColor: Colors.white12),
-            icon: const Icon(Icons.settings_outlined, color: Colors.white),
-          ),
-        ],
-      );
-
-  Widget _heroTitle() => const Column(
-        children: [
-          Text('Smart Factory Attendance',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Colors.white)),
-          SizedBox(height: 6),
-          Text('Secure face verification. Seamless workforce attendance.',
-              textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: FacePointColors.supporting)),
-        ],
-      );
-
-  Widget _actions() {
-    final ready = widget.status != DeviceStatus.checking;
-    return Column(
-      children: [
-        if (!widget.online)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 10),
-            child: Text(
-              'Offline. Setup needs a network connection.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: FacePointColors.warning, fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-          ),
-        PressScale(
-          child: FilledButton(
-            onPressed: ready ? () => _run(widget.onStartSetup) : null,
-            style: FilledButton.styleFrom(disabledBackgroundColor: Colors.white12),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(child: Text('Start Device Setup', textAlign: TextAlign.center)),
-                SizedBox(width: 10),
-                Icon(Icons.arrow_forward),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        TextButton(
-          onPressed: ready ? () => _run(widget.onVerifyDevice) : null,
-          style: TextButton.styleFrom(foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
-          child: const Text('Already registered? Verify Device', textAlign: TextAlign.center),
+      );
+
+  Widget _art(Alignment alignment) => Image.asset(
+        'assets/welcome.webp',
+        fit: BoxFit.cover,
+        alignment: alignment,
+        semanticLabel: 'JOY FacePoint. AI face attendance and access',
+      );
+
+  /// Phones and portrait tablets: the artwork fills the screen, controls go under its logo.
+  Widget _tall(BoxConstraints box) {
+    final scale = math.max(box.maxWidth / _artWidth, box.maxHeight / _artHeight);
+    // On squat screens, crop the empty top of the artwork so the controls still fit.
+    final spare = _artHeight * scale - box.maxHeight;
+    final crop = math.max(
+        0.0, [_logoBottom * scale + _controlsHeight - box.maxHeight, _logoTop * scale, spare].reduce(math.min));
+    return SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: box.maxHeight),
+        child: Stack(
+          children: [
+            Positioned(top: 0, left: 0, right: 0, height: box.maxHeight,
+                child: _art(Alignment(0, spare <= 0 ? -1 : crop / spare * 2 - 1))),
+            Padding(
+              padding: EdgeInsets.only(top: _logoBottom * scale - crop),
+              child: SafeArea(top: false, child: Center(child: _controls())),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Landscape: the logo on the left half, controls on the right.
+  Widget _wide(BoxConstraints box) {
+    final width = box.maxWidth / 2;
+    final scale = math.max(width / _artWidth, box.maxHeight / _artHeight);
+    final spare = _artHeight * scale - box.maxHeight;
+    final dy = spare <= 0 ? 0.0 : ((_logoMiddle * scale - box.maxHeight / 2) / spare).clamp(0.0, 1.0);
+    return Row(
+      children: [
+        SizedBox(width: width, height: box.maxHeight, child: _art(Alignment(0, dy * 2 - 1))),
+        Expanded(
+          child: SafeArea(child: Center(child: SingleChildScrollView(child: _controls()))),
         ),
       ],
     );
   }
 
-  Widget _footer() => Column(
-        children: [
-          const Text('Powered by JOY PeopleHR', style: TextStyle(fontSize: 12, color: FacePointColors.supporting)),
-          Text(
-            ['JOY Corporate Solutions', if (widget.version.isNotEmpty) 'Version ${widget.version}'].join(' · '),
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 11, color: Colors.white54),
-          ),
-          if (widget.preview)
-            const Text('Preview: sample data', style: TextStyle(fontSize: 11, color: FacePointColors.warning)),
-        ],
+  Widget _step(int delayMs, Widget child) => Entrance(
+        delay: Duration(milliseconds: delayMs),
+        duration: const Duration(milliseconds: 450),
+        offsetY: 16,
+        child: child,
+      );
+
+  Widget _controls() {
+    final ready = widget.status != DeviceStatus.checking;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _step(100, _StatusCard(status: widget.status)),
+            const SizedBox(height: 10),
+            if (!widget.online)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: Text(
+                  'Offline. Setup needs a network connection.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF8A4B00), fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+              ),
+            _step(
+              200,
+              PressScale(
+                child: FilledButton(
+                  onPressed: ready ? () => _run(widget.onStartSetup) : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _green,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: const Color(0xFFD5E5DC),
+                    disabledForegroundColor: const Color(0xFF51665A),
+                    minimumSize: const Size.fromHeight(56),
+                    shape: const StadiumBorder(),
+                    elevation: 3,
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(child: Text('Start Device Setup', textAlign: TextAlign.center)),
+                      SizedBox(width: 10),
+                      Icon(Icons.arrow_forward),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            _step(
+              280,
+              OutlinedButton(
+                onPressed: ready ? () => _run(widget.onVerifyDevice) : null,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _navy,
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: _green),
+                  minimumSize: const Size.fromHeight(50),
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text('Already registered? Verify Device', textAlign: TextAlign.center),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _step(360, _footer()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _footer() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(color: const Color(0xCCFFFFFF), borderRadius: BorderRadius.circular(12)),
+        child: Column(
+          children: [
+            const Text('Powered by JOY PeopleHR',
+                style: TextStyle(fontSize: 12, color: _navy, fontWeight: FontWeight.w600)),
+            Text(
+              ['JOY Corporate Solutions', if (widget.version.isNotEmpty) 'Version ${widget.version}'].join(' · '),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 11, color: _navy),
+            ),
+            if (widget.preview)
+              const Text('Preview: sample data',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF8A4B00), fontWeight: FontWeight.w700)),
+          ],
+        ),
       );
 }
 
@@ -229,7 +257,7 @@ class _StatusCard extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0x99102C4C),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: status.color.withValues(alpha: 0.6)),
         ),
@@ -237,56 +265,21 @@ class _StatusCard extends StatelessWidget {
           liveRegion: true,
           child: Row(
             children: [
-              Icon(status.icon, color: status.color),
+              // Darkened so the bright status colours stay visible on white.
+              Icon(status.icon, color: Color.lerp(status.color, Colors.black, 0.35)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(status.label,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                    Text(status.detail, style: const TextStyle(color: FacePointColors.supporting, fontSize: 12)),
+                        style: const TextStyle(color: _navy, fontWeight: FontWeight.w700, fontSize: 14)),
+                    Text(status.detail, style: const TextStyle(color: Color(0xFF4A5B78), fontSize: 12)),
                   ],
                 ),
               ),
             ],
           ),
-        ),
-      );
-}
-
-class _FeatureRow extends StatelessWidget {
-  final (IconData, String, String) feature;
-  const _FeatureRow(this.feature);
-
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: const Color(0x80102C4C),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white12),
-        ),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: const Color(0x3316C7E8),
-              child: Icon(feature.$1, size: 20, color: FacePointColors.cyan),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(feature.$2,
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                  Text(feature.$3, style: const TextStyle(color: FacePointColors.supporting, fontSize: 12)),
-                ],
-              ),
-            ),
-          ],
         ),
       );
 }

@@ -20,7 +20,7 @@ Built one at a time, each approved before the next. All share `lib/ui/theme.dart
 
 | # | Screen | State |
 |---|--------|-------|
-| 01 | Welcome | approved |
+| 01 | Welcome | approved; then redrawn around the supplied artwork (assets/welcome.webp), light theme, awaiting approval |
 | 02 | Choose Setup Mode | approved |
 | 03 | Device Registration | approved; terminal key only (no organization code, device name or QR on the server) |
 | 04 | QR Registration Scanner | approved; server code check pending, nothing is accepted |

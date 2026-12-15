@@ -34,20 +34,39 @@ Future<void> tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  testWidgets('shows brand, hero, four features and footer', (tester) async {
+  testWidgets('shows the welcome artwork, status, actions and footer', (tester) async {
     await tester.pumpWidget(app(welcome()));
+    final art = tester.widget<Image>(find.byType(Image));
+    expect((art.image as AssetImage).assetName, 'assets/welcome.webp');
+    expect(art.semanticLabel, 'JOY FacePoint. AI face attendance and access');
     for (final text in [
-      'JOY FacePoint',
-      'Factory Attendance Terminal',
-      'Smart Factory Attendance',
-      'Face Recognition',
-      'Liveness Verification',
-      'Offline Attendance',
-      'Automatic Synchronization',
+      'Device not registered',
+      'Start Device Setup',
+      'Already registered? Verify Device',
       'Powered by JOY PeopleHR',
       'JOY Corporate Solutions · Version 9.9.9',
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
+    }
+  });
+
+  // 320x568 is left out: there the controls scroll, which the last test covers.
+  testWidgets('controls fit on screen, below the logo, on phones and tablets', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    for (final size in const [Size(360, 740), Size(393, 852), Size(768, 1024), Size(800, 907), Size(800, 1280)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(app(welcome()));
+      // The artwork is 940x1672; its logo starts near y=460 and its tagline ends near y=1075.
+      final art = tester.getRect(find.byType(Image));
+      final alignment = tester.widget<Image>(find.byType(Image)).alignment as Alignment;
+      final scale = [art.width / 940, art.height / 1672].reduce((a, b) => a > b ? a : b);
+      final cropped = (1672 * scale - art.height) * (alignment.y + 1) / 2;
+      double onScreen(double y) => art.top + y * scale - cropped;
+      expect(onScreen(460), greaterThanOrEqualTo(0), reason: '$size');
+      expect(tester.getTopLeft(find.text('Device not registered')).dy, greaterThan(onScreen(1075)), reason: '$size');
+      expect(tester.getBottomLeft(find.text('Powered by JOY PeopleHR')).dy, lessThan(size.height), reason: '$size');
+      await tester.pumpWidget(const SizedBox());
     }
   });
 
