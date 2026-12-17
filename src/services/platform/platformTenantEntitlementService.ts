@@ -116,6 +116,14 @@ export const PLATFORM_FEATURE_DEFINITIONS: Omit<TenantFeatureCapability, 'isEnab
 
   // 4. AI & Communication
   {
+    key: 'sms_gateway',
+    name: 'Airtel IQ SMS Attendance Gateway (DLT)',
+    category: 'AI & Communication',
+    description: 'Dispatches DLT-verified Airtel IQ SMS check-in and check-out receipts on biometric punches.',
+    minPlanTier: 'Enterprise',
+    isAddon: true,
+  },
+  {
     key: 'whatsapp_bot',
     name: 'WhatsApp Business 2-Way Automation Bot',
     category: 'AI & Communication',
