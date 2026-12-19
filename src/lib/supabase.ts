@@ -314,22 +314,11 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   },
 });
 
-export const supabaseServiceKey =
-  meta.env?.VITE_SUPABASE_SERVICE_ROLE_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzaWFqZW1ycWFrZm5nYXNlaGhpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODQxNDEwOSwiZXhwIjoyMTAzOTkwMTA5fQ.D6xZ3REU8mTG9DmSufj8DnAH6qSyMvbukqyf5z9lvxc';
-
-/** Admin client that bypasses RLS for enterprise core tables */
-export const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
-    storageKey: 'sb-admin-none',
-  },
-  global: {
-    fetch: resilientSupabaseFetch,
-  },
-});
+/**
+ * Security: Never expose or bundle Supabase service_role keys in browser code.
+ * All browser queries run through the authenticated anon client (`supabase`) under RLS.
+ */
+export const supabaseAdmin: typeof supabase | null = null;
 
 /**
  * Table accessor shortcut.
@@ -491,22 +480,12 @@ export const ensureSupabaseSession = async (preferredContext?: 'platform' | 'ten
       let envDevEmail = '';
       let envDevPass = '';
       if (isLocalhost) {
-        if (isPlatformMode) {
-          envDevEmail = 'superadmin@joypeoplehr.com';
-          envDevPass = 'joypeoplehr';
-        } else {
-          envDevEmail = meta.env?.VITE_DEV_AUTH_EMAIL || 'marimuthu@joycorporatesolutions.com';
-          envDevPass = meta.env?.VITE_DEV_AUTH_PASSWORD || 'joypeoplehr';
-        }
+        envDevEmail = meta.env?.VITE_DEV_AUTH_EMAIL || '';
+        envDevPass = meta.env?.VITE_DEV_AUTH_PASSWORD || '';
       }
 
-      const authEmail = (isPlatformMode && targetEmail && targetEmail !== 'superadmin@joypeoplehr.com')
-        ? 'superadmin@joypeoplehr.com'
-        : (targetEmail || envDevEmail);
-
-      const effectivePass = (authEmail === 'superadmin@joypeoplehr.com')
-        ? 'joypeoplehr'
-        : envDevPass;
+      const authEmail = targetEmail || envDevEmail;
+      const effectivePass = envDevPass;
 
       if (!authEmail || !effectivePass || isSupabaseCircuitOpen()) {
         return _cachedActiveSession;

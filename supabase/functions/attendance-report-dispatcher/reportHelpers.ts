@@ -77,6 +77,44 @@ export interface AttendanceExportOptions {
     endDate: string;
     payDate?: string;
   };
+  electraData?: ElectraEvReportPayload;
+  shiftCode?: string;
+  shiftName?: string;
+  shiftPhase?: 'CHECK_IN' | 'CHECK_OUT';
+  departmentScope?: string;
+}
+
+export interface ElectraEvReportPayload {
+  billingCycleLabel: string;
+  cycleStartDate: string;
+  cycleEndDate: string;
+  leftCountByDept: Record<string, number>;
+  dateDaySummary: Array<{
+    date: string;
+    dayName: string;
+    isSunday: boolean;
+    present: number;
+    absent: number;
+    punches: number;
+    otHours: number;
+    deptPresent: Record<string, number>;
+  }>;
+  matrixDates: string[];
+  matrixByEmp: Record<string, Record<string, 'P' | 'L' | 'HD' | 'A' | '-'>>;
+  periodDailyLogs?: Array<{
+    date: string;
+    dayName: string;
+    empId: string;
+    empCode: string;
+    empName: string;
+    department: string;
+    shift: string;
+    status: string;
+    inTime: string;
+    outTime: string;
+    workedHrs: string;
+    otHrs: string;
+  }>;
 }
 
 export interface EmployeePeriodSummary {

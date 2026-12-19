@@ -36,8 +36,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const supabaseAdminClient = createClient(
-  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co',
-  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzaWFqZW1ycWFrZm5nYXNlaGhpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODQxNDEwOSwiZXhwIjoyMTAzOTkwMTA5fQ.D6xZ3REU8mTG9DmSufj8DnAH6qSyMvbukqyf5z9lvxc',
+  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
+  process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   {
     auth: { persistSession: false, autoRefreshToken: false },
     realtime: { createSocket: () => null }
@@ -47,6 +47,79 @@ export const supabase = supabaseAdminClient;
 
 const app = express();
 app.set('trust proxy', true);
+
+// Security Middleware: Verify Supabase JWT and Admin/HR role
+async function requireAuth(req, res, next) {
+  try {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Missing bearer token' });
+    }
+    const { data, error } = await supabaseAdminClient.auth.getUser(token);
+    if (error || !data?.user) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Invalid or expired session' });
+    }
+    req.authUser = data.user;
+    return next();
+  } catch (err) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+}
+
+async function requireAdmin(req, res, next) {
+  return requireAuth(req, res, async () => {
+    try {
+      const user = req.authUser;
+      const email = String(user.email || '').toLowerCase();
+      const { data: profile } = await supabaseAdminClient
+        .from('user_profiles')
+        .select('role, organization_id')
+        .eq('auth_user_id', user.id)
+        .maybeSingle();
+
+      const roleRaw = String(
+        profile?.role || user.user_metadata?.role || user.app_metadata?.role || ''
+      ).toUpperCase();
+      const isPlatformSuperAdmin =
+        email === 'superadmin@joypeoplehr.com' ||
+        email === 'superadmin@joycorp.internal' ||
+        roleRaw === 'SUPER_ADMIN' ||
+        roleRaw === 'PLATFORM_ADMIN';
+
+      const allowedRoles = new Set([
+        'SUPER_ADMIN',
+        'PLATFORM_ADMIN',
+        'COMPANY_ADMIN',
+        'ADMIN',
+        'HR_HEAD',
+        'HR',
+        'OWNER',
+        'MANAGING_PARTNER',
+      ]);
+
+      if (!isPlatformSuperAdmin && !allowedRoles.has(roleRaw)) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Admin or HR role required' });
+      }
+
+      const targetOrgId =
+        req.body?.organizationId ||
+        req.body?.organization_id ||
+        req.query?.organizationId ||
+        req.query?.organization_id;
+
+      if (!isPlatformSuperAdmin && targetOrgId && profile?.organization_id && targetOrgId !== profile.organization_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Cross-organization access denied' });
+      }
+
+      req.authProfile = profile;
+      req.isPlatformSuperAdmin = isPlatformSuperAdmin;
+      return next();
+    } catch (err) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+  });
+}
 
 // Robust host extractor for reverse proxy (Hostinger CloudLinux / Nginx)
 function getRequestHost(req) {
@@ -61,10 +134,10 @@ const PORT = initialPort || process.env.PORT || 3000;
 const RESEND_API_KEY = process.env.RESEND_API_KEY || process.env.VITE_RESEND_API_KEY;
 
 // Enterprise / Custom SMTP Transport Configuration
-const SMTP_HOST = process.env.SMTP_HOST || 's11777.bom1.stableserver.net';
+const SMTP_HOST = process.env.SMTP_HOST || '';
 const SMTP_PORT = Number(process.env.SMTP_PORT) || 465;
-const SMTP_USER = process.env.SMTP_USER || process.env.VITE_SMTP_USER || 'noreply@joypeoplehr.com';
-const SMTP_PASS = process.env.SMTP_PASS || process.env.VITE_SMTP_PASS || 'Joyson@5610';
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
 const SMTP_FROM = process.env.SMTP_FROM || `Joy PeopleHR <${SMTP_USER}>`;
 
 // Whitelisted Origins for Strict CORS Enforcement
@@ -812,7 +885,7 @@ app.post('/api/auth/validate-session', (req, res) => {
 });
 
 // Universal Employee Auth Account Provisioning & Activation Endpoint
-app.post('/api/auth/provision-user', async (req, res) => {
+app.post('/api/auth/provision-user', requireAdmin, async (req, res) => {
   try {
     const {
       email,
@@ -1038,7 +1111,7 @@ app.post('/api/auth/provision-user', async (req, res) => {
 const isValidUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 
 // Workforce Synchronization Endpoint (guarantees identical employee list across localhost and production)
-app.get(['/api/workforce/sync', '/api/employees/sync'], async (req, res) => {
+app.get(['/api/workforce/sync', '/api/employees/sync'], requireAdmin, async (req, res) => {
   try {
     const orgId = req.query.organizationId || req.query.organization_id;
     if (!orgId || !isValidUUID(orgId) || orgId === 'platform-root') {
@@ -1072,7 +1145,7 @@ app.get(['/api/workforce/sync', '/api/employees/sync'], async (req, res) => {
 });
 
 // Workforce Administration: Update Employee Record & Linked Work Location & Profile
-app.post(['/api/workforce/update-employee', '/api/employees/update'], async (req, res) => {
+app.post(['/api/workforce/update-employee', '/api/employees/update'], requireAdmin, async (req, res) => {
   try {
     const { id, patch = {} } = req.body || {};
     if (!id) {
@@ -1289,7 +1362,7 @@ app.post('/api/audit/log', async (req, res) => {
 });
 
 // Workforce Administration: Assign Work Location Endpoint
-app.post('/api/workforce/assign-location', async (req, res) => {
+app.post('/api/workforce/assign-location', requireAdmin, async (req, res) => {
   try {
     const { employeeId, workLocationId, isPrimary = true } = req.body || {};
     if (!employeeId || !workLocationId) {
@@ -1327,7 +1400,7 @@ app.post('/api/workforce/assign-location', async (req, res) => {
 });
 
 // Security Administration: Suspend Employee Login Access
-app.post('/api/auth/suspend-employee', async (req, res) => {
+app.post('/api/auth/suspend-employee', requireAdmin, async (req, res) => {
   try {
     const { employeeId, email, reason = 'Administrative suspension' } = req.body || {};
     if (!employeeId && !email) {
@@ -1380,7 +1453,7 @@ app.post('/api/auth/suspend-employee', async (req, res) => {
 });
 
 // Security Administration: Reactivate Employee Login Access
-app.post('/api/auth/reactivate-employee', async (req, res) => {
+app.post('/api/auth/reactivate-employee', requireAdmin, async (req, res) => {
   try {
     const { employeeId, email } = req.body || {};
     if (!employeeId && !email) {
@@ -1433,7 +1506,7 @@ app.post('/api/auth/reactivate-employee', async (req, res) => {
 });
 
 // Security Administration: Admin Password Reset
-app.post('/api/auth/reset-password-admin', async (req, res) => {
+app.post('/api/auth/reset-password-admin', requireAdmin, async (req, res) => {
   try {
     const { email, newPassword = 'joypeoplehr' } = req.body || {};
     if (!email) {
@@ -1485,7 +1558,7 @@ app.post('/api/auth/reset-password-admin', async (req, res) => {
 });
 
 // Security Administration: Revoke All Active Sessions
-app.post('/api/auth/revoke-sessions', async (req, res) => {
+app.post('/api/auth/revoke-sessions', requireAdmin, async (req, res) => {
   try {
     const { email, employeeId } = req.body || {};
     if (email) {
@@ -1651,7 +1724,7 @@ async function logAdminAction({ organizationId, actorId, actorRole, action, enti
 }
 
 // 1. Save or Update Work Location
-app.post('/api/work-locations/save', async (req, res) => {
+app.post('/api/work-locations/save', requireAdmin, async (req, res) => {
   try {
     const { location, organizationId } = req.body || {};
     if (!location || !location.name) {
@@ -1708,7 +1781,7 @@ app.post('/api/work-locations/save', async (req, res) => {
 });
 
 // 2. Assign Employee Work Locations
-app.post('/api/work-locations/assign', async (req, res) => {
+app.post('/api/work-locations/assign', requireAdmin, async (req, res) => {
   try {
     const { employeeId, locationIds, organizationId } = req.body || {};
     if (!employeeId) {
@@ -1765,7 +1838,7 @@ app.post('/api/work-locations/assign', async (req, res) => {
 });
 
 // 3. Delete Work Location
-app.delete('/api/work-locations/:id', async (req, res) => {
+app.delete('/api/work-locations/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     if (!id) {
@@ -1804,7 +1877,7 @@ app.delete('/api/work-locations/:id', async (req, res) => {
 // ============================================================
 
 // 1. Shift Override Endpoint (Single Cell Override)
-app.post('/api/shift-rosters/override', async (req, res) => {
+app.post('/api/shift-rosters/override', requireAdmin, async (req, res) => {
   try {
     const {
       organizationId,
@@ -1902,7 +1975,7 @@ app.post('/api/shift-rosters/override', async (req, res) => {
 });
 
 // 2. Bulk Shift Roster Assignment Endpoint
-app.post('/api/shift-rosters/bulk', async (req, res) => {
+app.post('/api/shift-rosters/bulk', requireAdmin, async (req, res) => {
   try {
     const { organizationId, companyId, entries } = req.body || {};
     if (!Array.isArray(entries) || entries.length === 0) {
@@ -1948,7 +2021,7 @@ app.post('/api/shift-rosters/bulk', async (req, res) => {
 });
 
 // 3. Query Shift Rosters (Server-Side Read)
-app.get('/api/shift-rosters', async (req, res) => {
+app.get('/api/shift-rosters', requireAuth, async (req, res) => {
   try {
     const { startDate, endDate, organizationId, employeeId } = req.query || {};
     const orgId = organizationId || '0c621892-e938-4707-9957-13534ea32c19';
@@ -2036,7 +2109,7 @@ async function ensureTenantSalaryStructures(orgId) {
   }
 }
 
-app.get('/api/payroll/master-data', async (req, res) => {
+app.get('/api/payroll/master-data', requireAdmin, async (req, res) => {
   try {
     const orgId = req.query.organization_id || req.query.tenant_id || req.query.orgId;
     if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
@@ -2069,7 +2142,7 @@ app.get('/api/payroll/master-data', async (req, res) => {
   }
 });
 
-app.get('/api/payroll/structures', async (req, res) => {
+app.get('/api/payroll/structures', requireAdmin, async (req, res) => {
   try {
     const orgId = req.query.organization_id || req.query.tenant_id || req.query.orgId;
     if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
@@ -2100,7 +2173,7 @@ app.get('/api/payroll/structures', async (req, res) => {
   }
 });
 
-app.get('/api/payroll/runs', async (req, res) => {
+app.get('/api/payroll/runs', requireAdmin, async (req, res) => {
   try {
     const orgId = req.query.organization_id || req.query.tenant_id || req.query.orgId;
     if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
@@ -2149,7 +2222,7 @@ app.get('/api/payroll/runs', async (req, res) => {
   }
 });
 
-app.post('/api/payroll/save-structure', async (req, res) => {
+app.post('/api/payroll/save-structure', requireAdmin, async (req, res) => {
   try {
     const { structure, organization_id } = req.body || {};
     const orgId = organization_id || structure?.organization_id;
@@ -2173,7 +2246,7 @@ app.post('/api/payroll/save-structure', async (req, res) => {
   }
 });
 
-app.post('/api/payroll/save-assignment', async (req, res) => {
+app.post('/api/payroll/save-assignment', requireAdmin, async (req, res) => {
   try {
     const { assignment, organization_id } = req.body || {};
     const orgId = organization_id || assignment?.organization_id;
@@ -2204,7 +2277,7 @@ app.post('/api/payroll/save-assignment', async (req, res) => {
 
 
 // Production Email Gateway: Enterprise SMTP Gateway
-app.post(['/api/resend/emails', '/api/email/send'], async (req, res) => {
+app.post(['/api/resend/emails', '/api/email/send'], requireAdmin, async (req, res) => {
   try {
     if (!SMTP_USER || !SMTP_PASS) {
       console.log(`[Enterprise SMTP Gateway] Development Mode: SMTP_PASS is not set in .env. Simulating delivery for ${JSON.stringify(req.body.to)}`);
@@ -2562,7 +2635,7 @@ app.post('/api/webhooks/whatsapp', async (req, res) => {
 // Authoritative Outbound WhatsApp Welcome & Mobile Onboarding Pack
 // Dispatches Meta image template joy_hr_welcome_v2 + iOS/Android companion guide
 // ============================================================================
-app.post('/api/whatsapp/send-welcome', async (req, res) => {
+app.post('/api/whatsapp/send-welcome', requireAdmin, async (req, res) => {
   try {
     const { employeeId, phone, employeeName, employeeCode, companyName, workEmail } = req.body || {};
     
@@ -2709,12 +2782,12 @@ app.post('/api/whatsapp/send-welcome', async (req, res) => {
 // ============================================================
 // Razorpay Enterprise Billing, Order Creation, Refunds & Webhooks
 // ============================================================
-const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TqReUSPk2WMRmD';
-const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'hY8kYZUaC5YXkpo5CHZh3WYZ';
-const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'joy_rzp_webhook_secret_2026_x89k';
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || '';
+const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 
 // 1. Live Gateway Diagnostic Health Check
-app.get('/api/razorpay/diagnostic', async (req, res) => {
+app.get('/api/razorpay/diagnostic', requireAdmin, async (req, res) => {
   try {
     const auth = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64');
     const orderRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -2749,7 +2822,7 @@ app.get('/api/razorpay/diagnostic', async (req, res) => {
 });
 
 // 2. Create Razorpay Order
-app.post('/api/razorpay/create-order', async (req, res) => {
+app.post('/api/razorpay/create-order', requireAdmin, async (req, res) => {
   try {
     const payload = req.body || {};
     const amountInPaise = Math.round(Number(payload.amount || 100) * (payload.amountInPaise ? 1 : 100));
@@ -2781,7 +2854,7 @@ app.post('/api/razorpay/create-order', async (req, res) => {
 });
 
 // 3. Verify Payment Signature
-app.post('/api/razorpay/verify-payment', async (req, res) => {
+app.post('/api/razorpay/verify-payment', requireAdmin, async (req, res) => {
   try {
     const data = req.body || {};
     const orderId = data.orderId || data.razorpay_order_id;
@@ -2806,7 +2879,7 @@ app.post('/api/razorpay/verify-payment', async (req, res) => {
 });
 
 // 4. Create Refund Endpoint
-app.post('/api/razorpay/create-refund', async (req, res) => {
+app.post('/api/razorpay/create-refund', requireAdmin, async (req, res) => {
   try {
     const { paymentId, amount, notes } = req.body || {};
     if (!paymentId) {
@@ -2876,15 +2949,30 @@ app.post('/api/razorpay/create-refund', async (req, res) => {
 // 5. Ingress Webhook Listener
 app.post(['/api/razorpay/webhook', '/api/webhooks/razorpay'], async (req, res) => {
   try {
-    const signature = req.headers['x-razorpay-signature'];
-    const rawBodyStr = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+    const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+    if (!RAZORPAY_WEBHOOK_SECRET) {
+      console.error('[Razorpay Webhook] RAZORPAY_WEBHOOK_SECRET is not configured; rejecting webhook.');
+      return res.status(503).json({ error: 'Webhook verification secret not configured' });
+    }
+    if (!signature) {
+      console.warn('[Razorpay Webhook] Missing x-razorpay-signature header; rejecting unsigned request.');
+      return res.status(401).json({ error: 'Missing webhook signature' });
+    }
 
+    const rawBodyStr = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
     const expectedSignature = crypto
       .createHmac('sha256', RAZORPAY_WEBHOOK_SECRET)
       .update(rawBodyStr)
       .digest('hex');
 
-    const isVerified = signature ? expectedSignature === signature : true;
+    const sigBuf = Buffer.from(signature, 'utf8');
+    const expBuf = Buffer.from(expectedSignature, 'utf8');
+    const isVerified = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+
+    if (!isVerified) {
+      console.warn('[Razorpay Webhook] Invalid x-razorpay-signature; rejecting forged webhook.');
+      return res.status(401).json({ error: 'Invalid webhook signature' });
+    }
     const payload = req.body || {};
     const event = payload.event || 'unknown';
 
@@ -3104,7 +3192,7 @@ app.get('/api/payroll/payslip-template', async (req, res) => {
   }
 });
 
-app.post('/api/payroll/payslip-template', express.json({ limit: '2mb' }), async (req, res) => {
+app.post('/api/payroll/payslip-template', requireAdmin, express.json({ limit: '2mb' }), async (req, res) => {
   try {
     const orgId = String(req.body?.organization_id || req.body?.config?.tenant_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
     const config = req.body?.config;
@@ -3136,7 +3224,7 @@ app.post('/api/payroll/payslip-template', express.json({ limit: '2mb' }), async 
   }
 });
 
-app.post('/api/payroll/payslip-logo', express.json({ limit: '10mb' }), async (req, res) => {
+app.post('/api/payroll/payslip-logo', requireAdmin, express.json({ limit: '10mb' }), async (req, res) => {
   try {
     const orgId = String(req.body?.organization_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
     const fileName = String(req.body?.fileName || 'logo.png');
@@ -3171,7 +3259,7 @@ app.post('/api/payroll/payslip-logo', express.json({ limit: '10mb' }), async (re
 });
 
 // Publish / Send Authoritative Payslips to Mobile App (Flutter) via Supabase payslips + payroll_line_items + notification_events + FCM send-push
-app.post('/api/payroll/publish-payslips', express.json({ limit: '50mb' }), async (req, res) => {
+app.post('/api/payroll/publish-payslips', requireAdmin, express.json({ limit: '50mb' }), async (req, res) => {
   try {
     if (!supabaseAdminClient) return res.status(503).json({ error: 'Supabase admin unavailable' });
     const { organization_id, pay_period, month, year, records } = req.body || {};
@@ -3631,7 +3719,7 @@ app.get('/api/mobile/app-version', async (req, res) => {
   }
 });
 
-app.post('/api/mobile/app-version', async (req, res) => {
+app.post('/api/mobile/app-version', requireAdmin, async (req, res) => {
   try {
     if (!supabaseAdminClient) return res.status(503).json({ error: 'Supabase admin unavailable' });
     const authHeader = String(req.headers.authorization || '');

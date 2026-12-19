@@ -14,7 +14,11 @@ try {
     process.exit(0);
   }
 
-  const newRules = fs.readFileSync(sourceHtaccess, 'utf8').trimEnd();
+  // Keep security headers (<IfModule mod_headers.c>) and Passenger/SetEnv lines;
+  // strip <IfModule mod_rewrite.c> SPA rewrites because Express (server.js) handles
+  // all routes (/, /api/*, and SPA fallback) under Passenger without static files in public_html.
+  const rawRules = fs.readFileSync(sourceHtaccess, 'utf8').trimEnd();
+  const newRules = rawRules.replace(/<IfModule\s+mod_rewrite\.c>[\s\S]*?<\/IfModule>/gi, '').trimEnd();
   const current = fs.readFileSync(targetHtaccess, 'utf8');
   const passengerLines = current
     .split(/\r?\n/)

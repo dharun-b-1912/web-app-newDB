@@ -18,9 +18,12 @@ import {
   formatTo12HourTime,
 } from "./reportHelpers.ts";
 import { generatePdfDocument } from "./pdfGenerator.ts";
+import { generateElectraPdfDocument } from "./electraPdfGenerator.ts";
 import { generateExcelWorkbook } from "./excelGenerator.ts";
+import { generateElectraExcelWorkbook } from "./electraExcelGenerator.ts";
 import { generateCsvContent } from "./csvGenerator.ts";
 import { buildMidnightObsidianHtmlEmail } from "./emailGenerator.ts";
+import { buildElectraEvHtmlEmail } from "./electraEmailGenerator.ts";
 
 interface DispatchRequestBody {
   organization_id?: string;
@@ -831,12 +834,22 @@ serve(async (req: Request) => {
       }
       weekStartStr = weeklyDates[0];
 
-      const { data: weekDailyRecords } = await supabase
-        .from("attendance_daily")
-        .select("*")
-        .eq("organization_id", orgId)
-        .gte("attendance_date", weekStartStr)
-        .lte("attendance_date", todayStr);
+      const weekDailyRecords: any[] = [];
+      let wFrom = 0;
+      while (true) {
+        const { data: wPage } = await supabase
+          .from("attendance_daily")
+          .select("employee_id, shift_id, attendance_date, status, late_entry_minutes, total_work_minutes, net_payable_minutes, overtime_minutes, first_check_in, last_check_out")
+          .eq("organization_id", orgId)
+          .gte("attendance_date", weekStartStr)
+          .lte("attendance_date", todayStr)
+          .range(wFrom, wFrom + 999);
+        if (!wPage || wPage.length === 0) break;
+        weekDailyRecords.push(...wPage);
+        if (wPage.length < 1000) break;
+        wFrom += 1000;
+      }
+      (globalThis as any).__lastWeekDailyRecords = weekDailyRecords;
 
       const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
       weeklyTrend = weeklyDates.map((wDate) => {
@@ -1005,8 +1018,33 @@ serve(async (req: Request) => {
 
     let payrollCycleConfig: any = undefined;
 
+    const isElectraEv = orgId === "c5ab6b03-adde-47cc-a033-064f4c39b21e";
+
+    function computeElectra21to20Cycle(refDateStr: string) {
+      const [yy, mm, dd] = refDateStr.split("-").map(Number);
+      const monthsShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      let sY = yy, sM = mm;
+      let eY = yy, eM = mm;
+      if (dd >= 21) {
+        // 21st of current month to 20th of next month
+        eM = mm + 1;
+        if (eM > 12) { eM = 1; eY += 1; }
+      } else {
+        // 21st of previous month to 20th of current month
+        sM = mm - 1;
+        if (sM < 1) { sM = 12; sY -= 1; }
+      }
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const startDate = `${sY}-${pad(sM)}-21`;
+      const endDate = `${eY}-${pad(eM)}-20`;
+      const label = `21 ${monthsShort[sM - 1]}${sY !== eY ? ` ${sY}` : ""} – 20 ${monthsShort[eM - 1]} ${eY}`;
+      return { startDate, endDate, label };
+    }
+
+    const electraCycle = isElectraEv ? computeElectra21to20Cycle(todayStr) : null;
+
     if (isMonthly) {
-      // 1. Fetch Company's Configured Payroll Billing Cycle from payroll_periods
+      // 1. Fetch Company's Configured Payroll Billing Cycle from payroll_periods (Electra EV uses 21st–20th)
       const { data: activePayrollPeriod } = await supabase
         .from("payroll_periods")
         .select("*")
@@ -1015,23 +1053,37 @@ serve(async (req: Request) => {
         .limit(1)
         .maybeSingle();
 
-      const payrollStart = activePayrollPeriod?.start_date || `${todayStr.slice(0, 7)}-01`;
-      const payrollEnd = activePayrollPeriod?.end_date || todayStr;
+      const payrollStart = isElectraEv && electraCycle
+        ? electraCycle.startDate
+        : (activePayrollPeriod?.start_date || `${todayStr.slice(0, 7)}-01`);
+      const payrollEnd = isElectraEv && electraCycle
+        ? electraCycle.endDate
+        : (activePayrollPeriod?.end_date || todayStr);
       monthStartStr = payrollStart;
 
       payrollCycleConfig = {
-        periodName: activePayrollPeriod?.period_name || `October 2026`,
+        periodName: isElectraEv && electraCycle ? electraCycle.label : (activePayrollPeriod?.period_name || `October 2026`),
         startDate: payrollStart,
         endDate: payrollEnd,
-        payDate: activePayrollPeriod?.pay_date || payrollEnd,
+        payDate: isElectraEv && electraCycle ? electraCycle.endDate : (activePayrollPeriod?.pay_date || payrollEnd),
       };
 
-      const { data: monthDailyRecords } = await supabase
-        .from("attendance_daily")
-        .select("*")
-        .eq("organization_id", orgId)
-        .gte("attendance_date", payrollStart)
-        .lte("attendance_date", todayStr);
+      const monthDailyRecords: any[] = [];
+      let mFrom = 0;
+      while (true) {
+        const { data: mPage } = await supabase
+          .from("attendance_daily")
+          .select("employee_id, shift_id, attendance_date, status, late_entry_minutes, total_work_minutes, net_payable_minutes, overtime_minutes, first_check_in, last_check_out")
+          .eq("organization_id", orgId)
+          .gte("attendance_date", payrollStart)
+          .lte("attendance_date", todayStr)
+          .range(mFrom, mFrom + 999);
+        if (!mPage || mPage.length === 0) break;
+        monthDailyRecords.push(...mPage);
+        if (mPage.length < 1000) break;
+        mFrom += 1000;
+      }
+      (globalThis as any).__lastMonthDailyRecords = monthDailyRecords;
 
       const monthRecs = monthDailyRecords || [];
       const distinctWorkDays = Array.from(new Set(monthRecs.map((r) => r.attendance_date))).length || Number(todayStr.split("-")[2]);
@@ -1136,6 +1188,192 @@ serve(async (req: Request) => {
       };
     }
 
+    // 15b. Electra EV Dedicated 5-Sheet / Matrix / Billing-Cycle Data Assembly
+    let electraData: any = undefined;
+    if (isElectraEv && electraCycle) {
+      // Left/Terminated staff per department
+      const leftCountByDept: Record<string, number> = {};
+      const { data: leftEmps } = await supabase
+        .from("employees")
+        .select("id, department_id, status")
+        .eq("organization_id", orgId)
+        .neq("status", "ACTIVE");
+      for (const le of (leftEmps || [])) {
+        const dName = deptMap.get(le.department_id) || "Unassigned";
+        leftCountByDept[dName] = (leftCountByDept[dName] || 0) + 1;
+      }
+
+      const periodStart = isWeekly ? weekStartStr : isMonthly ? electraCycle.startDate : todayStr;
+      const periodEnd = todayStr;
+      const matrixDates: string[] = [];
+      {
+        const [sy, sm, sd] = periodStart.split("-").map(Number);
+        const [ey, em, ed] = periodEnd.split("-").map(Number);
+        const curD = new Date(Date.UTC(sy, sm - 1, sd));
+        const endD = new Date(Date.UTC(ey, em - 1, ed));
+        while (curD <= endD && matrixDates.length <= 35) {
+          matrixDates.push(curD.toISOString().split("T")[0]);
+          curD.setUTCDate(curD.getUTCDate() + 1);
+        }
+      }
+
+      const sourceRecords: any[] = isWeekly
+        ? ((globalThis as any).__lastWeekDailyRecords || [])
+        : isMonthly
+          ? ((globalThis as any).__lastMonthDailyRecords || [])
+          : rows.map((r) => r.record).filter(Boolean);
+
+      // Punch counts per date (paginated for Weekly, derived from check-in/out for Monthly to stay within Edge CPU/RAM)
+      const punchCountByDate: Record<string, number> = {};
+      if (isWeekly) {
+        let pFrom = 0;
+        while (true) {
+          const { data: pPage } = await supabase
+            .from("attendance_punches")
+            .select("punch_time")
+            .eq("organization_id", orgId)
+            .gte("punch_time", `${periodStart}T00:00:00+05:30`)
+            .lte("punch_time", `${periodEnd}T23:59:59+05:30`)
+            .range(pFrom, pFrom + 999);
+          if (!pPage || pPage.length === 0) break;
+          for (const p of pPage) {
+            if (!p.punch_time) continue;
+            const istMs = new Date(p.punch_time).getTime() + 5.5 * 3600 * 1000;
+            const dStr = new Date(istMs).toISOString().split("T")[0];
+            punchCountByDate[dStr] = (punchCountByDate[dStr] || 0) + 1;
+          }
+          if (pPage.length < 1000) break;
+          pFrom += 1000;
+        }
+      } else if (isMonthly) {
+        for (const r of sourceRecords) {
+          const dStr = r.attendance_date || todayStr;
+          const cnt = (r.first_check_in ? 1 : 0) + (r.last_check_out ? 1 : 0);
+          if (cnt > 0) punchCountByDate[dStr] = (punchCountByDate[dStr] || 0) + cnt;
+        }
+      } else {
+        punchCountByDate[todayStr] = (classifiedPunches || []).length;
+      }
+
+      const empByIdOrCode = new Map<string, any>();
+      for (const e of empList) {
+        if (e.id) empByIdOrCode.set(e.id, e);
+        if (e.employee_code) empByIdOrCode.set(e.employee_code, e);
+      }
+
+      const matrixByEmp: Record<string, Record<string, "P" | "L" | "HD" | "A" | "-">> = {};
+      const recByDateMap = new Map<string, any[]>();
+      const periodDailyLogs: any[] = [];
+      const dayNamesShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+      const toCode = (rec: any): "P" | "L" | "HD" | "A" | "-" => {
+        if (!rec) return "-";
+        const raw = String(rec.status || "").toUpperCase();
+        const lateMins = Number(rec.late_minutes || rec.late_entry_minutes || 0);
+        if (raw === "HALF_DAY" || raw === "HALF DAY") return "HD";
+        if (raw === "LATE" || (lateMins > 0 && (raw === "PRESENT" || !!rec.first_check_in))) return "L";
+        if (raw === "PRESENT" || raw === "CHECKED OUT" || raw === "WORKING" || !!rec.first_check_in) return "P";
+        if (raw === "ABSENT") return "A";
+        return "-";
+      };
+
+      for (const r of sourceRecords) {
+        const dStr = r.attendance_date || todayStr;
+        if (!recByDateMap.has(dStr)) recByDateMap.set(dStr, []);
+        recByDateMap.get(dStr)!.push(r);
+
+        const emp = empByIdOrCode.get(r.employee_id) || empByIdOrCode.get(r.employee_code);
+        if (!emp) continue;
+        if (!matrixByEmp[emp.id]) matrixByEmp[emp.id] = {};
+        matrixByEmp[emp.id][dStr] = toCode(r);
+
+        if (isWeekly) {
+          const dt = new Date(`${dStr}T00:00:00Z`);
+          const workedM = Number(r.total_work_minutes || r.net_working_minutes || 0);
+          const otM = Number(r.overtime_minutes || 0);
+          periodDailyLogs.push({
+            date: dStr,
+            dayName: dayNamesShort[dt.getUTCDay()],
+            empId: emp.id,
+            empCode: emp.employee_code || "-",
+            empName: emp.display_name || `${emp.first_name || ""} ${emp.last_name || ""}`.trim(),
+            department: deptMap.get(emp.department_id) || "Unassigned",
+            shift: r.shift_code || r.shift_name || "GEN-01",
+            status: toCode(r),
+            inTime: r.first_check_in ? formatTo12HourTime(r.first_check_in) : "-",
+            outTime: r.last_check_out ? formatTo12HourTime(r.last_check_out) : "-",
+            workedHrs: (workedM > 0 ? workedM / 60 : 0).toFixed(2),
+            otHrs: (otM > 0 ? otM / 60 : 0).toFixed(2),
+          });
+        }
+      }
+
+      // Ensure today's rows are reflected in matrixByEmp
+      for (const r of rows) {
+        if (!r.emp?.id) continue;
+        if (!matrixByEmp[r.emp.id]) matrixByEmp[r.emp.id] = {};
+        if (!matrixByEmp[r.emp.id][todayStr] || matrixByEmp[r.emp.id][todayStr] === "-") {
+          matrixByEmp[r.emp.id][todayStr] = toCode(r.record);
+        }
+      }
+
+      const dateDaySummary = matrixDates.map((dStr) => {
+        const dt = new Date(`${dStr}T00:00:00Z`);
+        const dayName = dayNamesShort[dt.getUTCDay()];
+        const isSunday = dt.getUTCDay() === 0;
+        const recs = recByDateMap.get(dStr) || [];
+        const deptPresent: Record<string, number> = {};
+        let p = 0;
+        let otMins = 0;
+
+        if (dStr === todayStr && rows.length > 0 && recs.length === 0) {
+          for (const r of rows) {
+            const code = toCode(r.record);
+            if (code === "P" || code === "L" || code === "HD") {
+              p++;
+              const dn = r.emp?.departments?.name || deptMap.get(r.emp?.department_id) || "Unassigned";
+              deptPresent[dn] = (deptPresent[dn] || 0) + 1;
+            }
+            otMins += Number(r.record?.overtime_minutes || 0);
+          }
+        } else {
+          for (const r of recs) {
+            const code = toCode(r);
+            if (code === "P" || code === "L" || code === "HD") {
+              p++;
+              const emp = empByIdOrCode.get(r.employee_id) || empByIdOrCode.get(r.employee_code);
+              const dn = emp ? (deptMap.get(emp.department_id) || "Unassigned") : "Unassigned";
+              deptPresent[dn] = (deptPresent[dn] || 0) + 1;
+            }
+            otMins += Number(r.overtime_minutes || 0);
+          }
+        }
+
+        const absent = isSunday && p === 0 ? 0 : Math.max(0, totalHeadcount - p);
+        return {
+          date: dStr,
+          dayName,
+          isSunday,
+          present: p,
+          absent,
+          punches: punchCountByDate[dStr] || 0,
+          otHours: Math.round((otMins / 60) * 10) / 10,
+          deptPresent,
+        };
+      });
+
+      electraData = {
+        billingCycleLabel: electraCycle.label,
+        cycleStartDate: electraCycle.startDate,
+        cycleEndDate: electraCycle.endDate,
+        leftCountByDept,
+        dateDaySummary,
+        matrixDates,
+        matrixByEmp,
+        periodDailyLogs,
+      };
+    }
+
     // 16. GENERATE REAL EXECUTIVE ATTACHMENTS
     const exportOptions: AttendanceExportOptions = {
       companyName,
@@ -1156,13 +1394,22 @@ serve(async (req: Request) => {
       weeklyEmployeeLedger: isWeekly ? weeklyEmployeeLedger : undefined,
       monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
       payrollCycle: isMonthly ? payrollCycleConfig : undefined,
+      electraData,
+      shiftCode: isShiftDispatch ? shiftCode : undefined,
+      shiftName: isShiftDispatch ? (body.shift_name || shiftCode) : undefined,
+      shiftPhase: isShiftDispatch ? shiftPhase : undefined,
+      departmentScope: deptScopeLabel || undefined,
     };
 
-    console.log(`[EdgeFunction] Generating real 3-page landscape PDF for ${companyName} (${slot})...`);
-    const pdfRes = await generatePdfDocument(rows, classifiedPunches, exportOptions);
+    console.log(`[EdgeFunction] Generating real landscape PDF for ${companyName} (${slot}, electraFormat=${isElectraEv})...`);
+    const pdfRes = isElectraEv
+      ? await generateElectraPdfDocument(rows, classifiedPunches, exportOptions)
+      : await generatePdfDocument(rows, classifiedPunches, exportOptions);
 
-    console.log(`[EdgeFunction] Generating real 7-sheet executive Excel workbook for ${companyName}...`);
-    const excelRes = await generateExcelWorkbook(rows, classifiedPunches, exportOptions);
+    console.log(`[EdgeFunction] Generating Excel workbook for ${companyName} (electraFormat=${isElectraEv})...`);
+    const excelRes = isElectraEv
+      ? await generateElectraExcelWorkbook(rows, classifiedPunches, exportOptions)
+      : await generateExcelWorkbook(rows, classifiedPunches, exportOptions);
 
     console.log(`[EdgeFunction] Generating structured CSV for ${companyName}...`);
     const csvContent = generateCsvContent(rows, isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL");
@@ -1173,28 +1420,42 @@ serve(async (req: Request) => {
     const emailExcelFilename = `${safeComp}_${slotSheetName}_${todayStr}.xlsx`;
     const emailCsvFilename = `${safeComp}_${slotSheetName}_${todayStr}.csv`;
 
-    // 17. GENERATE AUTHENTIC MIDNIGHT OBSIDIAN HTML EMAIL BODY
-    const emailHtml = buildMidnightObsidianHtmlEmail({
-      company: companyName,
-      reportType: isWeekly ? "WEEKLY" : isMonthly ? "MONTHLY" : isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL",
-      reportDate: todayStr,
-      rows,
-      customMessage: body.customNote,
-      weeklyAvgTurnout: isWeekly ? weeklyAvgTurnout : undefined,
-      weeklyAvgAbsenteeism: isWeekly ? weeklyAvgAbsenteeism : undefined,
-      weeklyTotalOtHours: isWeekly ? weeklyTotalOtHours : undefined,
-      weeklyRepeatedLateCount: isWeekly ? (weeklyRepeatedLate?.length || 0) : undefined,
-      weeklyRepeatedAbsentCount: isWeekly ? (weeklyRepeatedAbsent?.length || 0) : undefined,
-      weeklyTrend: isWeekly ? weeklyTrend : undefined,
-      monthlyAttendancePct: isMonthly ? monthAttendancePct : undefined,
-      monthlyScheduledDays: isMonthly ? scheduledDays : undefined,
-      monthlyTotalOtHours: isMonthly ? totalMonthOtHours : undefined,
-      monthlyHeadcount: isMonthly ? monthlyHeadcount : undefined,
-      monthlyMetrics: isMonthly ? monthlyMetrics : undefined,
-      overtimeGovernance: isMonthly ? overtimeGovernance : undefined,
-      monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
-      payrollCycle: isMonthly ? payrollCycleConfig : undefined,
-    });
+    // 17. GENERATE HTML EMAIL BODY (Electra EV uses dedicated department-wise format)
+    const emailHtml = isElectraEv
+      ? buildElectraEvHtmlEmail({
+          company: companyName,
+          reportType: isWeekly ? "WEEKLY" : isMonthly ? "MONTHLY" : isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL",
+          reportDate: todayStr,
+          cutoffTime: istTimeFormatted,
+          rows,
+          customMessage: body.customNote,
+          weeklyTrend: isWeekly || isMonthly ? weeklyTrend : undefined,
+          weeklyEmployeeLedger: isWeekly ? weeklyEmployeeLedger : undefined,
+          monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
+          monthlyMetrics: isMonthly ? monthlyMetrics : undefined,
+          payrollCycle: isMonthly ? payrollCycleConfig : undefined,
+        })
+      : buildMidnightObsidianHtmlEmail({
+          company: companyName,
+          reportType: isWeekly ? "WEEKLY" : isMonthly ? "MONTHLY" : isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL",
+          reportDate: todayStr,
+          rows,
+          customMessage: body.customNote,
+          weeklyAvgTurnout: isWeekly ? weeklyAvgTurnout : undefined,
+          weeklyAvgAbsenteeism: isWeekly ? weeklyAvgAbsenteeism : undefined,
+          weeklyTotalOtHours: isWeekly ? weeklyTotalOtHours : undefined,
+          weeklyRepeatedLateCount: isWeekly ? (weeklyRepeatedLate?.length || 0) : undefined,
+          weeklyRepeatedAbsentCount: isWeekly ? (weeklyRepeatedAbsent?.length || 0) : undefined,
+          weeklyTrend: isWeekly ? weeklyTrend : undefined,
+          monthlyAttendancePct: isMonthly ? monthAttendancePct : undefined,
+          monthlyScheduledDays: isMonthly ? scheduledDays : undefined,
+          monthlyTotalOtHours: isMonthly ? totalMonthOtHours : undefined,
+          monthlyHeadcount: isMonthly ? monthlyHeadcount : undefined,
+          monthlyMetrics: isMonthly ? monthlyMetrics : undefined,
+          overtimeGovernance: isMonthly ? overtimeGovernance : undefined,
+          monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
+          payrollCycle: isMonthly ? payrollCycleConfig : undefined,
+        });
 
     const finalSubject =
       body.subject ||

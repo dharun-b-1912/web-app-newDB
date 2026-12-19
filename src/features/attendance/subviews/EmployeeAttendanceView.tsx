@@ -213,6 +213,28 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
   const [departments, setDepartments] = useState<string[]>(['People & HR', 'Engineering', 'Operations', 'Quality Assurance']);
   const [locations, setLocations] = useState<string[]>(['Coimbatore HQ', 'Chennai Factory', 'Hosur Plant', 'Bangalore Office']);
   const [vendors, setVendors] = useState<string[]>(['Direct Payroll']);
+  const [bioPinByEmpId, setBioPinByEmpId] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const orgId = organization?.id || activeLegalEntity?.organization_id;
+    if (!orgId || !isSupabaseEnabled()) return;
+    let cancelled = false;
+    supabase
+      .from('biometric_employee_mappings')
+      .select('employee_id, biometric_user_id')
+      .eq('organization_id', orgId)
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        const map: Record<string, string> = {};
+        for (const row of data) {
+          if (row.employee_id && row.biometric_user_id) {
+            map[row.employee_id] = String(row.biometric_user_id);
+          }
+        }
+        setBioPinByEmpId(map);
+      });
+    return () => { cancelled = true; };
+  }, [organization?.id, activeLegalEntity?.organization_id]);
   const [shifts, setShifts] = useState<any[]>(() => {
     try {
       return attendanceRosterService.getShifts();
@@ -1107,6 +1129,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       const matchQuery = !q ||
         formatEmployeeName(emp).toLowerCase().includes(q) ||
         (emp.employee_code || '').toLowerCase().includes(q) ||
+        (bioPinByEmpId[emp.id] || '').toLowerCase().includes(q) ||
         empDept.toLowerCase().includes(q) ||
         (emp.designation_title || emp.designation || '').toLowerCase().includes(q) ||
         (shift.shift_code || '').toLowerCase().includes(q) ||
@@ -1882,8 +1905,23 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                             >
                               {empName}
                             </div>
-                            <div className="text-[10px] text-gray-500 font-mono truncate">
-                              {empCode} &bull; {designation}
+                            <div className="text-[10px] text-gray-500 font-mono truncate flex items-center gap-1.5 flex-wrap">
+                              <span>{empCode} &bull; {designation}</span>
+                              {bioPinByEmpId[emp.id] ? (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-0 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[9.5px] font-semibold"
+                                  title={`Mapped Biometric PIN: ${bioPinByEmpId[emp.id]}`}
+                                >
+                                  PIN: {bioPinByEmpId[emp.id]}
+                                </span>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-0 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono text-[9.5px] font-medium"
+                                  title="No biometric PIN mapped"
+                                >
+                                  No Bio PIN
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2166,8 +2204,17 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                       className="min-w-0 cursor-pointer"
                     >
                       <div className="font-bold text-gray-900 text-xs truncate">{empName}</div>
-                      <div className="text-[10.5px] text-gray-500 font-mono truncate">
-                        {empCode} &bull; {dept} &bull; {shift.shift_code}
+                      <div className="text-[10.5px] text-gray-500 font-mono truncate flex items-center gap-1.5 flex-wrap">
+                        <span>{empCode} &bull; {dept} &bull; {shift.shift_code}</span>
+                        {bioPinByEmpId[emp.id] ? (
+                          <span className="inline-flex items-center px-1.5 py-0 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[9.5px] font-semibold">
+                            PIN: {bioPinByEmpId[emp.id]}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-1.5 py-0 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono text-[9.5px] font-medium">
+                            No Bio PIN
+                          </span>
+                        )}
                       </div>
                     </div>
                     <span className={cn(

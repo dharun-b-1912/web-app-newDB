@@ -379,7 +379,7 @@ async function notifyDevelopersOfAnomaly(
   // Developer / Sentinel alerts route strictly to Telegram Ops Watchdog (@joy_ops_alert_bot)
   // so customer/HR WhatsApp (JoypeopleHR) stays isolated from backend ops alerts.
   // ── Dispatch to Telegram Ops Watchdog (@joy_ops_alert_bot) ─────────────────
-  const tgToken = Deno.env.get('TELEGRAM_BOT_TOKEN') || '9137821052:AAH40OpD041tLdmC0_fheiZbk9_AxGs2TQ0';
+  const tgToken = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
   const tgChats = (Deno.env.get('TELEGRAM_CHAT_ID') || '-5189746331,9155594412').split(',').map(s => s.trim()).filter(Boolean);
 
   const tgHtml = `🚨 <b>[CRITICAL DEV ALERT] JOY SENTINEL</b>
@@ -512,6 +512,41 @@ async function resolveTenantAdaptiveShift(
       lateMins = Math.round((eventIstHour - adaptiveShiftStartHour) * 60);
     } else if (eventIstHour < adaptiveShiftStartHour) {
       const earlyDiff = Math.round((adaptiveShiftStartHour - eventIstHour) * 60);
+      if (earlyDiff >= 30) earlyOtMins = earlyDiff;
+    }
+    return { shiftId: adaptiveShiftId, shiftCode: adaptiveShiftCode, lateMins, earlyOtMins };
+  }
+
+  // BAS J INDUSTRIES (44119fef-c892-481e-b2b8-bb76623c79ea): 3-shift Smart Adaptive
+  // Shift 1: 08:00 AM - 04:30 PM | Shift 2: 04:30 PM - 12:30 AM | Shift 3: 12:30 AM - 08:00 AM
+  if (organizationId === '44119fef-c892-481e-b2b8-bb76623c79ea') {
+    let adaptiveShiftId = '2f6c1b71-97aa-4c41-856d-4e970c94aec7';
+    let adaptiveShiftCode = 'SHIFT-1';
+    let adaptiveShiftStartHour = 8.0;
+
+    if (eventIstHour >= 5.5 && eventIstHour < 13.5) {
+      adaptiveShiftId = '2f6c1b71-97aa-4c41-856d-4e970c94aec7';
+      adaptiveShiftCode = 'SHIFT-1';
+      adaptiveShiftStartHour = 8.0;
+    } else if (eventIstHour >= 13.5 && eventIstHour < 22.0) {
+      adaptiveShiftId = 'd7e854a8-085d-48f6-88cf-091bfa69f859';
+      adaptiveShiftCode = 'SHIFT-2';
+      adaptiveShiftStartHour = 16.5;
+    } else {
+      adaptiveShiftId = 'dc1c816e-2a78-4acd-a2fc-1c3a77b6b5b8';
+      adaptiveShiftCode = 'SHIFT-3';
+      adaptiveShiftStartHour = 0.5;
+    }
+
+    let lateMins = 0;
+    let earlyOtMins = 0;
+    const normalizedHour = (adaptiveShiftCode === 'SHIFT-3' && eventIstHour >= 22.0)
+      ? eventIstHour - 24.0
+      : eventIstHour;
+    if (normalizedHour > adaptiveShiftStartHour + graceMins / 60.0) {
+      lateMins = Math.round((normalizedHour - adaptiveShiftStartHour) * 60);
+    } else if (normalizedHour < adaptiveShiftStartHour) {
+      const earlyDiff = Math.round((adaptiveShiftStartHour - normalizedHour) * 60);
       if (earlyDiff >= 30) earlyOtMins = earlyDiff;
     }
     return { shiftId: adaptiveShiftId, shiftCode: adaptiveShiftCode, lateMins, earlyOtMins };
@@ -1089,8 +1124,8 @@ serve(async (req: Request) => {
             // Genuine Shift 2 Overtime Checkout: Checked in afternoon (12:00-18:00 IST), punched out 00:00-05:00 IST next morning
             const isShift2Overtime = yInIstHour >= 12.0 && yInIstHour < 18.0 && eventIstHour <= 5.0 && yTotalMins >= 300 && yTotalMins <= 960;
 
-            // Genuine Shift 3 Night Checkout: Checked in night/early morning (>= 18:00 or < 05:00), punched out morning <= 08:30 IST
-            const isShift3Night = (yInIstHour >= 18.0 || yInIstHour < 5.0) && eventIstHour <= 8.5 && yTotalMins >= 180 && yTotalMins <= 840;
+            // Genuine Shift 3 Night Checkout: Checked in night/early morning (>= 18:00 or < 05:00), punched out morning <= 09:00 IST
+            const isShift3Night = (yInIstHour >= 18.0 || yInIstHour < 5.0) && eventIstHour <= 9.0 && yTotalMins >= 180 && yTotalMins <= 840;
 
             if (isShift2Overtime || isShift3Night) {
               const yOvertimeMins = Math.max(0, yTotalMins - 480);
@@ -1513,16 +1548,18 @@ serve(async (req: Request) => {
       });
     }
 
-    // B. Check automatic periodic log sync lock (every 30 mins)
+    // B. Check automatic periodic log sync lock (every 30 mins, with in-memory fallback when Redis is over quota)
     const lockKey = `adms_auto_lock:${sn}`;
     const lock = sn ? await redisGet(lockKey) : '1';
-    if (!lock) {
+    const memLockTs = sn ? (globalThis as any).__admsAutoLock?.[sn] || 0 : Date.now();
+    const memLocked = Date.now() - memLockTs < 1800 * 1000;
+    if (!lock && !memLocked) {
+      (globalThis as any).__admsAutoLock = (globalThis as any).__admsAutoLock || {};
+      if (sn) (globalThis as any).__admsAutoLock[sn] = Date.now();
       await redisSet(lockKey, '1', 1800); // 30-min cooldown
-      const cachedUsers = sn ? await redisGet(`adms_device_users:${sn}`) : null;
-      const autoCmd = cachedUsers
-        ? `C:1001:CHECK\nC:1002:DATA QUERY ATTLOG`
-        : `C:1001:CHECK\nC:1002:DATA QUERY ATTLOG\nC:1003:DATA QUERY USERINFO`;
-      console.log(`[ADMS-EDGE] 🔄 Periodic automatic punch sync triggered for terminal ${sn}`);
+      const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const autoCmd = `C:1001:CHECK\nC:1002:DATA QUERY ATTLOG StartTime=${todayIst} 00:00:00`;
+      console.log(`[ADMS-EDGE] 🔄 Periodic automatic punch sync triggered for terminal ${sn} (since ${todayIst})`);
       return new Response(`${autoCmd}\n`, {
         status: 200,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
