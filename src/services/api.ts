@@ -17,7 +17,7 @@
   Asset,
   Vendor,
 } from '../types';
-import { supabase, supabaseAdmin, isSupabaseEnabled, ensureSupabaseSession, isSupabaseCircuitOpen } from '../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled, ensureSupabaseSession, isSupabaseCircuitOpen, getAuthHeaders } from '../lib/supabase';
 const dbClient = (supabaseAdmin || supabase);
 import { hrEventBus } from './hrEventBus';
 import { logger } from './diagnostics/loggerService';
@@ -2299,7 +2299,7 @@ export const api = {
             try {
               const syncOrigin = typeof window !== 'undefined' && window.location.hostname === 'localhost' ? 'https://app.joypeoplehr.com' : '';
               const syncOrgParam = targetOrg && isValidUUID(targetOrg) && targetOrg !== 'platform-root' ? `?organizationId=${encodeURIComponent(targetOrg)}` : '';
-              const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { signal: AbortSignal.timeout(4000) });
+              const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { headers: await getAuthHeaders(), signal: AbortSignal.timeout(4000) });
               if (syncRes.ok) {
                 const syncData = await syncRes.json();
                 if (syncData.success && Array.isArray(syncData.employees) && syncData.employees.length > 0) {
@@ -2346,7 +2346,7 @@ export const api = {
           try {
             const syncOrigin = typeof window !== 'undefined' && window.location.hostname === 'localhost' ? 'https://app.joypeoplehr.com' : '';
             const syncOrgParam = targetOrg && isValidUUID(targetOrg) && targetOrg !== 'platform-root' ? `?organizationId=${encodeURIComponent(targetOrg)}` : '';
-            const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { signal: AbortSignal.timeout(4000) });
+            const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { headers: await getAuthHeaders(), signal: AbortSignal.timeout(4000) });
             if (syncRes.ok) {
               const syncData = await syncRes.json();
               if (syncData.success && Array.isArray(syncData.employees) && syncData.employees.length > 0) {

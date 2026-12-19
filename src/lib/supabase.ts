@@ -217,13 +217,14 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
       }
 
       // Reset circuit breaker on successful HTTP response
-      if (res.ok || (res.status >= 200 && res.status < 500)) {
+      if (res.ok || (res.status >= 200 && res.status < 500 && res.status !== 401)) {
         _circuitBreakerUntil = 0;
         return res;
       }
 
-      // If 401 Unauthorized occurs due to an expired session token, attempt single-flight refresh and retry
+      // If 401 Unauthorized occurs due to an expired/revoked session token, attempt single-flight refresh and retry
       if (res.status === 401 && attempt === 0 && !isAuthEndpoint && typeof window !== 'undefined') {
+        let refreshed = false;
         try {
           const refResult: any = await singleFlightRefreshSession();
           const refSession = refResult?.data?.session;
@@ -235,7 +236,24 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
               currentHeaders.set('Authorization', `Bearer ${refSession.access_token}`);
               init.headers = currentHeaders;
             }
-            continue;
+            refreshed = true;
+          }
+        } catch (_) {}
+        if (refreshed) continue;
+
+        // Refresh failed (e.g., revoked HS256 token): clear stale auth keys and redirect to login
+        try {
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+              localStorage.removeItem(k);
+            }
+          }
+          _cachedActiveSession = null;
+          _sessionVerifiedTimestamp = 0;
+          const p = window.location.pathname || '';
+          if (!p.includes('/login') && !p.startsWith('/vendor-login')) {
+            window.location.replace('/login');
           }
         } catch (_) {}
       }
@@ -319,6 +337,19 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
  * All browser queries run through the authenticated anon client (`supabase`) under RLS.
  */
 export const supabaseAdmin: typeof supabase | null = null;
+
+/**
+ * Returns Authorization Bearer header for authenticated backend API calls.
+ */
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
 
 /**
  * Table accessor shortcut.

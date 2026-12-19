@@ -8,7 +8,7 @@
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
 const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_i_pb_iFcxX0BEJFok_XfZA_gZF3W8mj';
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzaWFqZW1ycWFrZm5nYXNlaGhpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODQxNDEwOSwiZXhwIjoyMTAzOTkwMTA5fQ.D6xZ3REU8mTG9DmSufj8DnAH6qSyMvbukqyf5z9lvxc';
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
 function generateUuid() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -425,6 +425,14 @@ export async function checkBiometricDeviceHeartbeats() {
     const devices = Array.isArray(res.data) ? res.data : [];
     if (devices.length === 0) return;
 
+    const orgRes = await sbFetch('organizations?select=id,name');
+    const orgNameMap = {};
+    if (Array.isArray(orgRes.data)) {
+      for (const o of orgRes.data) {
+        if (o.id && o.name) orgNameMap[o.id] = o.name;
+      }
+    }
+
     const nowMs = Date.now();
     const TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes without heartbeat = offline
 
@@ -437,7 +445,7 @@ export async function checkBiometricDeviceHeartbeats() {
       const isDead = ageMs > TIMEOUT_MS;
 
       const devName = dev.device_name || `eSSL Device (${serial})`;
-      const orgLabel = dev.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' ? 'Electra EV' : 'Joy Corporate Solutions';
+      const orgLabel = orgNameMap[dev.organization_id] || dev.organization_id || 'Unknown Organization';
       const timeStr = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
 
       // If state is not yet tracked and the device has ALREADY been dead for > 15 mins (e.g. server restart),

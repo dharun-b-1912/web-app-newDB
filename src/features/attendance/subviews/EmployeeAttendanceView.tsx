@@ -217,7 +217,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
 
   useEffect(() => {
     const orgId = organization?.id || activeLegalEntity?.organization_id;
-    if (!orgId || !isSupabaseEnabled()) return;
+    if (!orgId || !isSupabaseEnabled) return;
     let cancelled = false;
     supabase
       .from('biometric_employee_mappings')
