@@ -48,17 +48,21 @@ import {
 } from 'lucide-react';
 import { api } from '../../../services/api';
 import { supabase } from '../../../lib/supabase';
+import { useTenant } from '../../../hooks/useTenant';
+import { getActiveOrgId } from '../../../services/attendance/biometricCommandService';
 import { smartShiftResolutionService, DEFAULT_SHIFTS, ShiftResolutionResult } from '../../../services/attendance/smartShiftResolutionService';
 import { cn } from '../../../lib/utils';
 
 export const AdaptiveShiftManagementView: React.FC = () => {
   const { showToast } = useToast();
+  const { organization } = useTenant();
+  const activeOrgId = organization?.id || getActiveOrgId();
 
   // 6 Workspace Tabs
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'ASSIGN' | 'DETECTION' | 'PLANNER' | 'EMPLOYEES' | 'EXCEPTIONS'>('OVERVIEW');
   const [loading, setLoading] = useState(false);
   const [employees, setEmployees] = useState<any[]>([]);
-  const [shifts, setShifts] = useState<any[]>(DEFAULT_SHIFTS);
+  const [shifts, setShifts] = useState<any[]>([]);
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
 
   // Search & Filtering
@@ -94,11 +98,13 @@ export const AdaptiveShiftManagementView: React.FC = () => {
       const empList = await api.getEmployees().catch(() => api.getEmployeesSync());
       setEmployees(empList || []);
 
-      const orgId = '0c621892-e938-4707-9957-13534ea32c19';
+      const orgId = activeOrgId || getActiveOrgId();
       const activeShifts = await smartShiftResolutionService.getActiveShifts(orgId);
-      setShifts(activeShifts.length > 0 ? activeShifts : DEFAULT_SHIFTS);
-      if (activeShifts.length > 0 && !assignShiftId) {
-        setAssignShiftId(activeShifts[0].id);
+      const isJoyCorp = orgId === '0c621892-e938-4707-9957-13534ea32c19';
+      const resolvedShifts = activeShifts.length > 0 ? activeShifts : (isJoyCorp ? DEFAULT_SHIFTS : []);
+      setShifts(resolvedShifts);
+      if (resolvedShifts.length > 0 && !assignShiftId) {
+        setAssignShiftId(resolvedShifts[0].id);
       }
 
       // Fetch active roster overrides from Supabase
@@ -116,7 +122,7 @@ export const AdaptiveShiftManagementView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [assignShiftId, showToast]);
+  }, [activeOrgId, assignShiftId, showToast]);
 
   useEffect(() => {
     loadData();
@@ -189,8 +195,9 @@ export const AdaptiveShiftManagementView: React.FC = () => {
       const selectedEmp = employees.find((e) => e.id === assignEmployeeId);
 
       // Save to Supabase shift_rosters table as authoritative override
+      const orgId = activeOrgId || getActiveOrgId();
       const { error } = await supabase.from('shift_rosters').upsert({
-        organization_id: '0c621892-e938-4707-9957-13534ea32c19',
+        organization_id: orgId,
         employee_id: assignEmployeeId,
         employee_code: selectedEmp?.employee_code || assignEmployeeId,
         employee_name: `${selectedEmp?.first_name || ''} ${selectedEmp?.last_name || ''}`.trim() || 'Employee',
@@ -224,7 +231,7 @@ export const AdaptiveShiftManagementView: React.FC = () => {
     setLoading(true);
     try {
       const res = await smartShiftResolutionService.resolveShiftForEmployeeDate({
-        organizationId: '0c621892-e938-4707-9957-13534ea32c19',
+        organizationId: activeOrgId || getActiveOrgId(),
         employeeId: emp.id,
         attendanceDate: selectedDate,
         firstPunchTime: '09:28:10', // Sample clock-in

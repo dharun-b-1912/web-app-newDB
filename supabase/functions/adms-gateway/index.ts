@@ -127,6 +127,24 @@ async function dispatchAndLogAirtelSms(
     return null;
   }
 
+  // Authoritative Tenant Feature Gate: Check organization_addon_entitlements ('sms_gateway')
+  try {
+    const { data: smsEntitlement } = await supabase
+      .from('organization_addon_entitlements')
+      .select('is_enabled')
+      .eq('organization_id', organizationId)
+      .eq('addon_key', 'sms_gateway')
+      .maybeSingle();
+
+    if (smsEntitlement?.is_enabled !== true) {
+      console.log(`[ADMS-EDGE] 🚫 Biometric SMS suppressed — 'sms_gateway' is disabled for organization ${organizationId} (${emp.first_name || emp.employee_code}).`);
+      return null;
+    }
+  } catch (entErr: any) {
+    console.warn('[ADMS-EDGE] Failed to verify sms_gateway entitlement, suppressing SMS safely:', entErr?.message || entErr);
+    return null;
+  }
+
   if (emp.sms_enabled === false || emp.communication_preference === 'BIOMETRIC_ONLY') {
     console.log(`[ADMS-EDGE] SMS suppressed by employee preference for ${emp.first_name || emp.employee_code}`);
     return null;
@@ -358,48 +376,10 @@ async function notifyDevelopersOfAnomaly(
     timeStyle: 'medium',
   });
 
-  const alertMsg = `🚨 *[CRITICAL DEV ALERT]* Joy PeopleHR Sentinel
-━━━━━━━━━━━━━━━━━━━━
-*Incident*: \`${incidentNumber}\` [${severity} · ${sentinelCode}]
-*Service*: ${service}
-*Occurrences*: ${occurrenceCount}
-*Location*: \`${location}\`
-*Time*: ${timestamp}
-
-*Summary*:
-${summary}
-${details ? `\n*Diagnostic Details*:\n\`\`\`${details.slice(0, 300)}\`\`\`` : ''}
-${remediation ? `\n*Action Steps*:\n${remediation}` : ''}
-━━━━━━━━━━━━━━━━━━━━`;
-
-  const phoneId = Deno.env.get('META_WA_PHONE_NUMBER_ID') || '1352826481241407';
-  const token = Deno.env.get('META_WA_ACCESS_TOKEN') || 'EAAVABkQlajUBSjPw0ZChZCPzoO3nFz2aI2tDnnkZBOsgUquxD0Dw8NZCIOKYfCr0vk7hDfWYyIiDuWkZCzqjhwU6CwnxnumN1IDlu9pKhAKFLOMUZAmGT0gOBZBhtcXZApEUGmUSHtNC7or1Nv3z9HKHtyvSVGF3dH5J2GbVGYKzsSMiuRvmJ8KhqdSIQV0kkAZDZD';
-
-  for (const phone of DEV_ALERT_RECIPIENTS) {
-    try {
-      const res = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: phone,
-          type: 'text',
-          text: { preview_url: false, body: alertMsg },
-        }),
-      });
-      const resData = await res.json().catch(() => ({}));
-      console.log(`[ADMS-DEV-ALERT] Dispatched alert to developer ${phone}:`, res.status, resData?.messages?.[0]?.id || resData?.error?.message);
-    } catch (e: any) {
-      console.warn(`[ADMS-DEV-ALERT] Failed dispatching alert to ${phone}:`, e?.message || e);
-    }
-  }
-
+  // Developer / Sentinel alerts route strictly to Telegram Ops Watchdog (@joy_ops_alert_bot)
+  // so customer/HR WhatsApp (JoypeopleHR) stays isolated from backend ops alerts.
   // ── Dispatch to Telegram Ops Watchdog (@joy_ops_alert_bot) ─────────────────
-  const tgToken = Deno.env.get('TELEGRAM_BOT_TOKEN') || '9137821052:AAH40OpD041tLdmC0_fheiZbk9_AxGs2TQ0';
+  const tgToken = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
   const tgChats = (Deno.env.get('TELEGRAM_CHAT_ID') || '-5189746331,9155594412').split(',').map(s => s.trim()).filter(Boolean);
 
   const tgHtml = `🚨 <b>[CRITICAL DEV ALERT] JOY SENTINEL</b>
@@ -464,12 +444,158 @@ async function redisSet(key: string, value: string, exSeconds?: number): Promise
   } catch (_) {}
 }
 
+async function redisSetPost(key: string, value: string, exSeconds?: number): Promise<void> {
+  try {
+    const url = exSeconds
+      ? `${UPSTASH_URL}/set/${encodeURIComponent(key)}?EX=${exSeconds}`
+      : `${UPSTASH_URL}/set/${encodeURIComponent(key)}`;
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${UPSTASH_TOKEN}`,
+        'Content-Type': 'text/plain',
+      },
+      body: value,
+    });
+  } catch (_) {}
+}
+
 async function redisDel(key: string): Promise<void> {
   try {
     await fetch(`${UPSTASH_URL}/del/${encodeURIComponent(key)}`, {
       headers: { Authorization: `Bearer ${UPSTASH_TOKEN}` },
     });
   } catch (_) {}
+}
+
+function resolveVerificationMode(vCode: string): string {
+  const code = String(vCode || '').trim();
+  if (code === '15' || code === '16' || code === '255') return 'FACE';
+  return 'BIOMETRIC';
+}
+
+async function resolveTenantAdaptiveShift(
+  supabase: any,
+  organizationId: string,
+  eventIstHour: number,
+  tenantShiftCache: Map<string, any[]>
+): Promise<{ shiftId: string | null; shiftCode: string; lateMins: number; earlyOtMins: number }> {
+  const graceMins = 15;
+
+  // Preserve tuned Electra EV multi-shift adaptive resolution
+  if (organizationId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e') {
+    let adaptiveShiftId = '03af7148-163b-4263-b080-df44cd9f564d';
+    let adaptiveShiftCode = 'SHIFT-1';
+    let adaptiveShiftStartHour = 6.0;
+
+    if (eventIstHour >= 4.0 && eventIstHour < 7.75) {
+      adaptiveShiftId = '03af7148-163b-4263-b080-df44cd9f564d';
+      adaptiveShiftCode = 'SHIFT-1';
+      adaptiveShiftStartHour = 6.0;
+    } else if (eventIstHour >= 7.75 && eventIstHour < 9.25) {
+      adaptiveShiftId = '659ba299-eb9b-432b-ab42-e456fd630be0';
+      adaptiveShiftCode = 'GEN-01';
+      adaptiveShiftStartHour = 8.5;
+    } else if (eventIstHour >= 9.25 && eventIstHour < 18.0) {
+      adaptiveShiftId = '98c0f403-5523-4e52-b044-c55b1f112c21';
+      adaptiveShiftCode = 'SHIFT-2';
+      adaptiveShiftStartHour = 14.5;
+    } else {
+      adaptiveShiftId = 'b6775e9f-31da-4df1-a423-1af07e0965c5';
+      adaptiveShiftCode = 'SHIFT-3';
+      adaptiveShiftStartHour = 23.0;
+    }
+
+    let lateMins = 0;
+    let earlyOtMins = 0;
+    if (eventIstHour > adaptiveShiftStartHour + graceMins / 60.0) {
+      lateMins = Math.round((eventIstHour - adaptiveShiftStartHour) * 60);
+    } else if (eventIstHour < adaptiveShiftStartHour) {
+      const earlyDiff = Math.round((adaptiveShiftStartHour - eventIstHour) * 60);
+      if (earlyDiff >= 30) earlyOtMins = earlyDiff;
+    }
+    return { shiftId: adaptiveShiftId, shiftCode: adaptiveShiftCode, lateMins, earlyOtMins };
+  }
+
+  // BAS J INDUSTRIES (44119fef-c892-481e-b2b8-bb76623c79ea): 3-shift Smart Adaptive
+  // Shift 1: 08:00 AM - 04:30 PM | Shift 2: 04:30 PM - 12:30 AM | Shift 3: 12:30 AM - 08:00 AM
+  if (organizationId === '44119fef-c892-481e-b2b8-bb76623c79ea') {
+    let adaptiveShiftId = '2f6c1b71-97aa-4c41-856d-4e970c94aec7';
+    let adaptiveShiftCode = 'SHIFT-1';
+    let adaptiveShiftStartHour = 8.0;
+
+    if (eventIstHour >= 5.5 && eventIstHour < 13.5) {
+      adaptiveShiftId = '2f6c1b71-97aa-4c41-856d-4e970c94aec7';
+      adaptiveShiftCode = 'SHIFT-1';
+      adaptiveShiftStartHour = 8.0;
+    } else if (eventIstHour >= 13.5 && eventIstHour < 22.0) {
+      adaptiveShiftId = 'd7e854a8-085d-48f6-88cf-091bfa69f859';
+      adaptiveShiftCode = 'SHIFT-2';
+      adaptiveShiftStartHour = 16.5;
+    } else {
+      adaptiveShiftId = 'dc1c816e-2a78-4acd-a2fc-1c3a77b6b5b8';
+      adaptiveShiftCode = 'SHIFT-3';
+      adaptiveShiftStartHour = 0.5;
+    }
+
+    let lateMins = 0;
+    let earlyOtMins = 0;
+    const normalizedHour = (adaptiveShiftCode === 'SHIFT-3' && eventIstHour >= 22.0)
+      ? eventIstHour - 24.0
+      : eventIstHour;
+    if (normalizedHour > adaptiveShiftStartHour + graceMins / 60.0) {
+      lateMins = Math.round((normalizedHour - adaptiveShiftStartHour) * 60);
+    } else if (normalizedHour < adaptiveShiftStartHour) {
+      const earlyDiff = Math.round((adaptiveShiftStartHour - normalizedHour) * 60);
+      if (earlyDiff >= 30) earlyOtMins = earlyDiff;
+    }
+    return { shiftId: adaptiveShiftId, shiftCode: adaptiveShiftCode, lateMins, earlyOtMins };
+  }
+
+  let orgShifts = tenantShiftCache.get(organizationId);
+  if (!orgShifts) {
+    const { data } = await supabase
+      .from('shifts')
+      .select('id, code, name, start_time')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+    orgShifts = Array.isArray(data) ? data : [];
+    tenantShiftCache.set(organizationId, orgShifts);
+  }
+
+  if (orgShifts.length === 0) {
+    return { shiftId: null, shiftCode: 'GEN-01', lateMins: 0, earlyOtMins: 0 };
+  }
+
+  let bestShift = orgShifts[0];
+  let bestDiff = 999;
+  for (const s of orgShifts) {
+    const parts = String(s.start_time || '09:00:00').split(':');
+    const sh = (parseInt(parts[0], 10) || 9) + (parseInt(parts[1], 10) || 0) / 60;
+    const diff = Math.abs(eventIstHour - sh);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestShift = s;
+    }
+  }
+
+  const sp = String(bestShift.start_time || '09:00:00').split(':');
+  const startHour = (parseInt(sp[0], 10) || 9) + (parseInt(sp[1], 10) || 0) / 60;
+  let lateMins = 0;
+  let earlyOtMins = 0;
+  if (eventIstHour > startHour + graceMins / 60.0) {
+    lateMins = Math.round((eventIstHour - startHour) * 60);
+  } else if (eventIstHour < startHour) {
+    const earlyDiff = Math.round((startHour - eventIstHour) * 60);
+    if (earlyDiff >= 30) earlyOtMins = earlyDiff;
+  }
+
+  return {
+    shiftId: bestShift.id,
+    shiftCode: bestShift.code || bestShift.name || 'GEN-01',
+    lateMins,
+    earlyOtMins,
+  };
 }
 
 serve(async (req: Request) => {
@@ -486,13 +612,17 @@ serve(async (req: Request) => {
     const sn = (url.searchParams.get('SN') || url.searchParams.get('sn') || jsonBody?.sn || jsonBody?.SN || '').trim();
 
     if (sn === 'JNP2263200782') {
+      const headersObj: Record<string, string> = {};
+      req.headers.forEach((value, key) => {
+        headersObj[key] = value;
+      });
       await redisSet(`adms_debug_hit:${sn}`, JSON.stringify({
         timestamp: new Date().toISOString(),
         url: req.url,
         pathname,
         method: req.method,
         host: req.headers.get('host'),
-        headers: Object.fromEntries(req.headers.entries())
+        headers: headersObj,
       }), 86400);
     }
 
@@ -518,6 +648,31 @@ serve(async (req: Request) => {
       await redisSet(`adms_cmd_queue:${targetSn}`, commandText, 86400);
       // Also clear auto lock so periodic sync can proceed immediately
       await redisDel(`adms_auto_lock:${targetSn}`);
+      // Postgres fallback queue (works even if Redis is over quota)
+      try {
+        const { data: devRow } = await supabase
+          .from('biometric_devices')
+          .select('organization_id')
+          .eq('serial_number', targetSn)
+          .maybeSingle();
+        if (devRow?.organization_id) {
+          await supabase.from('attendance_ingestion_audit_logs').insert({
+            organization_id: devRow.organization_id,
+            source: 'ADMS_CMD',
+            punch_type: 'BIOMETRIC',
+            verification_mode: 'FACE',
+            device_id: targetSn,
+            event_timestamp: new Date().toISOString(),
+            received_at: new Date().toISOString(),
+            accepted: false,
+            outcome: 'QUEUED_CMD',
+            reason: `Queued ADMS command for ${targetSn}`,
+            raw_payload: { command: commandText },
+          });
+        }
+      } catch (qErr) {
+        console.warn('[ADMS-EDGE] Postgres queue fallback insert notice:', qErr);
+      }
       console.log(`[ADMS-EDGE] 📥 Command queued for terminal ${targetSn} (length: ${commandText.length} bytes)`);
       return new Response(JSON.stringify({
         success: true,
@@ -643,6 +798,100 @@ serve(async (req: Request) => {
 
     let parsedCount = 0;
 
+    // Extract & persist enrolled hardware users when terminal uploads OPERLOG / USERINFO
+    if ((table === 'OPERLOG' || table === 'USERINFO' || table === 'USER' || table === 'BIODATA') && bodyText.trim()) {
+      runBackground((async () => {
+        const lines = bodyText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const existingRaw = await redisGet(`adms_device_users:${sn}`);
+        const userMap: Record<string, any> = {};
+        if (existingRaw) {
+          try {
+            const parsed = JSON.parse(existingRaw);
+            if (Array.isArray(parsed)) {
+              for (const u of parsed) {
+                if (u?.pin) userMap[String(u.pin)] = u;
+              }
+            }
+          } catch (_) {}
+        }
+
+        let touched = false;
+        for (const line of lines) {
+          if (line.startsWith('USER ')) {
+            const kv: Record<string, string> = {};
+            for (const token of line.slice(5).split('\t')) {
+              const eqIdx = token.indexOf('=');
+              if (eqIdx > 0) {
+                kv[token.slice(0, eqIdx).trim()] = token.slice(eqIdx + 1).trim();
+              }
+            }
+            const pin = kv['PIN'] || kv['Pin'] || kv['pin'];
+            if (pin) {
+              const prev = userMap[pin] || { pin, fingerprintCount: 0, faceEnrolled: false };
+              userMap[pin] = {
+                ...prev,
+                pin,
+                name: kv['Name'] || prev.name || `User ${pin}`,
+                privilege: kv['Pri'] === '14' || kv['Pri'] === '6' ? 'ADMIN' : (prev.privilege || 'USER'),
+                cardNumber: kv['Card'] && kv['Card'] !== '0' ? kv['Card'] : (prev.cardNumber || null),
+                groupId: kv['Grp'] || prev.groupId || '1',
+                updatedAt: new Date().toISOString(),
+              };
+              touched = true;
+            }
+          } else if (line.startsWith('FP ')) {
+            const m = line.match(/PIN=([^\t\s]+)/i);
+            if (m?.[1]) {
+              const pin = m[1].trim();
+              const prev = userMap[pin] || { pin, name: `User ${pin}`, privilege: 'USER', fingerprintCount: 0, faceEnrolled: false };
+              prev.fingerprintCount = Math.max(1, Number(prev.fingerprintCount || 0));
+              userMap[pin] = prev;
+              touched = true;
+            }
+          } else if (line.startsWith('FACE ') || (line.startsWith('BIODATA ') && line.toUpperCase().includes('TYPE=9'))) {
+            const m = line.match(/PIN=([^\t\s]+)/i);
+            if (m?.[1]) {
+              const pin = m[1].trim();
+              const prev = userMap[pin] || { pin, name: `User ${pin}`, privilege: 'USER', fingerprintCount: 0, faceEnrolled: false };
+              prev.faceEnrolled = true;
+              userMap[pin] = prev;
+              touched = true;
+            }
+          }
+        }
+
+        if (touched) {
+          const usersList = Object.values(userMap);
+          await redisSetPost(`adms_device_users:${sn}`, JSON.stringify(usersList), 2592000);
+          try {
+            const { data: devRow } = await supabase
+              .from('biometric_devices')
+              .select('organization_id')
+              .eq('serial_number', sn)
+              .maybeSingle();
+            if (devRow?.organization_id) {
+              await supabase.from('attendance_ingestion_audit_logs').insert({
+                organization_id: devRow.organization_id,
+                source: 'ADMS_USERINFO',
+                punch_type: 'BIOMETRIC',
+                verification_mode: 'FACE',
+                device_id: sn,
+                event_timestamp: new Date().toISOString(),
+                received_at: new Date().toISOString(),
+                accepted: true,
+                outcome: 'DEVICE_USERINFO',
+                reason: `Synced ${usersList.length} device users from ${sn}`,
+                raw_payload: { users: usersList },
+              });
+            }
+          } catch (uErr) {
+            console.warn('[ADMS-EDGE] Postgres userinfo save notice:', uErr);
+          }
+          console.log(`[ADMS-EDGE] 👥 Synced ${usersList.length} enrolled device users for terminal ${sn}`);
+        }
+      })());
+    }
+
     // Process Attendance Punches asynchronously via EdgeRuntime.waitUntil
     // Returning OK\n immediately (<20ms) guarantees the terminal gets instant 200 OK
     // so live employee check-in / check-out is NEVER interrupted or delayed by DB queries!
@@ -651,14 +900,33 @@ serve(async (req: Request) => {
         const lines = bodyText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         const currentIstToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-        // Load all employees across the authorized tenants sharing this hardware terminal
-        const { data: emps } = await supabase
-          .from('employees')
-          .select('id, employee_code, first_name, last_name, display_name, phone, organization_id, reporting_manager_id, department_id, sms_enabled, communication_preference')
-          .in('organization_id', authorizedOrgIds);
+        // Load all employees and explicit biometric PIN mappings across the authorized tenants sharing this terminal
+        const [{ data: emps }, { data: bioMappings }] = await Promise.all([
+          supabase
+            .from('employees')
+            .select('id, employee_code, first_name, last_name, display_name, phone, organization_id, reporting_manager_id, department_id, sms_enabled, communication_preference')
+            .in('organization_id', authorizedOrgIds),
+          supabase
+            .from('biometric_employee_mappings')
+            .select('employee_id, biometric_user_id, biometric_user_code, organization_id')
+            .in('organization_id', authorizedOrgIds),
+        ]);
 
         const candidateEmployees = emps || [];
+        const empByIdMap = new Map<string, any>();
+        for (const ce of candidateEmployees) {
+          empByIdMap.set(ce.id, ce);
+        }
+        const mappingByPin = new Map<string, any>();
+        for (const bm of (bioMappings || [])) {
+          const mappedEmp = empByIdMap.get(bm.employee_id);
+          if (mappedEmp) {
+            if (bm.biometric_user_id) mappingByPin.set(String(bm.biometric_user_id).trim().toLowerCase(), mappedEmp);
+            if (bm.biometric_user_code) mappingByPin.set(String(bm.biometric_user_code).trim().toLowerCase(), mappedEmp);
+          }
+        }
         const historicalPunches: any[] = [];
+        const tenantShiftCache = new Map<string, any[]>();
 
         for (const line of lines) {
         const parts = line.split('\t');
@@ -667,18 +935,56 @@ serve(async (req: Request) => {
         const pin = parts[0].trim();
         const timeStr = parts[1].trim(); // YYYY-MM-DD HH:MM:SS
         const vCode = parts[2] || '15';
+        const verificationMode = resolveVerificationMode(vCode);
         const sCode = parts[3] || '0';
 
-        // Dynamically resolve employee across authorized organizations by PIN / employee_code
+        // Fast-skip punches older than Dec 1, 2026 so old terminal buffers flush in milliseconds
+        if (timeStr < '2026-12-01') {
+          parsedCount++;
+          continue;
+        }
+
+        // 1. Check explicit biometric_employee_mappings first, then match numeric PIN against employee_code
         const numericPin = pin.replace(/\D/g, '');
-        const emp = candidateEmployees.find((e: any) => {
-          const codeNum = String(e.employee_code || '').replace(/\D/g, '');
-          return codeNum === numericPin || parseInt(codeNum, 10) === parseInt(numericPin, 10);
-        });
+        const emp =
+          mappingByPin.get(pin.toLowerCase()) ||
+          mappingByPin.get(numericPin.toLowerCase()) ||
+          candidateEmployees.find((e: any) => {
+            const codeNum = String(e.employee_code || '').replace(/\D/g, '');
+            if (!codeNum || !numericPin) return false;
+            return codeNum === numericPin || parseInt(codeNum, 10) === parseInt(numericPin, 10);
+          });
 
         if (!emp) {
           console.log(`[ADMS-EDGE] PIN #${pin} not matched across authorized tenants: ${authorizedOrgIds.join(', ')}`);
-          // Preserve unmapped punch telemetry in Redis outbox so physical punches are never dropped
+          // Persist unmapped punch telemetry directly in Postgres (never lost even if Redis quota is exceeded)
+          try {
+            const primaryOrgId = defaultDevice?.organization_id || authorizedOrgIds[0];
+            if (primaryOrgId) {
+              await supabase.from('attendance_ingestion_audit_logs').insert({
+                organization_id: primaryOrgId,
+                employee_id: null,
+                source: 'ADMS_PUSH',
+                punch_type: 'BIOMETRIC',
+                verification_mode: verificationMode,
+                device_id: sn || defaultDevice?.id || 'unknown',
+                event_timestamp: new Date().toISOString(),
+                received_at: new Date().toISOString(),
+                accepted: false,
+                outcome: 'UNMAPPED_PIN',
+                reason: `Unmapped biometric PIN #${pin} from terminal ${sn || 'unknown'}`,
+                raw_payload: {
+                  pin,
+                  time: timeStr,
+                  serial_number: sn,
+                  verify_code: vCode,
+                  status_code: sCode,
+                  communication_method: 'ADMS_PUSH',
+                },
+              });
+            }
+          } catch (_) {}
+          // Best-effort Redis cache
           try {
             const unmappedKey = `adms_unmapped_punches:${sn || 'unknown'}:${pin}`;
             await redisSet(unmappedKey, JSON.stringify({
@@ -818,8 +1124,8 @@ serve(async (req: Request) => {
             // Genuine Shift 2 Overtime Checkout: Checked in afternoon (12:00-18:00 IST), punched out 00:00-05:00 IST next morning
             const isShift2Overtime = yInIstHour >= 12.0 && yInIstHour < 18.0 && eventIstHour <= 5.0 && yTotalMins >= 300 && yTotalMins <= 960;
 
-            // Genuine Shift 3 Night Checkout: Checked in night/early morning (>= 18:00 or < 05:00), punched out morning <= 08:30 IST
-            const isShift3Night = (yInIstHour >= 18.0 || yInIstHour < 5.0) && eventIstHour <= 8.5 && yTotalMins >= 180 && yTotalMins <= 840;
+            // Genuine Shift 3 Night Checkout: Checked in night/early morning (>= 18:00 or < 05:00), punched out morning <= 09:00 IST
+            const isShift3Night = (yInIstHour >= 18.0 || yInIstHour < 5.0) && eventIstHour <= 9.0 && yTotalMins >= 180 && yTotalMins <= 840;
 
             if (isShift2Overtime || isShift3Night) {
               const yOvertimeMins = Math.max(0, yTotalMins - 480);
@@ -916,45 +1222,13 @@ serve(async (req: Request) => {
               console.log(`[ADMS-EDGE] 🛡️ Ignored morning duplicate scan for ${emp.first_name} (PIN #${pin}) at ${timeFormatted}. Original check-in remains at ${existingDaily.first_check_in}.`);
             }
           } else {
-            // Case 1C: First arrival of the day!
-            // Smart Adaptive Shift Resolution for Electra EV (supporting workers arriving 2 to 4 hours early):
-            // - 04:00 AM to 07:45 AM: SHIFT-1 (06:00 - 14:30) [includes late arrivals up to 07:45 AM]
-            // - 07:45 AM to 09:15 AM: GEN-01 (08:30 - 17:00)
-            // - 09:15 AM to 18:00 PM: SHIFT-2 (14:30 - 23:00) [Workers arriving 2-4h early for Shift 2 arrive from 09:15 onwards]
-            // - 18:00 PM to 04:00 AM: SHIFT-3 (23:00 - 06:00, Overnight)
-            let adaptiveShiftId = '03af7148-163b-4263-b080-df44cd9f564d';
-            let adaptiveShiftCode = 'SHIFT-1';
-            let adaptiveShiftStartHour = 6.0;
-            const adaptiveGraceMins = 15;
-
-            if (eventIstHour >= 4.0 && eventIstHour < 7.75) {
-              adaptiveShiftId = '03af7148-163b-4263-b080-df44cd9f564d';
-              adaptiveShiftCode = 'SHIFT-1';
-              adaptiveShiftStartHour = 6.0;
-            } else if (eventIstHour >= 7.75 && eventIstHour < 9.25) {
-              adaptiveShiftId = '659ba299-eb9b-432b-ab42-e456fd630be0';
-              adaptiveShiftCode = 'GEN-01';
-              adaptiveShiftStartHour = 8.5;
-            } else if (eventIstHour >= 9.25 && eventIstHour < 18.0) {
-              adaptiveShiftId = '98c0f403-5523-4e52-b044-c55b1f112c21';
-              adaptiveShiftCode = 'SHIFT-2';
-              adaptiveShiftStartHour = 14.5;
-            } else {
-              adaptiveShiftId = 'b6775e9f-31da-4df1-a423-1af07e0965c5';
-              adaptiveShiftCode = 'SHIFT-3';
-              adaptiveShiftStartHour = 23.0;
-            }
-
-            let adaptiveLateMins = 0;
-            let adaptiveEarlyOtMins = 0;
-            if (eventIstHour > (adaptiveShiftStartHour + adaptiveGraceMins / 60.0)) {
-              adaptiveLateMins = Math.round((eventIstHour - adaptiveShiftStartHour) * 60);
-            } else if (eventIstHour < adaptiveShiftStartHour) {
-              const earlyDiff = Math.round((adaptiveShiftStartHour - eventIstHour) * 60);
-              if (earlyDiff >= 30) {
-                adaptiveEarlyOtMins = earlyDiff;
-              }
-            }
+            // Case 1C: First arrival of the day — resolve tenant-scoped shift cleanly
+            const {
+              shiftId: adaptiveShiftId,
+              shiftCode: adaptiveShiftCode,
+              lateMins: adaptiveLateMins,
+              earlyOtMins: adaptiveEarlyOtMins,
+            } = await resolveTenantAdaptiveShift(supabase, organizationId, eventIstHour, tenantShiftCache);
 
             await supabase.from('attendance_punches').insert({
               employee_id: emp.id,
@@ -963,7 +1237,7 @@ serve(async (req: Request) => {
               punch_time: eventUtcIso,
               punch_type: 'CHECK_IN',
               punch_source: 'BIOMETRIC',
-              verification_mode: 'FACE',
+              verification_mode: verificationMode,
               attendance_date: todayDate,
             });
 
@@ -1000,27 +1274,12 @@ serve(async (req: Request) => {
         // RULE 2: LATE AFTERNOON FIRST ARRIVAL (Shift started after 13:00 IST)
         // =====================================================================
         if (!hasFirstCheckIn) {
-          let adaptiveShiftId = '98c0f403-5523-4e52-b044-c55b1f112c21'; // SHIFT-2
-          let adaptiveShiftCode = 'SHIFT-2';
-          let adaptiveShiftStartHour = 14.5;
-          const adaptiveGraceMins = 15;
-
-          if (eventIstHour >= 18.0) {
-            adaptiveShiftId = 'b6775e9f-31da-4df1-a423-1af07e0965c5';
-            adaptiveShiftCode = 'SHIFT-3';
-            adaptiveShiftStartHour = 23.0;
-          }
-
-          let adaptiveLateMins = 0;
-          let adaptiveEarlyOtMins = 0;
-          if (eventIstHour > (adaptiveShiftStartHour + adaptiveGraceMins / 60.0)) {
-            adaptiveLateMins = Math.round((eventIstHour - adaptiveShiftStartHour) * 60);
-          } else if (eventIstHour < adaptiveShiftStartHour) {
-            const earlyDiff = Math.round((adaptiveShiftStartHour - eventIstHour) * 60);
-            if (earlyDiff >= 30) {
-              adaptiveEarlyOtMins = earlyDiff;
-            }
-          }
+          const {
+            shiftId: adaptiveShiftId,
+            shiftCode: adaptiveShiftCode,
+            lateMins: adaptiveLateMins,
+            earlyOtMins: adaptiveEarlyOtMins,
+          } = await resolveTenantAdaptiveShift(supabase, organizationId, eventIstHour, tenantShiftCache);
 
           await supabase.from('attendance_punches').insert({
             employee_id: emp.id,
@@ -1029,7 +1288,7 @@ serve(async (req: Request) => {
             punch_time: eventUtcIso,
             punch_type: 'CHECK_IN',
             punch_source: 'BIOMETRIC',
-            verification_mode: 'FACE',
+            verification_mode: verificationMode,
             attendance_date: todayDate,
           });
 
@@ -1226,9 +1485,27 @@ serve(async (req: Request) => {
       await redisSet(`adms_last_getrequest:${sn}`, new Date().toISOString(), 86400);
     }
 
-    // A. Check if explicit command is queued in Upstash Redis
+    // A. Check if explicit command is queued in Upstash Redis (or Postgres fallback)
     const queueKey = `adms_cmd_queue:${sn}`;
-    const queuedCmd = sn ? await redisGet(queueKey) : null;
+    let queuedCmd = sn ? await redisGet(queueKey) : null;
+    let pgCmdRowId: string | null = null;
+    if (!queuedCmd && sn) {
+      try {
+        const { data: pgCmd } = await supabase
+          .from('attendance_ingestion_audit_logs')
+          .select('id, raw_payload')
+          .eq('device_id', sn)
+          .eq('outcome', 'QUEUED_CMD')
+          .eq('accepted', false)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (pgCmd?.raw_payload?.command) {
+          queuedCmd = String(pgCmd.raw_payload.command);
+          pgCmdRowId = pgCmd.id;
+        }
+      } catch (_) {}
+    }
 
     if (queuedCmd) {
       const allLines = queuedCmd.split('\n').filter((l: string) => l.trim().length > 0);
@@ -1239,8 +1516,18 @@ serve(async (req: Request) => {
 
       if (remaining.length > 0) {
         await redisSet(queueKey, remaining, 604800);
+        if (pgCmdRowId) {
+          await supabase.from('attendance_ingestion_audit_logs')
+            .update({ raw_payload: { command: remaining } })
+            .eq('id', pgCmdRowId);
+        }
       } else {
         await redisDel(queueKey);
+        if (pgCmdRowId) {
+          await supabase.from('attendance_ingestion_audit_logs')
+            .update({ accepted: true, reason: `Dispatched ADMS command to ${sn}` })
+            .eq('id', pgCmdRowId);
+        }
       }
 
       if (sn) {
@@ -1261,13 +1548,18 @@ serve(async (req: Request) => {
       });
     }
 
-    // B. Check automatic periodic log sync lock (every 30 mins)
+    // B. Check automatic periodic log sync lock (every 30 mins, with in-memory fallback when Redis is over quota)
     const lockKey = `adms_auto_lock:${sn}`;
     const lock = sn ? await redisGet(lockKey) : '1';
-    if (!lock) {
+    const memLockTs = sn ? (globalThis as any).__admsAutoLock?.[sn] || 0 : Date.now();
+    const memLocked = Date.now() - memLockTs < 1800 * 1000;
+    if (!lock && !memLocked) {
+      (globalThis as any).__admsAutoLock = (globalThis as any).__admsAutoLock || {};
+      if (sn) (globalThis as any).__admsAutoLock[sn] = Date.now();
       await redisSet(lockKey, '1', 1800); // 30-min cooldown
-      const autoCmd = `C:1001:CHECK\nC:1002:DATA QUERY ATTLOG`;
-      console.log(`[ADMS-EDGE] 🔄 Periodic automatic punch sync triggered for terminal ${sn}`);
+      const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const autoCmd = `C:1001:CHECK\nC:1002:DATA QUERY ATTLOG StartTime=${todayIst} 00:00:00`;
+      console.log(`[ADMS-EDGE] 🔄 Periodic automatic punch sync triggered for terminal ${sn} (since ${todayIst})`);
       return new Response(`${autoCmd}\n`, {
         status: 200,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },

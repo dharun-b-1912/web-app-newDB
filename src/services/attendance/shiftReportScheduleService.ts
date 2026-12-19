@@ -221,6 +221,46 @@ class ShiftReportScheduleService {
         localStorage.setItem(`${STORAGE_PREFIX}${orgId}`, JSON.stringify(updated));
       }
     } catch (_) {}
+
+    // Persist shift rules to Supabase so pg_cron shift scheduler runs automatically
+    try {
+      const { data: existing } = await supabase
+        .from('attendance_report_schedules')
+        .select('id, custom_note')
+        .eq('organization_id', orgId)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const baseNote = (existing?.custom_note || 'Daily workforce attendance audit & shift-wise MIS automation.')
+        .split('__SHIFT_RULES__:')[0]
+        .trim();
+      const syncedNote = `${baseNote}\n__SHIFT_RULES__:${JSON.stringify(updated)}`;
+
+      if (existing?.id) {
+        await supabase
+          .from('attendance_report_schedules')
+          .update({
+            shift_schedules: updated.rules,
+            custom_note: syncedNote,
+            updated_at: updated.updatedAt,
+          })
+          .eq('id', existing.id);
+      } else {
+        await supabase
+          .from('attendance_report_schedules')
+          .insert({
+            organization_id: orgId,
+            enabled: updated.enabled,
+            shift_schedules: updated.rules,
+            custom_note: syncedNote,
+            updated_at: updated.updatedAt,
+          });
+      }
+    } catch (err) {
+      console.warn('[ShiftReportScheduleService] Supabase persist notice:', err);
+    }
+
     return updated;
   }
 
@@ -236,7 +276,7 @@ class ShiftReportScheduleService {
       const rowShiftCode = String(
         row.shift?.shift_code ||
         (row.shift as any)?.code ||
-        row.roster?.shift_code ||
+        (row.roster?.is_override ? row.roster.shift_code : '') ||
         ''
       ).toUpperCase();
       const rowShiftName = String(row.shift?.shift_name || row.record?.shift_name || '').toUpperCase();

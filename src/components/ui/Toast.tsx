@@ -30,7 +30,10 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       msg = String(messageOrObj || '');
     }
 
-    setToasts(prev => [...prev, { id, message: msg, type: toastType }]);
+    const trimmedMsg = msg.trim();
+    if (!trimmedMsg) return;
+
+    setToasts(prev => [...prev, { id, message: trimmedMsg, type: toastType }]);
 
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));

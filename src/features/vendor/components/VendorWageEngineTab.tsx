@@ -83,15 +83,16 @@ function StatusBadge({ status }: { status: WageLineStatus }) {
 // MAIN WAGE ENGINE COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
 export default function VendorWageEngineTab({
-  vendorId = 'VND-JOY-01',
+  vendorId,
 }: {
   vendorId?: string;
   initialDataset?: string;
 }) {
   const [vendorsList, setVendorsList] = useState<VendorMasterRecord[]>([]);
-  const [selectedVendorId, setSelectedVendorId] = useState<string>(vendorId);
+  const [selectedVendorId, setSelectedVendorId] = useState<string>(vendorId || '');
   const [selectedVendor, setSelectedVendor] = useState<VendorMasterRecord | null>(null);
-  const [currentOrgName, setCurrentOrgName] = useState<string>('Joy Corporate Solutions Pvt Ltd');
+  const [currentOrgId, setCurrentOrgId] = useState<string>('c5ab6b03-adde-47cc-a033-064f4c39b21e');
+  const [currentOrgName, setCurrentOrgName] = useState<string>('Electra EV');
   const [isLoadingVendors, setIsLoadingVendors] = useState<boolean>(true);
 
   // ── Live employee wage configs fetched from vendor_workers + employees tables ──
@@ -105,31 +106,53 @@ export default function VendorWageEngineTab({
   useEffect(() => {
     let active = true;
     setIsLoadingVendors(true);
-    Promise.all([
-      VendorMasterService.listVendors(),
-      tenantContextService.resolveAuthoritativeContext().catch(() => null),
-    ])
-      .then(([vendorRes, tenantCtx]) => {
+
+    tenantContextService.resolveAuthoritativeContext()
+      .catch(() => null)
+      .then(async (tenantCtx) => {
         if (!active) return;
-        if (vendorRes.success && vendorRes.vendors.length > 0) {
-          setVendorsList(vendorRes.vendors);
-          const matched = vendorRes.vendors.find(
+        const orgId = tenantCtx?.organizationId || undefined;
+        if (orgId) {
+          setCurrentOrgId(orgId);
+        }
+        if (tenantCtx?.organizationName) {
+          setCurrentOrgName(tenantCtx.organizationName);
+        }
+
+        const vendorRes = await VendorMasterService.listVendors({ organizationId: orgId });
+        if (!active) return;
+
+        let rawVendors = vendorRes.success ? (vendorRes.vendors || []) : [];
+
+        // Strict multi-tenant deduplication: prevent identical vendor entries from appearing twice
+        const seenNames = new Set<string>();
+        const uniqueVendors: VendorMasterRecord[] = [];
+        for (const v of rawVendors) {
+          const normKey = (v.legalName || v.tradeName || '').trim().toLowerCase();
+          if (!seenNames.has(normKey)) {
+            seenNames.add(normKey);
+            uniqueVendors.push(v);
+          }
+        }
+
+        if (uniqueVendors.length > 0) {
+          setVendorsList(uniqueVendors);
+          const matched = uniqueVendors.find(
             (v) => v.id === selectedVendorId || v.vendorCode === selectedVendorId
           );
           if (matched) {
             setSelectedVendor(matched);
+            setSelectedVendorId(matched.vendorCode || matched.id);
           } else {
-            setSelectedVendor(vendorRes.vendors[0]);
-            setSelectedVendorId(vendorRes.vendors[0].vendorCode || vendorRes.vendors[0].id);
+            setSelectedVendor(uniqueVendors[0]);
+            setSelectedVendorId(uniqueVendors[0].vendorCode || uniqueVendors[0].id);
           }
-        }
-        if (tenantCtx?.organizationName) {
-          setCurrentOrgName(tenantCtx.organizationName);
         }
       })
       .finally(() => {
         if (active) setIsLoadingVendors(false);
       });
+
     return () => {
       active = false;
     };
@@ -620,7 +643,7 @@ export default function VendorWageEngineTab({
   };
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="space-y-5 pb-12 w-full min-w-0 max-w-full">
       {/* ── TOP HEADER & WORKSPACE BANNER ───────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
@@ -692,10 +715,10 @@ export default function VendorWageEngineTab({
       </div>
 
       {/* ── REALTIME LIVE COMPANY & VENDOR SELECTION BAR ──────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-gray-200 shadow-2xs">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Active Vendor:</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-gray-200 shadow-2xs w-full min-w-0">
+        <div className="flex items-center gap-3 flex-wrap min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider shrink-0">Active Vendor:</span>
             {vendorsList.length > 0 ? (
               <select
                 value={selectedVendorId}
@@ -705,7 +728,7 @@ export default function VendorWageEngineTab({
                   const v = vendorsList.find((x) => x.id === newId || x.vendorCode === newId);
                   setSelectedVendor(v || null);
                 }}
-                className="text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-1.5 focus:ring-2 focus:ring-[#07563D] outline-hidden cursor-pointer"
+                className="text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-1.5 focus:ring-2 focus:ring-[#07563D] outline-hidden cursor-pointer max-w-[260px] sm:max-w-md truncate"
               >
                 {vendorsList.map((v) => (
                   <option key={v.id} value={v.vendorCode || v.id}>
@@ -715,7 +738,7 @@ export default function VendorWageEngineTab({
               </select>
             ) : (
               <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-200 text-xs font-bold">
-                {selectedVendor?.legalName || 'Joy Manpower Services Private Limited'} ({selectedVendorId})
+                {selectedVendor?.legalName || selectedVendor?.tradeName || 'Joy Corporate Solutions Private Limited'} ({selectedVendorId})
               </span>
             )}
           </div>
@@ -765,7 +788,7 @@ export default function VendorWageEngineTab({
 
           {/* ── TOP KPI BAR (Section 20 from spec) ─────────────────────────── */}
           {wageRun && !isLoadingWorkers && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-3 min-w-0">
               <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-2xs">
                 <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Contracted Roster</span>
                 <div className="text-2xl font-black text-gray-900 mt-1">{wageRun.contracted_roster_count}</div>
@@ -828,42 +851,44 @@ export default function VendorWageEngineTab({
           )}
 
           {/* ── OPERATIONAL SUB-TABS NAVIGATION (Section 20 & 21) ─────────────── */}
-          {wageRun && !isLoadingWorkers && <div className="flex items-center justify-between border-b border-gray-200 pb-2">
-            <div className="flex items-center gap-1 overflow-x-auto min-w-max">
-              {[
-                { id: 'overview', label: 'Payroll Overview', icon: BarChart3 },
-                { id: 'employees', label: `Employee Roster (${wageRun?.contracted_roster_count ?? '—'})`, icon: Users },
-                { id: 'earnings', label: 'Earnings Breakup', icon: TrendingUp },
-                { id: 'deductions', label: 'Deductions Breakup', icon: Wallet },
-                { id: 'canteen', label: 'Canteen Cross-Check', icon: Search },
-                { id: 'employer_cost', label: 'Employer Costs & Billing', icon: Receipt },
-                { id: 'audit', label: 'Mathematical Reconciliations', icon: ShieldCheck },
-                { id: 'policy', label: 'Policy & Wage Rules', icon: Sliders },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id as any)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-[#07563D] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-                    }`}
-                  >
-                    <Icon size={13} />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+          {wageRun && !isLoadingWorkers && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between border-b border-gray-200 pb-2 gap-3 min-w-0 max-w-full">
+              <div className="flex items-center gap-1 overflow-x-auto min-w-0 max-w-full py-1 scrollbar-thin scrollbar-thumb-gray-200">
+                {[
+                  { id: 'overview', label: 'Payroll Overview', icon: BarChart3 },
+                  { id: 'employees', label: `Employee Roster (${wageRun?.contracted_roster_count ?? '—'})`, icon: Users },
+                  { id: 'earnings', label: 'Earnings Breakup', icon: TrendingUp },
+                  { id: 'deductions', label: 'Deductions Breakup', icon: Wallet },
+                  { id: 'canteen', label: 'Canteen Cross-Check', icon: Search },
+                  { id: 'employer_cost', label: 'Employer Costs & Billing', icon: Receipt },
+                  { id: 'audit', label: 'Mathematical Reconciliations', icon: ShieldCheck },
+                  { id: 'policy', label: 'Policy & Wage Rules', icon: Sliders },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setActiveTab(tab.id as any)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        isActive
+                          ? 'bg-[#07563D] text-white shadow-xs'
+                          : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                      }`}
+                    >
+                      <Icon size={13} />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-            <div className="text-xs text-gray-500 font-medium hidden md:flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>Snapshot: <span className="font-mono font-semibold text-gray-700">{wageRun?.payroll_policy_version || 'v2.1'}</span></span>
+              <div className="text-xs text-gray-500 font-medium shrink-0 flex items-center gap-2 self-end sm:self-center">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span>Snapshot: <span className="font-mono font-semibold text-gray-700">{wageRun?.payroll_policy_version || 'v2.1'}</span></span>
+              </div>
             </div>
-          </div>}
+          )}
 
           {/* ── TAB 1: PAYROLL OVERVIEW (Default View - Section 21) ───────────── */}
           {activeTab === 'overview' && wageRun && (
@@ -1616,52 +1641,233 @@ export default function VendorWageEngineTab({
           {activeTab === 'canteen' && wageRun && renderCanteenCrossCheckPanel(true)}
 
           {/* ── TAB 5: EMPLOYER COSTS & BILLING ──────────────────────────────── */}
-          {activeTab === 'employer_cost' && wageRun && (
-            <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-xs space-y-4">
-              <div>
-                <h3 className="text-sm font-black text-gray-900">Statutory Employer Costs & Vendor Billing Master</h3>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Employer PF (13%), Employer ESI (3.25%), and Vendor Service Charge (8%). These on-costs are billed to client and NEVER deducted from employee Net Pay.
-                </p>
+          {activeTab === 'employer_cost' && wageRun && (() => {
+            const totalGross = wageRun.total_gross_earnings;
+            const totalEmpPF = wageRun.employee_results.reduce((s, r) => {
+              const p = r.employer_costs?.find(c => c.component_code === 'PF_EMPLOYER');
+              return s + (p?.status === 'CALCULATED' ? p.amount : 0);
+            }, 0);
+            const totalEmpESI = wageRun.employee_results.reduce((s, r) => {
+              const e = r.employer_costs?.find(c => c.component_code === 'ESI_EMPLOYER');
+              return s + (e?.status === 'CALCULATED' ? e.amount : 0);
+            }, 0);
+            const totalSvcCharge = wageRun.employee_results.reduce((s, r) => {
+              const svc = r.employer_costs?.find(c => c.component_code === 'SERVICE_CHARGE');
+              return s + (svc?.status === 'CALCULATED' ? svc.amount : 0);
+            }, 0);
+            const totalBillingPreTax = totalGross + totalEmpPF + totalEmpESI + totalSvcCharge;
+            const gst18 = Math.round(totalBillingPreTax * 0.18);
+            const totalBillingWithGST = totalBillingPreTax + gst18;
+
+            return (
+              <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-xs space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-200">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-black text-gray-900">Client Wage Billing & Manpower Invoice Master</h3>
+                      <span className="text-[10px] bg-purple-100 text-purple-900 font-bold px-2 py-0.5 rounded-full border border-purple-200">
+                        Governed On-Costs
+                      </span>
+                      <span className="text-[10px] bg-emerald-100 text-emerald-900 font-bold px-2 py-0.5 rounded-full border border-emerald-200">
+                        100% Policy Driven
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Statutory EPF, ESIC, and Vendor Service Charge are contractual on-costs billed to <strong>{currentOrgName}</strong>. These amounts are strictly paid by the client and NEVER deducted from workforce net pay.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 self-start sm:self-auto">
+                    <button
+                      onClick={handleExportCompanyStatement}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#07563D] hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                    >
+                      <Download size={13} />
+                      <span>Export Client Invoice XLSX</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 Primary Cost Metric Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">Gross Workforce Wages</span>
+                      <span className="text-[10px] font-mono text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded">Base</span>
+                    </div>
+                    <div className="text-2xl font-black text-emerald-950 font-mono">
+                      {fmtINR(totalGross)}
+                    </div>
+                    <span className="text-[10px] text-emerald-700 block">Wages + OT + Allowances ({wageRun.payable_workforce_count} workers)</span>
+                  </div>
+
+                  <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-4 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800">Employer PF (13%)</span>
+                      <span className="text-[10px] font-mono text-purple-700 bg-purple-100 px-1.5 py-0.2 rounded">Statutory</span>
+                    </div>
+                    <div className="text-2xl font-black text-purple-950 font-mono">
+                      {fmtINR(totalEmpPF)}
+                    </div>
+                    <span className="text-[10px] text-purple-700 block">12% EPF + 0.5% Admin + 0.5% EDLI (₹15k cap)</span>
+                  </div>
+
+                  <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-4 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800">Employer ESI (3.25%)</span>
+                      <span className="text-[10px] font-mono text-purple-700 bg-purple-100 px-1.5 py-0.2 rounded">Statutory</span>
+                    </div>
+                    <div className="text-2xl font-black text-purple-950 font-mono">
+                      {fmtINR(totalEmpESI)}
+                    </div>
+                    <span className="text-[10px] text-purple-700 block">3.25% on gross of eligible employees (&le;₹21k)</span>
+                  </div>
+
+                  <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-4 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800">Vendor Service Charge (8%)</span>
+                      <span className="text-[10px] font-mono text-purple-700 bg-purple-100 px-1.5 py-0.2 rounded">Agency Fee</span>
+                    </div>
+                    <div className="text-2xl font-black text-purple-950 font-mono">
+                      {fmtINR(totalSvcCharge)}
+                    </div>
+                    <span className="text-[10px] text-purple-700 block">8% on (Pay Days &times; Daily Rate + Overtime)</span>
+                  </div>
+                </div>
+
+                {/* Client Invoice Breakdown & Formula Architecture Table */}
+                <div className="border border-gray-200 rounded-xl overflow-hidden bg-gray-50/40">
+                  <div className="p-3 bg-gray-100/70 border-b border-gray-200 flex items-center justify-between">
+                    <span className="text-xs font-black text-gray-800 uppercase tracking-wide">
+                      Client Wage Billing Formula & Line Item Breakdown
+                    </span>
+                    <span className="text-[11px] font-mono text-gray-500">
+                      Contract: {wageRun.period_label}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-gray-100 text-gray-600 font-bold border-b border-gray-200 text-[11px]">
+                          <th className="py-2.5 px-4">Line Item / Billing Component</th>
+                          <th className="py-2.5 px-3">Statutory Basis / Contract Norm</th>
+                          <th className="py-2.5 px-3 text-right">Applicable Base</th>
+                          <th className="py-2.5 px-3 text-center">Configured Rate</th>
+                          <th className="py-2.5 px-4 text-right">Invoice Amount</th>
+                          <th className="py-2.5 px-3 text-center">Billing Responsibility</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 bg-white">
+                        <tr>
+                          <td className="py-2.5 px-4 font-bold text-gray-900">
+                            1. Workforce Gross Wages & Allowances
+                            <span className="block text-[11px] text-gray-400 font-normal">Basic (55%) + HRA (45%) + Overtime + Food/Night Allowances</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-gray-600 text-[11px]">Pay Days &times; Daily Rate + Approved OT Hours</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-gray-700">{fmtINR(totalGross)}</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-gray-800">100%</td>
+                          <td className="py-2.5 px-4 text-right font-black font-mono text-gray-900">{fmtINR(totalGross)}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span className="text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              Disbursed to Staff
+                            </span>
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td className="py-2.5 px-4 font-bold text-purple-950">
+                            2. Employer EPF Contribution
+                            <span className="block text-[11px] text-gray-400 font-normal">12% EPF + 0.5% Admin + 0.5% EDLI</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-gray-600 text-[11px]">Employees' Provident Funds Act, 1952 (Capped at ₹15,000 Basic)</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-gray-700">Eligible Basic Sum</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-purple-900">13.00%</td>
+                          <td className="py-2.5 px-4 text-right font-black font-mono text-purple-950">{fmtINR(totalEmpPF)}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span className="text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full">
+                              Client On-Cost
+                            </span>
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td className="py-2.5 px-4 font-bold text-purple-950">
+                            3. Employer ESIC Contribution
+                            <span className="block text-[11px] text-gray-400 font-normal">Employees' State Insurance Corporation</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-gray-600 text-[11px]">ESI Act, 1948 (Applicable for monthly gross &le; ₹21,000)</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-gray-700">Eligible Gross Sum</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-purple-900">3.25%</td>
+                          <td className="py-2.5 px-4 text-right font-black font-mono text-purple-950">{fmtINR(totalEmpESI)}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span className="text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full">
+                              Client On-Cost
+                            </span>
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td className="py-2.5 px-4 font-bold text-purple-950">
+                            4. Vendor Agency Service Charge
+                            <span className="block text-[11px] text-gray-400 font-normal">Manpower Sourcing & Deployment Management Margin</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-gray-600 text-[11px]">Commercial Service Agreement (Base Wages + OT Hours)</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-gray-700">Contracted Wages</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-purple-900">8.00%</td>
+                          <td className="py-2.5 px-4 text-right font-black font-mono text-purple-950">{fmtINR(totalSvcCharge)}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span className="text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full">
+                              Vendor Agency Margin
+                            </span>
+                          </td>
+                        </tr>
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-emerald-50/80 border-t-2 border-emerald-300 font-black">
+                          <td colSpan={4} className="py-3 px-4 text-emerald-950 text-sm">
+                            SUBTOTAL CLIENT BILLING (MANPOWER + STATUTORY ON-COSTS + SERVICE CHARGE)
+                          </td>
+                          <td className="py-3 px-4 text-right text-emerald-950 text-base font-mono">
+                            {fmtINR(totalBillingPreTax)}
+                          </td>
+                          <td className="py-3 px-3 text-center">
+                            <span className="text-[10px] font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-full">
+                              Pre-GST Invoice
+                            </span>
+                          </td>
+                        </tr>
+
+                        <tr className="bg-gray-50 border-t border-gray-200 text-gray-700 font-bold text-xs">
+                          <td colSpan={4} className="py-2.5 px-4">
+                            Goods &amp; Services Tax (GST @ 18% on Manpower Supply Services — SAC 998513)
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono text-gray-900">
+                            {fmtINR(gst18)}
+                          </td>
+                          <td className="py-2.5 px-3 text-center text-[10px] text-gray-500 font-mono">
+                            CGST 9% + SGST 9%
+                          </td>
+                        </tr>
+
+                        <tr className="bg-[#07563D] text-white font-black">
+                          <td colSpan={4} className="py-3 px-4 text-sm tracking-wide">
+                            TOTAL CLIENT PAYABLE INVOICE AMOUNT (INCL. GST)
+                          </td>
+                          <td className="py-3 px-4 text-right text-lg font-mono">
+                            {fmtINR(totalBillingWithGST)}
+                          </td>
+                          <td className="py-3 px-3 text-center text-xs font-bold text-emerald-200">
+                            Tax Invoice Total
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 space-y-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800 block">Employer PF (13%)</span>
-                  <div className="text-2xl font-black text-purple-950">
-                    {fmtINR(wageRun.employee_results.reduce((s, r) => {
-                      const p = r.employer_costs?.find(c => c.component_code === 'PF_EMPLOYER');
-                      return s + (p?.status === 'CALCULATED' ? p.amount : 0);
-                    }, 0))}
-                  </div>
-                  <span className="text-[10px] text-purple-700">12% EPF + 0.5% Admin + 0.5% EDLI</span>
-                </div>
-
-                <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 space-y-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800 block">Employer ESI (3.25%)</span>
-                  <div className="text-2xl font-black text-purple-950">
-                    {fmtINR(wageRun.employee_results.reduce((s, r) => {
-                      const e = r.employer_costs?.find(c => c.component_code === 'ESI_EMPLOYER');
-                      return s + (e?.status === 'CALCULATED' ? e.amount : 0);
-                    }, 0))}
-                  </div>
-                  <span className="text-[10px] text-purple-700">3.25% on gross of eligible employees</span>
-                </div>
-
-                <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 space-y-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-800 block">Vendor Service Charge (8%)</span>
-                  <div className="text-2xl font-black text-purple-950">
-                    {fmtINR(wageRun.employee_results.reduce((s, r) => {
-                      const svc = r.employer_costs?.find(c => c.component_code === 'SERVICE_CHARGE');
-                      return s + (svc?.status === 'CALCULATED' ? svc.amount : 0);
-                    }, 0))}
-                  </div>
-                  <span className="text-[10px] text-purple-700">8% on ((Pay Days &times; Rate) + OT)</span>
-                </div>
-              </div>
-            </div>
-          )}
-
+            );
+          })()}
           {/* ── TAB 6: MATHEMATICAL RECONCILIATIONS ───────────────────────────── */}
           {activeTab === 'audit' && wageRun && validationSummary && (
             <PayrollValidationPanel
@@ -1753,10 +1959,10 @@ export default function VendorWageEngineTab({
         <PayrollTemplateBuilderModal
           isOpen={showTemplateBuilder}
           onClose={() => setShowTemplateBuilder(false)}
-          companyId="comp-01"
+          companyId={currentOrgId}
           companyName={currentOrgName}
           vendorId={selectedVendorId}
-          vendorName={selectedVendor?.legalName || 'Joy Manpower Services Private Limited'}
+          vendorName={selectedVendor?.legalName || selectedVendor?.tradeName || 'Joy Corporate Solutions Private Limited'}
           onTemplateUpdated={(updatedTmpl) => {
             setPayrollTemplate(updatedTmpl);
             const earnSec = updatedTmpl.sections.find((s) => s.category === 'EARNINGS');

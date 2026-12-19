@@ -21,7 +21,7 @@ import {
 } from '../../types/shiftRoster';
 import { hrEventBus } from '../hrEventBus';
 import { api } from '../api';
-import { supabase, supabaseAdmin, isSupabaseEnabled } from '../../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled, getAuthHeaders } from '../../lib/supabase';
 import { getActiveOrgId } from './biometricCommandService';
 import { notificationService } from '../notification/notificationService';
 import { realtimeChannelManager } from '../realtime/realtimeChannelManager';
@@ -1409,7 +1409,7 @@ class AttendanceRosterService {
     // Fallback: If direct supabase query returned no rows, query backend service-role endpoint
     if (dbRows.length === 0) {
       try {
-        const resp = await fetch(`/api/shift-rosters?startDate=${startDate}&endDate=${endDate}&organizationId=${orgId}`);
+        const resp = await fetch(`/api/shift-rosters?startDate=${startDate}&endDate=${endDate}&organizationId=${orgId}`, { headers: await getAuthHeaders() });
         if (resp.ok) {
           const json = await resp.json();
           if (json.success && Array.isArray(json.rosters) && json.rosters.length > 0) {
@@ -1558,13 +1558,15 @@ class AttendanceRosterService {
     const resolvedShift = (assignedShiftId ? this.getShiftById(assignedShiftId, orgId) : null) ||
       (match ? this.getShiftById(match.shift_id, orgId) : null) ||
       (dbAssignment ? this.getShiftById(dbAssignment.shift_id, orgId) : null) ||
+      this.getShifts(orgId).find(s => s.shift_code === 'GEN-01' || s.shift_code === 'GS') ||
       this.getShifts(orgId)[0] ||
       DEFAULT_SHIFTS[0];
 
     const dayOfWeek = new Date(date).getDay(); // 0 = Sun, 6 = Sat
+    const isJoyCorpOrg = orgId === '0c621892-e938-4707-9957-13534ea32c19';
     const isWeekend = dbAssignment
       ? dbAssignment.weekly_offs.includes(dayOfWeek)
-      : (match ? match.is_weekly_off : (dayOfWeek === 0 || dayOfWeek === 6));
+      : (match ? match.is_weekly_off : (isJoyCorpOrg ? dayOfWeek === 0 : (dayOfWeek === 0 || dayOfWeek === 6)));
 
     const empName = employeeObj?.display_name || employeeObj?.name || `${employeeObj?.first_name || ''} ${employeeObj?.last_name || ''}`.trim() || dbAssignment?.employee_name || match?.employee_name || 'Employee';
     const empCode = employeeObj?.employee_code || dbAssignment?.employee_code || match?.employee_code || (digits ? `JCS-${digits.padStart(3, '0')}` : `EMP-001`);

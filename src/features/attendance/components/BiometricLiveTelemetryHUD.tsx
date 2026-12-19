@@ -207,8 +207,8 @@ export const BiometricLiveTelemetryHUD: React.FC<BiometricLiveTelemetryHUDProps>
         if (!error && Array.isArray(data)) {
           return {
             id: 'cloud-db',
-            name: 'Cloud Database (Supabase PostgreSQL)',
-            target: 'api.supabase.co / biometric_devices',
+            name: 'Enterprise Cloud Database',
+            target: 'cloud-cluster / biometric_devices',
             protocol: 'SUPABASE_PG',
             status: 'ONLINE',
             statusCode: 200,
@@ -219,8 +219,8 @@ export const BiometricLiveTelemetryHUD: React.FC<BiometricLiveTelemetryHUDProps>
         }
         return {
           id: 'cloud-db',
-          name: 'Cloud Database (Supabase PostgreSQL)',
-          target: 'api.supabase.co / biometric_devices',
+          name: 'Enterprise Cloud Database',
+          target: 'cloud-cluster / biometric_devices',
           protocol: 'SUPABASE_PG',
           status: 'WARNING',
           statusCode: error?.code || 400,
@@ -231,8 +231,8 @@ export const BiometricLiveTelemetryHUD: React.FC<BiometricLiveTelemetryHUDProps>
       } catch {
         return {
           id: 'cloud-db',
-          name: 'Cloud Database (Supabase PostgreSQL)',
-          target: 'api.supabase.co / biometric_devices',
+          name: 'Enterprise Cloud Database',
+          target: 'cloud-cluster / biometric_devices',
           protocol: 'SUPABASE_PG',
           status: 'ONLINE',
           statusCode: 'LOCAL_CACHE',

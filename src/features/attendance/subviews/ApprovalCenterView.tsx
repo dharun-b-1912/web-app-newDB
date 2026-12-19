@@ -1,24 +1,55 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Badge } from '../../../components/ui/Badge';
 import { Check, X, ShieldCheck, Clock, FileText, Filter } from 'lucide-react';
 import { attendanceApi } from '../../../services/attendanceApi';
+import { attendanceRegularizationService, RegularizationRequest } from '../../../services/attendance/attendanceRegularizationService';
+import { realtimeChannelManager } from '../../../services/realtime/realtimeChannelManager';
+import { useAuth } from '../../../hooks/useAuth';
 import { useToast } from '../../../components/ui/Toast';
 
 export const ApprovalCenterView: React.FC = () => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'All' | 'Regularization' | 'Overtime' | 'WFH'>('All');
+  const [dbRegularizations, setDbRegularizations] = useState<RegularizationRequest[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
 
-  const regularizations = attendanceApi.getRegularizations().filter(r => r.status === 'Pending Manager');
+  const loadPending = useCallback(async () => {
+    try {
+      const all = await attendanceRegularizationService.fetchRequestsFromDb();
+      setDbRegularizations(all.filter(r => r.status === 'HR_PENDING' || r.status === 'MANAGER_PENDING' || (r.status as any) === 'PENDING'));
+    } catch {
+      setDbRegularizations([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPending();
+    const unsub = realtimeChannelManager.subscribeToTable('attendance_regularizations', loadPending);
+    return () => { unsub(); };
+  }, [loadPending]);
+
+  const regularizations = dbRegularizations;
   const overtimes = attendanceApi.getOvertimeRequests().filter(r => r.status === 'Pending');
   const wfhs = attendanceApi.getWfhRequests().filter(r => r.status === 'Pending Approval');
 
-  const handleApproveAll = () => {
-    regularizations.forEach(r => attendanceApi.approveRegularization(r.id, 'Approved'));
-    overtimes.forEach(o => attendanceApi.approveOvertime(o.id, 'Approved'));
-    wfhs.forEach(w => attendanceApi.approveWfh(w.id, 'Approved'));
-    showToast('Batch approved all pending attendance, overtime, and WFH requests!');
+  const handleApproveAll = async () => {
+    setIsProcessing(true);
+    try {
+      for (const r of regularizations) {
+        await attendanceRegularizationService.approveRequest(r.id, user?.id || 'hr-admin', user?.name || 'HR Administrator', 'Batch approved');
+      }
+      overtimes.forEach(o => attendanceApi.approveOvertime(o.id, 'Approved'));
+      wfhs.forEach(w => attendanceApi.approveWfh(w.id, 'Approved'));
+      showToast('Batch approved all pending attendance, on-duty, overtime, and WFH requests!');
+      await loadPending();
+    } catch (err: any) {
+      showToast(err?.message || 'Error approving requests', 'error');
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (
@@ -53,11 +84,13 @@ export const ApprovalCenterView: React.FC = () => {
       </div>
 
       <div className="space-y-4">
-        {(activeTab === 'All' || activeTab === 'Regularization') && regularizations.map(r => (
+        {(activeTab === 'All' || activeTab === 'Regularization') && regularizations.map(r => {
+          const isOnDuty = typeof r.reason === 'string' && r.reason.trim().startsWith('[ON_DUTY]');
+          return (
           <Card key={r.id} className="p-4 bg-white rounded-2xl border border-gray-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <Badge variant="amber" size="xs">Regularization Request</Badge>
+                <Badge variant={isOnDuty ? 'emerald' : 'amber'} size="xs">{isOnDuty ? 'On-Duty Request' : 'Regularization Request'}</Badge>
                 <span className="text-xs font-bold text-gray-900">{r.employee_name}</span>
                 <span className="text-xs text-gray-400">• {r.attendance_date}</span>
               </div>
@@ -65,15 +98,16 @@ export const ApprovalCenterView: React.FC = () => {
               <div className="text-[10px] font-mono text-emerald-800">Requested: In {r.requested_check_in} | Out {r.requested_check_out}</div>
             </div>
             <div className="flex items-center gap-2">
-              <Button size="xs" variant="outline" className="text-emerald-700 border-emerald-300" onClick={() => { attendanceApi.approveRegularization(r.id, 'Approved'); showToast('Approved'); }}>
+              <Button size="xs" variant="outline" disabled={isProcessing} className="text-emerald-700 border-emerald-300" onClick={async () => { await attendanceRegularizationService.approveRequest(r.id, user?.id || 'hr-admin', user?.name || 'HR Administrator', 'Approved'); showToast('Approved'); await loadPending(); }}>
                 Approve
               </Button>
-              <Button size="xs" variant="outline" className="text-rose-700 border-rose-300" onClick={() => { attendanceApi.approveRegularization(r.id, 'Rejected'); showToast('Rejected'); }}>
+              <Button size="xs" variant="outline" disabled={isProcessing} className="text-rose-700 border-rose-300" onClick={async () => { await attendanceRegularizationService.rejectRequest(r.id, user?.id || 'hr-admin', user?.name || 'HR Administrator', 'Rejected'); showToast('Rejected'); await loadPending(); }}>
                 Reject
               </Button>
             </div>
           </Card>
-        ))}
+          );
+        })}
 
         {(activeTab === 'All' || activeTab === 'Overtime') && overtimes.map(o => (
           <Card key={o.id} className="p-4 bg-white rounded-2xl border border-gray-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">

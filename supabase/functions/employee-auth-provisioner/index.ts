@@ -981,6 +981,150 @@ serve(async (req: Request) => {
       );
     }
 
+    // --------------------------------------------------------------------------
+    // ACTION: SET_EMPLOYEE_LIFECYCLE_STATUS (Resign / Disable / Reactivate in SaaS)
+    // --------------------------------------------------------------------------
+    if (action === 'SET_EMPLOYEE_LIFECYCLE_STATUS') {
+      const { employee_id, organization_id, employment_status } = body;
+      if (!employee_id || !employment_status) {
+        return new Response(
+          JSON.stringify({ error: 'employee_id and employment_status are required.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const targetStatus = String(employment_status).toUpperCase();
+      const isDisabledStatus = ['RESIGNED', 'TERMINATED', 'EXITED', 'SUSPENDED', 'INACTIVE', 'DISABLED'].includes(targetStatus);
+
+      // Verify caller is authorized in this organization
+      const { data: empRow, error: empFetchErr } = await supabaseAdmin
+        .from('employees')
+        .select('id, organization_id, user_id, employee_code, first_name, last_name, display_name, work_email, personal_email')
+        .eq('id', employee_id)
+        .single();
+
+      if (empFetchErr || !empRow) {
+        return new Response(
+          JSON.stringify({ error: 'Employee record not found.' }),
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const orgId = organization_id || empRow.organization_id;
+      if (empRow.organization_id !== orgId) {
+        return new Response(
+          JSON.stringify({ error: 'Cross-tenant employee update denied.' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Update employees.employment_status
+      const { error: empUpdErr } = await supabaseAdmin
+        .from('employees')
+        .update({ employment_status: targetStatus, updated_at: new Date().toISOString() })
+        .eq('id', employee_id)
+        .eq('organization_id', orgId);
+
+      if (empUpdErr) throw empUpdErr;
+
+      // Resolve auth user ID (linked user_id or matching work/personal email)
+      let authUserId: string | null = empRow.user_id || null;
+      const emailCandidates = [empRow.work_email, empRow.personal_email]
+        .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+        .filter((e) => e.includes('@'));
+
+      if (!authUserId && emailCandidates.length > 0) {
+        const { data: profMatch } = await supabaseAdmin
+          .from('user_profiles')
+          .select('id')
+          .in('email', emailCandidates)
+          .limit(1)
+          .maybeSingle();
+        if (profMatch?.id) authUserId = profMatch.id;
+      }
+
+      // Ban or Unban Auth Login + sync user_profiles / organization_memberships
+      if (authUserId) {
+        await supabaseAdmin.auth.admin.updateUserById(authUserId, {
+          ban_duration: isDisabledStatus ? '876000h' : 'none',
+        }).catch((e) => console.warn('[Lifecycle] auth ban notice:', e?.message));
+
+        await supabaseAdmin
+          .from('user_profiles')
+          .update({
+            status: isDisabledStatus ? 'SUSPENDED' : 'ACTIVE',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', authUserId);
+
+        await supabaseAdmin
+          .from('organization_memberships')
+          .update({
+            status: isDisabledStatus ? 'Suspended' : 'Active',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', authUserId)
+          .eq('organization_id', orgId);
+      }
+
+      // If Resigned/Terminated/Disabled: deactivate MIS report recipients & clean today's seeded attendance
+      if (isDisabledStatus) {
+        await supabaseAdmin
+          .from('mis_report_recipients')
+          .update({
+            is_active: false,
+            revoked_at: new Date().toISOString(),
+            revocation_reason: `Employee marked ${targetStatus} via SaaS`,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('organization_id', orgId)
+          .eq('employee_id', employee_id);
+
+        if (emailCandidates.length > 0) {
+          await supabaseAdmin
+            .from('mis_report_recipients')
+            .update({
+              is_active: false,
+              revoked_at: new Date().toISOString(),
+              revocation_reason: `Employee marked ${targetStatus} via SaaS`,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('organization_id', orgId)
+            .in('email', emailCandidates);
+        }
+
+        const istToday = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
+        await supabaseAdmin
+          .from('attendance_daily')
+          .delete()
+          .eq('organization_id', orgId)
+          .eq('employee_id', employee_id)
+          .eq('attendance_date', istToday);
+      }
+
+      await supabaseAdmin.from('audit_logs').insert([
+        {
+          organization_id: orgId,
+          actor_id: callerUser.id,
+          actor_name: callerUser.email,
+          action: isDisabledStatus ? `EMPLOYEE_${targetStatus}_DISABLED` : `EMPLOYEE_${targetStatus}_ENABLED`,
+          target_user_id: authUserId,
+          target_email: emailCandidates[0] || empRow.employee_code,
+          status: 'SUCCESS',
+        },
+      ]);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          employee_id,
+          employment_status: targetStatus,
+          auth_disabled: isDisabledStatus && Boolean(authUserId),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     return new Response(
       JSON.stringify({ error: `Unknown action: ${action}` }),
       { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

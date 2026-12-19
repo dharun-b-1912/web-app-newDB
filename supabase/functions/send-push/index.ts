@@ -179,20 +179,50 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Developer Test Isolation Gate
+    const isTestNotification = Boolean(
+      body?.is_test === true ||
+      extraData?.is_test === true ||
+      extraData?.is_test === "true" ||
+      extraData?.source === "DEV_TEST" ||
+      title?.toLowerCase().includes("[test]") ||
+      title?.toLowerCase().includes("test notification") ||
+      messageBody?.toLowerCase().includes("test notification")
+    );
+
+    if (isTestNotification) {
+      // Test notifications are STRICTLY sandboxed: require direct token or test user ID.
+      // NEVER allow broadcast to 'all_employees', 'all', or organization topics!
+      if (topic === "all_employees" || topic === "all" || (topic && topic.startsWith("org_"))) {
+        console.warn(`[send-push] BLOCKED developer test notification from broadcasting to public topic: ${topic}`);
+        return new Response(
+          JSON.stringify({ success: false, message: "Developer test notifications are blocked from broadcasting to company topics." }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
+
+    const dedupSource = extraData?.idempotencyKey ||
+      extraData?.idempotency_key ||
+      extraData?.punchId ||
+      extraData?.punch_id ||
+      extraData?.event_id ||
+      extraData?.delivery_id ||
+      `${route || 'alert'}_${title}_${messageBody}`.replace(/[^a-zA-Z0-9_]/g, '_').substring(0, 60);
+
+    const notificationTag = `joy_${dedupSource}`;
+
     const stringData: Record<string, string> = {
       title: String(title),
       body: String(messageBody),
       message: String(messageBody),
       route: String(route || "home"),
+      dedup_key: notificationTag,
       timestamp: String(Date.now()),
       ...(extraData ? Object.fromEntries(
         Object.entries(extraData).map(([k, v]) => [k, String(v)])
       ) : {}),
     };
-
-    const notificationTag = extraData?.punchId 
-      ? `joy_punch_${extraData.punchId}` 
-      : (route ? `joy_${route.replace(/[^a-zA-Z0-9_]/g, '_')}_${Date.now()}` : `joy_alert_${Date.now()}`);
 
     const androidConfig = {
       priority: "HIGH" as const,
@@ -232,7 +262,7 @@ serve(async (req) => {
       results.push({ target: `topic:${topic}`, ...topicResult });
     }
 
-    // Lookup device tokens (preferring most recently active token)
+    // Lookup device tokens only if no topic was broadcast, or if direct user/employee targeted
     const tokens: string[] = [];
 
     // If direct FCM device token is provided, prioritize it
@@ -272,36 +302,39 @@ serve(async (req) => {
 
     const uniqueTokens = [...new Set(tokens)].filter((t) => t && t.length > 10);
 
-    for (const tok of uniqueTokens) {
-      const fcmPayload: FCMTarget = {
-        token: tok,
-        data: stringData,
-        android: {
-          priority: "HIGH",
-        },
-      };
-
-      if (!isSilent) {
-        fcmPayload.notification = { title, body: messageBody };
-        fcmPayload.android = androidConfig;
-        fcmPayload.apns = apnsConfig;
-      } else {
-        // Silent background wake-up for iOS requires content-available: 1
-        fcmPayload.apns = {
-          payload: {
-            aps: {
-              alert: { title: "", body: "" },
-              sound: "",
-              badge: 0,
-              // @ts-ignore iOS background push key
-              "content-available": 1,
-            },
+    // If an explicit topic was broadcast, do NOT duplicate send to the same individual tokens
+    if (!topic || uniqueTokens.length > 0 && !topic.startsWith("all")) {
+      for (const tok of uniqueTokens) {
+        const fcmPayload: FCMTarget = {
+          token: tok,
+          data: stringData,
+          android: {
+            priority: "HIGH",
           },
         };
-      }
 
-      const tokenResult = await sendFCMMessage(fcmPayload);
-      results.push({ target: `token:${tok.substring(0, 15)}...`, ...tokenResult });
+        if (!isSilent) {
+          fcmPayload.notification = { title, body: messageBody };
+          fcmPayload.android = androidConfig;
+          fcmPayload.apns = apnsConfig;
+        } else {
+          // Silent background wake-up for iOS requires content-available: 1
+          fcmPayload.apns = {
+            payload: {
+              aps: {
+                alert: { title: "", body: "" },
+                sound: "",
+                badge: 0,
+                // @ts-ignore iOS background push key
+                "content-available": 1,
+              },
+            },
+          };
+        }
+
+        const tokenResult = await sendFCMMessage(fcmPayload);
+        results.push({ target: `token:${tok.substring(0, 15)}...`, ...tokenResult });
+      }
     }
 
     // If no tokens found and no explicit topic: ONLY broadcast if this is an explicit company announcement

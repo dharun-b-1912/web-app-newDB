@@ -146,7 +146,7 @@ export function PayrollTemplateBuilderModal({
   companyId = 'comp-01',
   companyName = 'Joy Corporate Solutions Pvt Ltd',
   vendorId = 'VND-JOY-01',
-  vendorName = 'Joy Manpower Services',
+  vendorName = 'Joy Corporate Solutions',
 }: PayrollTemplateBuilderModalProps) {
   const [template, setTemplate] = useState<PayrollTemplate>(() => {
     // Populate default calculation methods on initialization
@@ -199,9 +199,11 @@ export function PayrollTemplateBuilderModal({
   });
 
   const [activeSectionId, setActiveSectionId] = useState<string>('SEC_EARN');
+  const [viewMode, setViewMode] = useState<'BUILDER' | 'PREVIEW'>('BUILDER');
   const [previewFilter, setPreviewFilter] = useState<'ALL' | 'EARNINGS' | 'STATUTORY' | 'ASSETS' | 'MEALS' | 'ADVANCES' | 'ATTENDANCE' | 'EMPLOYEE'>('ALL');
   const [saveToast, setSaveToast] = useState(false);
   const [isAddingComponent, setIsAddingComponent] = useState(false);
+  const [isPreviewCollapsed, setIsPreviewCollapsed] = useState(false);
   const [isLoadingDb, setIsLoadingDb] = useState(false);
   const [isSavingDb, setIsSavingDb] = useState(false);
   const [dbStatusMsg, setDbStatusMsg] = useState<string>('Connected to PostgreSQL Multi-Tenant DB');
@@ -626,33 +628,31 @@ export function PayrollTemplateBuilderModal({
   const isDeductionSection = currentSection.category === 'DEDUCTIONS';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
       <div className="bg-white rounded-3xl shadow-2xl w-full max-w-6xl h-[92vh] flex flex-col border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-gray-50/80">
+        <div className="flex items-center justify-between px-6 py-3.5 border-b border-gray-200 bg-white">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#07563D] text-white flex items-center justify-center shadow-xs">
+            <div className="w-10 h-10 rounded-2xl bg-[#07563D] text-white flex items-center justify-center shadow-xs shrink-0">
               <Sliders size={20} />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-black text-gray-900">Company Payroll Template Builder</h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#07563D]/10 text-[#07563D] border border-emerald-200">
-                  Spec Section 8 & 19
-                </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                   <Database size={10} className="text-emerald-700" />
                   <span>PostgreSQL Multi-Tenant</span>
                 </span>
               </div>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-700 bg-gray-100 px-2 py-0.5 rounded-md border border-gray-200">
+              <div className="flex items-center gap-2 mt-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-600 bg-gray-50 px-2 py-0.5 rounded-md border border-gray-200">
                   <Server size={11} className="text-[#07563D]" />
-                  <span>Company:</span> <strong className="text-gray-900 font-bold">{companyName}</strong>
+                  <span>Company:</span> <strong className="text-gray-900 font-bold">{companyName || 'Electra EV'}</strong>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-800 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                  <span>Vendor:</span> <strong className="font-bold">{vendorName}</strong> ({vendorId})
+                  <span>Vendor:</span> <strong className="font-bold">{vendorName || 'Joy Corporate Solutions'}</strong>
                 </span>
                 {isLoadingDb && (
                   <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 font-semibold animate-pulse">
@@ -661,6 +661,34 @@ export function PayrollTemplateBuilderModal({
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Center Mode Switcher */}
+          <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200">
+            <button
+              type="button"
+              onClick={() => setViewMode('BUILDER')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                viewMode === 'BUILDER'
+                  ? 'bg-white text-gray-900 shadow-xs border border-gray-200'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              <Sliders size={13} className="text-[#07563D]" />
+              <span>Columns & Rules</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('PREVIEW')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                viewMode === 'PREVIEW'
+                  ? 'bg-[#07563D] text-white shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              <Eye size={13} />
+              <span>Live Spreadsheet Preview</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
@@ -707,7 +735,8 @@ export function PayrollTemplateBuilderModal({
 
 
         {/* Content Area */}
-        <div className="flex-1 flex overflow-hidden">
+        {viewMode === 'BUILDER' ? (
+          <div className="flex-1 flex overflow-hidden">
           {/* Left Column: Categorized Sections Navigation */}
           <div className="w-72 border-r border-gray-200 bg-gray-50/50 p-3.5 space-y-3 overflow-y-auto">
             
@@ -1078,27 +1107,50 @@ export function PayrollTemplateBuilderModal({
                 return (
                   <div
                     key={col.fieldKey}
-                    className={`flex flex-col p-3.5 rounded-2xl border transition-all shadow-2xs gap-2 ${
+                    className={`rounded-2xl border transition-all p-3.5 space-y-2.5 shadow-2xs ${
                       isColEnabled
                         ? 'border-gray-200 hover:border-gray-300 bg-white'
-                        : 'border-dashed border-gray-300 bg-gray-50/70 opacity-70'
+                        : 'border-dashed border-gray-200 bg-gray-50/60 opacity-60'
                     }`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <span className="font-mono text-xs text-gray-400 font-bold w-6 text-center shrink-0">
+                    {/* Row 1: Header Label, Key, Active Toggle, and Reordering */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                        <span className="w-6 h-6 rounded-lg bg-gray-100 text-gray-500 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
                           #{idx + 1}
                         </span>
 
-                        {/* Enable / Disable Column Toggle Switch */}
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex-1 min-w-0 max-w-sm">
+                          <input
+                            type="text"
+                            value={col.headerLabel}
+                            onChange={(e) => handleHeaderNameChange(idx, e.target.value)}
+                            placeholder="Column Header Name"
+                            className="w-full text-xs font-black text-gray-900 bg-gray-50/80 border border-gray-200 rounded-xl px-3 py-1.5 focus:bg-white focus:border-[#07563D] focus:ring-1 focus:ring-[#07563D] outline-none transition-all"
+                          />
+                        </div>
+
+                        <span className="text-[10px] font-mono text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md shrink-0 hidden md:inline-block">
+                          {col.fieldKey}
+                        </span>
+
+                        {col.isCustom && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+                            Custom
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Controls: Enable Switch & Reorder Buttons */}
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                        <div className="flex items-center gap-1.5 mr-1">
                           <button
                             type="button"
                             onClick={() => handleToggleColumnEnabled(idx)}
                             className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                               isColEnabled ? 'bg-[#07563D]' : 'bg-gray-300'
                             }`}
-                            title={isColEnabled ? 'Component is Active. Click to Disable / Exclude from Payroll.' : 'Component is Disabled (₹0). Click to Enable.'}
+                            title={isColEnabled ? 'Click to Disable' : 'Click to Enable'}
                           >
                             <span
                               className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
@@ -1107,140 +1159,121 @@ export function PayrollTemplateBuilderModal({
                             />
                           </button>
                           <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                            isColEnabled ? 'text-emerald-900 bg-emerald-50 border border-emerald-200' : 'text-gray-500 bg-gray-100 border border-gray-300 line-through'
+                            isColEnabled
+                              ? 'text-emerald-900 bg-emerald-50 border border-emerald-200'
+                              : 'text-gray-400 bg-gray-100 line-through'
                           }`}>
                             {isColEnabled ? 'Active' : 'Disabled'}
                           </span>
                         </div>
 
-                        {/* Column Header Label Input */}
-                        <div className="space-y-0.5 flex-1 min-w-0 max-w-xs">
-                          <input
-                            type="text"
-                            value={col.headerLabel}
-                            onChange={(e) => handleHeaderNameChange(idx, e.target.value)}
-                            className="w-full text-xs font-black text-gray-900 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 focus:bg-white focus:border-[#07563D] outline-none"
-                          />
-                          <span className="text-[10px] font-mono text-gray-400 block truncate">
-                            Key: {col.fieldKey}
-                          </span>
-                        </div>
-
-                        {/* Calculation Function & Rate / Value Control */}
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            value={col.calculationMethod || 'MANUAL_ENTRY'}
-                            onChange={(e) => handleCalculationMethodChange(idx, e.target.value as CalculationMethodType)}
-                            className="text-[11px] font-bold bg-gray-100 hover:bg-gray-200/80 border border-gray-200 text-gray-800 rounded-lg px-2.5 py-1 outline-none cursor-pointer"
+                        <div className="flex items-center gap-0.5 bg-gray-100 p-0.5 rounded-lg border border-gray-200">
+                          <button
+                            onClick={() => handleMoveColumn(idx, 'UP')}
+                            disabled={idx === 0}
+                            className="p-1 text-gray-500 hover:text-gray-900 hover:bg-white rounded transition-colors cursor-pointer disabled:opacity-20"
+                            title="Move Up"
                           >
-                            <option value="PERCENTAGE_OF_BASE">% of Base Wage</option>
-                            <option value="PERCENTAGE_OF_BASIC">% of Basic</option>
-                            <option value="PERCENTAGE_OF_GROSS">% of Gross (ESI)</option>
-                            <option value="STATUTORY_2X_BASIC">⚖️ Statutory 2× Basic Rate</option>
-                            <option value="COMPANY_OT_POLICY">⚡ Company Norm (1.50×)</option>
-                            <option value="HOURLY_OT_RATE">₹ Fixed OT Rate / Hour</option>
-                            <option value="DOUBLE_ORDINARY_RATE">2× Double Ordinary Rate</option>
-                            <option value="FIXED_PER_MONTH">Fixed Monthly ₹</option>
-                            <option value="FIXED_PER_DAY">Fixed ₹/Day (Food)</option>
-                            <option value="PER_SHIFT_COUNT">Night Shift Rate (₹/Shift)</option>
-                            <option value="COMPUTED_SUM">Aggregate Sum</option>
-                            <option value="MANUAL_ENTRY">Manual Input</option>
-                          </select>
-
-                          {/* Quick Action Button to Open Overtime Policy Engine Modal */}
-                          {isOtCol && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOtConfigTargetColIdx(idx);
-                                setIsOtPolicyModalOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-[#07563D] border border-emerald-300 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs hover:shadow-xs"
-                              title="Open Overtime Policy & Statutory Engine to select presets and configure multiplier/rate"
-                            >
-                              <Scale size={13} className="text-[#07563D]" />
-                              <span>Configure OT Policy</span>
-                            </button>
-                          )}
-
-                          {/* Numeric Value Input when applicable */}
-                          {(col.calculationMethod === 'PERCENTAGE_OF_BASE' ||
-                            col.calculationMethod === 'PERCENTAGE_OF_BASIC' ||
-                            col.calculationMethod === 'PERCENTAGE_OF_GROSS' ||
-                            col.calculationMethod === 'FIXED_PER_MONTH' ||
-                            col.calculationMethod === 'FIXED_PER_DAY' ||
-                            col.calculationMethod === 'PER_SHIFT_COUNT' ||
-                            col.calculationMethod === 'HOURLY_OT_RATE' ||
-                            col.calculationMethod === 'STATUTORY_2X_BASIC' ||
-                            col.calculationMethod === 'COMPANY_OT_POLICY' ||
-                            col.calculationMethod === 'DOUBLE_ORDINARY_RATE') && (
-                            <div className="flex items-center gap-1 bg-emerald-50/70 border border-emerald-200 rounded-lg px-2 py-0.5">
-                              <input
-                                type="number"
-                                step="any"
-                                value={col.calculationValue ?? 0}
-                                onChange={(e) => handleCalculationValueChange(idx, Number(e.target.value))}
-                                className="w-16 text-xs font-black text-[#07563D] bg-transparent outline-none text-right"
-                              />
-                              <span className="text-[10px] font-black text-emerald-800">
-                                {col.calculationMethod?.includes('PERCENTAGE') ? '%' : '₹'}
-                              </span>
-                            </div>
-                          )}
-
-                          {col.isCustom && (
-                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-purple-50 text-purple-700 border border-purple-200">
-                              Custom
-                            </span>
-                          )}
+                            <MoveUp size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleMoveColumn(idx, 'DOWN')}
+                            disabled={idx === currentSection.columns.length - 1}
+                            className="p-1 text-gray-500 hover:text-gray-900 hover:bg-white rounded transition-colors cursor-pointer disabled:opacity-20"
+                            title="Move Down"
+                          >
+                            <MoveDown size={13} />
+                          </button>
                         </div>
-                      </div>
 
-                      {/* Actions: Reorder and Delete */}
-                      <div className="flex items-center gap-1 shrink-0 self-end sm:self-auto">
-                        <button
-                          onClick={() => handleMoveColumn(idx, 'UP')}
-                          disabled={idx === 0}
-                          className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer disabled:opacity-30"
-                          title="Move Up"
-                        >
-                          <MoveUp size={14} />
-                        </button>
-                        <button
-                          onClick={() => handleMoveColumn(idx, 'DOWN')}
-                          disabled={idx === currentSection.columns.length - 1}
-                          className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer disabled:opacity-30"
-                          title="Move Down"
-                        >
-                          <MoveDown size={14} />
-                        </button>
                         {col.isCustom && (
                           <button
                             onClick={() => handleDeleteColumn(idx)}
                             className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                            title="Delete Custom Column"
+                            title="Delete Column"
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={13} />
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {/* Formula Mismatch Reconciler Banner for Overtime Columns */}
-                    {isOtCol && (
-                      <div className="w-full mt-1 p-2.5 bg-amber-50/90 border border-amber-200/80 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-amber-900 flex items-center gap-1">
-                            <Scale size={13} className="text-amber-700" />
-                            <span>Formula Mismatch Reconciler:</span>
-                          </span>
-                          <span className="text-amber-950 font-medium">
-                            <b>Statutory 2× Basic:</b> ₹83.19/hr (₹1,11,973 on 1,346h) vs <b>1× Gross:</b> ₹75.63/hr (₹1,01,797, diff -₹10,176) vs <b>Company Norm:</b> ₹122.68/hr
+                    {/* Row 2: Calculation Function & Value Parameters */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Method:</span>
+                        <select
+                          value={col.calculationMethod || 'MANUAL_ENTRY'}
+                          onChange={(e) => handleCalculationMethodChange(idx, e.target.value as CalculationMethodType)}
+                          className="text-xs font-semibold bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-800 rounded-lg px-2.5 py-1 outline-none cursor-pointer focus:border-[#07563D]"
+                        >
+                          <option value="PERCENTAGE_OF_BASE">% of Base Wage (Daily × Days)</option>
+                          <option value="PERCENTAGE_OF_BASIC">% of Basic Wage</option>
+                          <option value="PERCENTAGE_OF_GROSS">% of Gross Wage (ESI)</option>
+                          <option value="STATUTORY_2X_BASIC">⚖ Statutory 2× Basic Rate</option>
+                          <option value="COMPANY_OT_POLICY">⚡ Company Norm (1.50×)</option>
+                          <option value="HOURLY_OT_RATE">₹ Fixed OT Rate / Hour</option>
+                          <option value="DOUBLE_ORDINARY_RATE">2× Double Ordinary Rate</option>
+                          <option value="FIXED_PER_MONTH">Fixed Monthly ₹</option>
+                          <option value="FIXED_PER_DAY">Fixed ₹/Day (Food)</option>
+                          <option value="PER_SHIFT_COUNT">Night Shift Rate (₹/Shift)</option>
+                          <option value="COMPUTED_SUM">Aggregate Sum (Wages/Gross/Net)</option>
+                          <option value="MANUAL_ENTRY">Manual Input</option>
+                        </select>
+                      </div>
+
+                      {/* Numeric Value Input when applicable */}
+                      {(col.calculationMethod === 'PERCENTAGE_OF_BASE' ||
+                        col.calculationMethod === 'PERCENTAGE_OF_BASIC' ||
+                        col.calculationMethod === 'PERCENTAGE_OF_GROSS' ||
+                        col.calculationMethod === 'FIXED_PER_MONTH' ||
+                        col.calculationMethod === 'FIXED_PER_DAY' ||
+                        col.calculationMethod === 'PER_SHIFT_COUNT' ||
+                        col.calculationMethod === 'HOURLY_OT_RATE' ||
+                        col.calculationMethod === 'STATUTORY_2X_BASIC' ||
+                        col.calculationMethod === 'COMPANY_OT_POLICY' ||
+                        col.calculationMethod === 'DOUBLE_ORDINARY_RATE') && (
+                        <div className="flex items-center gap-1 bg-emerald-50/80 border border-emerald-200 rounded-lg px-2 py-0.5">
+                          <span className="text-[10px] font-bold text-emerald-800">Value:</span>
+                          <input
+                            type="number"
+                            step="any"
+                            value={col.calculationValue ?? 0}
+                            onChange={(e) => handleCalculationValueChange(idx, Number(e.target.value))}
+                            className="w-16 text-xs font-black text-[#07563D] bg-transparent outline-none text-right"
+                          />
+                          <span className="text-[10px] font-black text-emerald-800">
+                            {col.calculationMethod?.includes('PERCENTAGE') ? '%' : '₹'}
                           </span>
                         </div>
-                        <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded border border-amber-300 shrink-0">
-                          Factories Act Sec 59
-                        </span>
+                      )}
+
+                      {/* Quick OT Policy Modal Trigger */}
+                      {isOtCol && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOtConfigTargetColIdx(idx);
+                            setIsOtPolicyModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-[#07563D] border border-emerald-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shadow-2xs"
+                        >
+                          <Scale size={12} className="text-[#07563D]" />
+                          <span>Configure OT Policy</span>
+                        </button>
+                      )}
+
+                      {/* Method helper note */}
+                      <span className="text-[10px] text-gray-500 font-medium ml-auto">
+                        {CALCULATION_METHOD_LABELS[col.calculationMethod || 'MANUAL_ENTRY']?.desc || ''}
+                      </span>
+                    </div>
+
+                    {/* Subtle Overtime compliance notice if applicable */}
+                    {isOtCol && (
+                      <div className="flex items-center gap-2 px-2.5 py-1 bg-amber-50/70 border border-amber-200/60 rounded-lg text-[11px] text-amber-900">
+                        <Scale size={12} className="text-amber-700 shrink-0" />
+                        <span>Statutory Norm: <b>2× Basic Rate (₹83.19/hr)</b> per Factories Act Sec 59. Configurable by policy.</span>
                       </div>
                     )}
                   </div>
@@ -1248,212 +1281,240 @@ export function PayrollTemplateBuilderModal({
               })}
             </div>
 
-            {/* ── TWO-TIER LIVE EXCEL EXPORT PREVIEW WITH SAMPLE DATA VALUES ─── */}
-            <div className="border-t border-gray-200 bg-gray-50/90 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-gray-700 flex items-center gap-2">
-                  <Eye size={13} className="text-[#07563D]" />
-                  <span>Live Excel Export Header & Calculated Sample Data Preview</span>
+            {/* Compact Sample Summary Strip in Builder Mode */}
+            <div className="border-t border-gray-200 bg-emerald-50/60 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-bold text-gray-600">Sample Worker (25 Days @ ₹605/d):</span>
+                <span className="px-2 py-0.5 rounded font-mono font-bold bg-white text-emerald-900 border border-emerald-200 shadow-2xs">
+                  Gross: ₹{Math.round(sampleWorker.grossEarnings).toLocaleString('en-IN')}
                 </span>
-
-                {/* Section Filter Tabs for Preview */}
-                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-gray-200 shadow-2xs text-[11px] font-bold overflow-x-auto">
-                  <button
-                    onClick={() => setPreviewFilter('ALL')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'ALL'
-                        ? 'bg-[#07563D] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    All Sections
-                  </button>
-                  <button
-                    onClick={() => setPreviewFilter('EARNINGS')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'EARNINGS'
-                        ? 'bg-[#065F46] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    💰 Earnings
-                  </button>
-                  <button
-                    onClick={() => setPreviewFilter('STATUTORY')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'STATUTORY'
-                        ? 'bg-[#991B1B] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    🏛️ Statutory
-                  </button>
-                  <button
-                    onClick={() => setPreviewFilter('ASSETS')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'ASSETS'
-                        ? 'bg-[#B45309] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    🛡️ Assets & PPE
-                  </button>
-                  <button
-                    onClick={() => setPreviewFilter('MEALS')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'MEALS'
-                        ? 'bg-[#C2410C] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    🍱 Canteen & Meals
-                  </button>
-                  <button
-                    onClick={() => setPreviewFilter('ADVANCES')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'ADVANCES'
-                        ? 'bg-[#7C3AED] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    💳 Advances
-                  </button>
-                  <button
-                    onClick={() => setPreviewFilter('ATTENDANCE')}
-                    className={`px-2 py-0.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                      previewFilter === 'ATTENDANCE'
-                        ? 'bg-[#1E3A8A] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    ⏱️ Attendance
-                  </button>
-                </div>
+                <span className="px-2 py-0.5 rounded font-mono font-bold bg-white text-rose-800 border border-rose-200 shadow-2xs">
+                  Deductions: ₹{Math.round(sampleWorker.totalDeductions).toLocaleString('en-IN')}
+                </span>
+                <span className="px-2 py-0.5 rounded font-mono font-bold bg-[#07563D] text-white shadow-2xs">
+                  Net: ₹{Math.round(sampleWorker.netPay).toLocaleString('en-IN')}
+                </span>
               </div>
-
-              {/* TWO-TIER EXCEL SHEET PREVIEW CONTAINER */}
-              <div className="overflow-x-auto border border-gray-300 rounded-2xl bg-white shadow-md max-h-48 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-[10px] min-w-max">
-                  {/* TIER 1: SECTION GROUP BANDS */}
-                  <thead>
-                    <tr className="border-b border-gray-300">
-                      {previewSections.map((sec) => (
-                        <th
-                          key={sec.id}
-                          colSpan={sec.columns.length}
-                          className="px-3 py-1.5 text-center font-black tracking-wider uppercase text-white border-r last:border-r-0 border-white/20"
-                          style={{ backgroundColor: `#${sec.headerColor?.slice(2) || '07563D'}` }}
-                        >
-                          {sec.title} ({sec.columns.length} Cols)
-                        </th>
-                      ))}
-                    </tr>
-
-                    {/* TIER 2: COLUMN HEADERS */}
-                    <tr className="bg-gray-100 border-b border-gray-300 font-black text-gray-800">
-                      {previewSections.flatMap((s) => s.columns).map((col, idx) => {
-                        const isColActive = col.isEnabled !== false;
-                        return (
-                          <th
-                            key={idx}
-                            className={`px-3 py-2 border-r last:border-r-0 border-gray-200 text-center whitespace-nowrap ${
-                              !isColActive
-                                ? 'bg-gray-200/70 text-gray-400 opacity-60'
-                                : col.category === 'EARNINGS'
-                                ? 'bg-emerald-50/70 text-emerald-950 font-bold'
-                                : col.category === 'DEDUCTIONS'
-                                ? 'bg-rose-50/70 text-rose-950 font-bold'
-                                : 'bg-gray-50 text-gray-800'
-                            }`}
-                          >
-                            <div className="flex flex-col items-center gap-0.5">
-                              <span className={`font-black ${!isColActive ? 'line-through text-gray-400' : ''}`}>
-                                {col.headerLabel}
-                              </span>
-                              {!isColActive && (
-                                <span className="text-[8px] font-bold text-gray-500 bg-gray-100 px-1 py-0.2 rounded border border-gray-300">
-                                  OFF
-                                </span>
-                              )}
-                              {isColActive && col.calculationValue !== undefined && col.calculationValue > 0 && (
-                                <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-white/90 border border-gray-300 text-gray-700">
-                                  {col.calculationValue}{col.calculationMethod?.includes('PERCENT') ? '%' : '₹'}
-                                </span>
-                              )}
-                            </div>
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
-
-                  {/* TIER 3: LIVE CALCULATED SAMPLE WORKER ROW */}
-                  <tbody className="divide-y divide-gray-200">
-                    <tr className="hover:bg-amber-50/40 transition-colors">
-                      {previewSections.flatMap((s) => s.columns).map((col, idx) => {
-                        const isColActive = col.isEnabled !== false;
-                        let cellContent = '—';
-                        if (!isColActive) cellContent = '—';
-                        else if (col.fieldKey === 's_no') cellContent = '1';
-                        else if (col.fieldKey === 'emp_id') cellContent = '20385';
-                        else if (col.fieldKey === 'emp_name') cellContent = 'SAKTHI S';
-                        else if (col.fieldKey === 'department') cellContent = 'Assembly';
-                        else if (col.fieldKey === 'category') cellContent = 'Technician';
-                        else if (col.fieldKey === 'daily_rate') cellContent = `₹${sampleWorker.dailyWage}`;
-                        else if (col.fieldKey === 'working_days') cellContent = `${sampleWorker.payDays}`;
-                        else if (col.fieldKey === 'payable_days') cellContent = `${sampleWorker.payDays}`;
-                        else if (col.fieldKey === 'ot_hours') cellContent = `${sampleWorker.otHours}h`;
-                        else if (col.fieldKey === 'night_shifts') cellContent = `${sampleWorker.nightShifts}`;
-                        else if (col.fieldKey === 'lop_days') cellContent = '—';
-                        else if (col.fieldKey === 'nfh_days') cellContent = '—';
-                        else if (sampleWorker.values[col.fieldKey] !== undefined) {
-                          cellContent = `₹${Math.round(sampleWorker.values[col.fieldKey]).toLocaleString('en-IN')}`;
-                        }
-
-                        return (
-                          <td
-                            key={idx}
-                            className={`px-3 py-2 border-r last:border-r-0 border-gray-200 whitespace-nowrap text-right font-mono ${
-                              !isColActive
-                                ? 'text-gray-400 bg-gray-50/50 line-through opacity-50'
-                                : col.fieldKey === 'gross_earnings' || col.fieldKey === 'net_pay' || col.fieldKey === 'wages'
-                                ? 'font-black bg-emerald-100/50 text-[#07563D]'
-                                : col.fieldKey === 'total_deductions'
-                                ? 'font-black bg-rose-100/50 text-rose-900'
-                                : 'text-gray-700'
-                            }`}
-                          >
-                            {cellContent}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Sample Calculation Summary Ledger */}
-              <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1 px-1">
-                <div className="flex items-center gap-3">
-                  <span className="font-bold text-gray-500">Live Sample (SAKTHI S · 25 Days @ ₹605/d):</span>
-                  <span className="px-2 py-0.5 rounded font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    Gross: ₹{Math.round(sampleWorker.grossEarnings).toLocaleString('en-IN')}
-                  </span>
-                  <span className="px-2 py-0.5 rounded font-mono font-bold bg-rose-50 text-rose-800 border border-rose-200">
-                    Deductions: ₹{Math.round(sampleWorker.totalDeductions).toLocaleString('en-IN')}
-                  </span>
-                  <span className="px-2 py-0.5 rounded font-mono font-bold bg-[#07563D] text-white">
-                    Net Pay: ₹{Math.round(sampleWorker.netPay).toLocaleString('en-IN')}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 text-emerald-800 font-bold text-[11px]">
-                  <CheckCircle2 size={13} className="text-emerald-600" />
-                  <span>Gross − Deductions = Net Pay (100% Invariant Reconciled)</span>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => setViewMode('PREVIEW')}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#07563D] hover:text-emerald-800 hover:underline cursor-pointer"
+              >
+                <Eye size={13} />
+                <span>Open Full Excel Sheet Preview →</span>
+              </button>
             </div>
           </div>
+        </div>
+      ) : (
+        /* PREVIEW MODE: Full-width Two-Tier Spreadsheet View */
+        <div className="flex-1 flex flex-col overflow-hidden bg-gray-50/50 p-5 space-y-3">
+          {/* Filter Pills Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-gray-200 shadow-2xs shrink-0">
+            <div className="flex items-center gap-2">
+              <Eye size={15} className="text-[#07563D]" />
+              <span className="text-xs font-black text-gray-900">
+                Two-Tier Excel Export Preview & Reconciled Calculation Grid
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 text-xs font-bold overflow-x-auto">
+              <button
+                onClick={() => setPreviewFilter('ALL')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'ALL'
+                    ? 'bg-[#07563D] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                All Sections
+              </button>
+              <button
+                onClick={() => setPreviewFilter('EARNINGS')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'EARNINGS'
+                    ? 'bg-[#065F46] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                💰 Earnings
+              </button>
+              <button
+                onClick={() => setPreviewFilter('STATUTORY')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'STATUTORY'
+                    ? 'bg-[#991B1B] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                🏛️ Statutory
+              </button>
+              <button
+                onClick={() => setPreviewFilter('ASSETS')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'ASSETS'
+                    ? 'bg-[#B45309] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                🛡️ Assets & PPE
+              </button>
+              <button
+                onClick={() => setPreviewFilter('MEALS')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'MEALS'
+                    ? 'bg-[#C2410C] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                🍱 Canteen & Meals
+              </button>
+              <button
+                onClick={() => setPreviewFilter('ADVANCES')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'ADVANCES'
+                    ? 'bg-[#7C3AED] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                💳 Advances
+              </button>
+              <button
+                onClick={() => setPreviewFilter('ATTENDANCE')}
+                className={`px-3 py-1 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  previewFilter === 'ATTENDANCE'
+                    ? 'bg-[#1E3A8A] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                ⏱️ Attendance
+              </button>
+            </div>
+          </div>
+
+          {/* TWO-TIER EXCEL SHEET TABLE CONTAINER */}
+          <div className="flex-1 overflow-auto border border-gray-300 rounded-2xl bg-white shadow-md">
+            <table className="w-full text-left border-collapse text-[10px] min-w-max">
+              {/* TIER 1: SECTION GROUP BANDS */}
+              <thead className="sticky top-0 z-10">
+                <tr className="border-b border-gray-300">
+                  {previewSections.map((sec) => (
+                    <th
+                      key={sec.id}
+                      colSpan={sec.columns.length}
+                      className="px-3 py-2 text-center font-black tracking-wider uppercase text-white border-r last:border-r-0 border-white/20"
+                      style={{ backgroundColor: `#${sec.headerColor?.slice(2) || '07563D'}` }}
+                    >
+                      {sec.title} ({sec.columns.length} Cols)
+                    </th>
+                  ))}
+                </tr>
+
+                {/* TIER 2: COLUMN HEADERS */}
+                <tr className="bg-gray-100 border-b border-gray-300 font-black text-gray-800">
+                  {previewSections.flatMap((s) => s.columns).map((col, idx) => {
+                    const isColActive = col.isEnabled !== false;
+                    return (
+                      <th
+                        key={idx}
+                        className={`px-3 py-2 border-r last:border-r-0 border-gray-200 text-center whitespace-nowrap ${
+                          !isColActive
+                            ? 'bg-gray-200/70 text-gray-400 opacity-60'
+                            : col.category === 'EARNINGS'
+                            ? 'bg-emerald-50/70 text-emerald-950 font-bold'
+                            : col.category === 'DEDUCTIONS'
+                            ? 'bg-rose-50/70 text-rose-950 font-bold'
+                            : 'bg-gray-50 text-gray-800'
+                        }`}
+                      >
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className={`font-black ${!isColActive ? 'line-through text-gray-400' : ''}`}>
+                            {col.headerLabel}
+                          </span>
+                          {!isColActive && (
+                            <span className="text-[8px] font-bold text-gray-500 bg-gray-100 px-1 py-0.2 rounded border border-gray-300">
+                              OFF
+                            </span>
+                          )}
+                          {isColActive && col.calculationValue !== undefined && col.calculationValue > 0 && (
+                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-white/90 border border-gray-300 text-gray-700">
+                              {col.calculationValue}{col.calculationMethod?.includes('PERCENT') ? '%' : '₹'}
+                            </span>
+                          )}
+                        </div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+
+              {/* TIER 3: LIVE CALCULATED SAMPLE WORKER ROW */}
+              <tbody className="divide-y divide-gray-200">
+                <tr className="hover:bg-amber-50/40 transition-colors">
+                  {previewSections.flatMap((s) => s.columns).map((col, idx) => {
+                    const isColActive = col.isEnabled !== false;
+                    let cellContent = '—';
+                    if (!isColActive) cellContent = '—';
+                    else if (col.fieldKey === 's_no') cellContent = '1';
+                    else if (col.fieldKey === 'emp_id') cellContent = '20385';
+                    else if (col.fieldKey === 'emp_name') cellContent = 'SAKTHI S';
+                    else if (col.fieldKey === 'department') cellContent = 'Assembly';
+                    else if (col.fieldKey === 'category') cellContent = 'Technician';
+                    else if (col.fieldKey === 'daily_rate') cellContent = `₹${sampleWorker.dailyWage}`;
+                    else if (col.fieldKey === 'working_days') cellContent = `${sampleWorker.payDays}`;
+                    else if (col.fieldKey === 'payable_days') cellContent = `${sampleWorker.payDays}`;
+                    else if (col.fieldKey === 'ot_hours') cellContent = `${sampleWorker.otHours}h`;
+                    else if (col.fieldKey === 'night_shifts') cellContent = `${sampleWorker.nightShifts}`;
+                    else if (col.fieldKey === 'lop_days') cellContent = '—';
+                    else if (col.fieldKey === 'nfh_days') cellContent = '—';
+                    else if (sampleWorker.values[col.fieldKey] !== undefined) {
+                      cellContent = `₹${Math.round(sampleWorker.values[col.fieldKey]).toLocaleString('en-IN')}`;
+                    }
+
+                    return (
+                      <td
+                        key={idx}
+                        className={`px-3 py-2.5 border-r last:border-r-0 border-gray-200 whitespace-nowrap text-right font-mono ${
+                          !isColActive
+                            ? 'text-gray-400 bg-gray-50/50 line-through opacity-50'
+                            : col.fieldKey === 'gross_earnings' || col.fieldKey === 'net_pay' || col.fieldKey === 'wages'
+                            ? 'font-black bg-emerald-100/50 text-[#07563D]'
+                            : col.fieldKey === 'total_deductions'
+                            ? 'font-black bg-rose-100/50 text-rose-900'
+                            : 'text-gray-700'
+                        }`}
+                      >
+                        {cellContent}
+                      </td>
+                    );
+                  })}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Sample Calculation Summary Ledger */}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs bg-white p-3 rounded-2xl border border-gray-200 shadow-2xs shrink-0">
+            <div className="flex items-center gap-3">
+              <span className="font-bold text-gray-500">Live Sample (SAKTHI S · 25 Days @ ₹605/d):</span>
+              <span className="px-2.5 py-1 rounded-lg font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Gross: ₹{Math.round(sampleWorker.grossEarnings).toLocaleString('en-IN')}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg font-mono font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                Deductions: ₹{Math.round(sampleWorker.totalDeductions).toLocaleString('en-IN')}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg font-mono font-bold bg-[#07563D] text-white">
+                Net Pay: ₹{Math.round(sampleWorker.netPay).toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 text-emerald-800 font-bold text-xs">
+              <CheckCircle2 size={15} className="text-emerald-600" />
+              <span>Gross − Deductions = Net Pay (100% Invariant Reconciled)</span>
+            </div>
+          </div>
+        </div>
+      )}
         </div>
       </div>
 
@@ -1467,6 +1528,6 @@ export function PayrollTemplateBuilderModal({
         totalWorkers={44}
         onApplyPolicy={handleApplyOtPolicyFromModal}
       />
-    </div>
+    </>
   );
 }

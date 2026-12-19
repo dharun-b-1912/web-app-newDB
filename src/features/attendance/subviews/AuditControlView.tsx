@@ -30,6 +30,7 @@ import { realtimeChannelManager } from '../../../services/realtime/realtimeChann
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { formatDeviationDuration } from '../../../lib/attendance/attendanceEngine';
+import { canUseFeature } from '../../../services/tenant/featureEntitlementService';
 
 export interface AuditControlViewProps {
   currentTab?: string;
@@ -538,16 +539,18 @@ export const AuditControlView: React.FC<AuditControlViewProps> = ({
             <History className="w-3.5 h-3.5" />
             Approval History ({approvalAudits.length})
           </button>
-          <button
-            onClick={() => handleTabSwitch('activity')}
-            className={cn(
-              'px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer',
-              activeSubTab === 'activity' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-            )}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            System Activity Logs ({activityAudits.length})
-          </button>
+          {canUseFeature('system_diagnostics') && (
+            <button
+              onClick={() => handleTabSwitch('activity')}
+              className={cn(
+                'px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer',
+                activeSubTab === 'activity' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              )}
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              System Activity Logs ({activityAudits.length})
+            </button>
+          )}
         </div>
       </div>
 

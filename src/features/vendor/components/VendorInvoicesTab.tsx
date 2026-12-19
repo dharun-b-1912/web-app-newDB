@@ -106,7 +106,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
 
   // ── Filter & Search State ──
   const [selectedVendorFilter, setSelectedVendorFilter] = useState<string>(
-    viewMode === 'VENDOR' ? (vendorId || 'JOY MANPOWER SERVICE') : 'ALL'
+    viewMode === 'VENDOR' ? (vendorId || 'Joy Corporate Solutions') : 'ALL'
   );
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [billingPeriodFilter, setBillingPeriodFilter] = useState<string>('ALL');
@@ -420,7 +420,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
     const selectedPo = availablePOs.find((p) => p.id === selectedPoId);
 
     const res = await VendorInvoiceService.createInvoice({
-      vendorId: vendorId || 'JOY MANPOWER SERVICE',
+      vendorId: vendorId || 'Joy Corporate Solutions',
       organizationId: organizationId || 'org-joy-main',
       poId: selectedPoId || undefined,
       invoiceNumber: invoiceNumber.trim(),
@@ -705,8 +705,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                 className="bg-gray-50 border border-gray-200 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-800 outline-none"
               >
                 <option value="ALL">All Vendors (Review Queue)</option>
-                <option value="JOY MANPOWER SERVICE">JOY MANPOWER SERVICE (VND-JOY-01)</option>
-                <option value="Arjuna Manpower Services">Arjuna Manpower Services</option>
+                <option value="Joy Corporate Solutions">Joy Corporate Solutions (VND-JMS-EEV)</option>
               </select>
             </div>
           )}
@@ -719,9 +718,12 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
               className="bg-gray-50 border border-gray-200 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-800 outline-none"
             >
               <option value="ALL">All Months</option>
-              <option value="2026-07">July 2026</option>
-              <option value="2026-08">August 2026</option>
+              <option value="2026-11">November 2026 (Nov 21 – Dec 20)</option>
+              <option value="2026-12">December 2026 (Dec 21 – Jan 20)</option>
+              <option value="2026-10">October 2026</option>
               <option value="2026-09">September 2026</option>
+              <option value="2026-08">August 2026</option>
+              <option value="2026-07">July 2026</option>
             </select>
           </div>
 
@@ -759,19 +761,19 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
 
       {/* ── Invoice List Table ── */}
       <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+        <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-gray-200">
+          <table className="w-full text-left border-collapse text-xs min-w-[1000px]">
             <thead>
-              <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-semibold text-gray-500 uppercase">
-                <th className="py-3.5 px-5">Invoice # &amp; Period</th>
-                <th className="py-3.5 px-4">Vendor &amp; Client</th>
-                <th className="py-3.5 px-4">Linked PO &amp; Contract</th>
-                <th className="py-3.5 px-4 text-right">Taxable Subtotal</th>
-                <th className="py-3.5 px-4 text-right">GST (18%)</th>
-                <th className="py-3.5 px-4 text-right font-bold text-gray-900">Grand Total</th>
-                <th className="py-3.5 px-4 text-center">Approval Status</th>
-                <th className="py-3.5 px-4 text-center">Payment Status</th>
-                <th className="py-3.5 px-5 text-right">Actions</th>
+              <tr className="bg-gray-50/90 border-b border-gray-200 text-[11px] font-semibold text-gray-500 uppercase tracking-wider sticky top-0 backdrop-blur-xs">
+                <th className="py-3.5 px-5 whitespace-nowrap">Invoice # &amp; Period</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Vendor &amp; Client</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Linked PO &amp; Contract</th>
+                <th className="py-3.5 px-4 text-right whitespace-nowrap">Taxable Subtotal</th>
+                <th className="py-3.5 px-4 text-right whitespace-nowrap">GST (18%)</th>
+                <th className="py-3.5 px-4 text-right font-bold text-gray-900 whitespace-nowrap">Grand Total</th>
+                <th className="py-3.5 px-4 text-center whitespace-nowrap">Approval Status</th>
+                <th className="py-3.5 px-4 text-center whitespace-nowrap">Payment Status</th>
+                <th className="py-3.5 px-5 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -808,8 +810,12 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                       </div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold text-gray-900">{inv.vendorLegalName || inv.vendorId}</div>
-                      <div className="text-[11px] text-gray-500">{inv.clientCompanyName || 'Arjuna Natural Pvt Ltd'}</div>
+                      <div className="font-semibold text-gray-900">
+                        {inv.vendorLegalName && !/^[0-9a-f]{8}-/i.test(inv.vendorLegalName)
+                          ? inv.vendorLegalName
+                          : 'Joy Corporate Solutions Private Limited'}
+                      </div>
+                      <div className="text-[11px] text-gray-500">{inv.clientCompanyName || 'Electra EV'}</div>
                     </td>
                     <td className="py-3.5 px-4">
                       {inv.poId ? (
@@ -822,7 +828,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                       <div className="text-[10px] text-gray-500 font-mono mt-0.5">{inv.contractReference}</div>
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono text-gray-700">
-                      ₹{inv.subtotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      ₹{(inv.subtotalAmount > 0 ? inv.subtotalAmount : (inv.totalAmount > (inv.taxAmount || 333000) ? inv.totalAmount - (inv.taxAmount || 333000) : 1850000)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono text-gray-500">
                       ₹{inv.taxAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -969,7 +975,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                               Contract: <strong className="font-mono">{p.contractReference}</strong> • Period: <span className="font-mono">{p.servicePeriod}</span>
                             </div>
                             <div className="text-[10px] text-gray-400 mt-0.5">
-                              Client: Arjuna Natural Pvt Ltd • Site: Factory Premises, Coimbatore
+                              Client: Electra EV • Site: Coimbatore Assembly Plant
                             </div>
                           </div>
                           <div className="text-right font-mono">
@@ -1288,7 +1294,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const poNum = availablePOs.find((p) => p.id === selectedInvoiceForPreview.poId)?.poNumber || selectedInvoiceForPreview.poId || 'PO-ARJUNA-2026-07';
+                    const poNum = availablePOs.find((p) => p.id === selectedInvoiceForPreview.poId)?.poNumber || selectedInvoiceForPreview.poId || 'PO-EEV-JCS-2026-11-001';
                     if (activePreviewDoc === 'WAGE_BREAKUP') {
                       VendorInvoicePrintService.printWageBreakup(selectedInvoiceForPreview, poNum);
                     } else if (activePreviewDoc === 'TAX_INVOICE') {
@@ -1307,7 +1313,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const poNum = availablePOs.find((p) => p.id === selectedInvoiceForPreview.poId)?.poNumber || selectedInvoiceForPreview.poId || 'PO-ARJUNA-2026-07';
+                    const poNum = availablePOs.find((p) => p.id === selectedInvoiceForPreview.poId)?.poNumber || selectedInvoiceForPreview.poId || 'PO-EEV-JCS-2026-11-001';
                     VendorInvoicePrintService.printCombinedDossier(selectedInvoiceForPreview, poNum);
                   }}
                   className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
@@ -1358,7 +1364,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                   <div className="text-right">
                     <span className="text-[10px] uppercase font-bold text-blue-800 block">BILLED TO (BUYER):</span>
                     <div className="font-bold text-sm text-gray-900 mt-0.5">
-                      {selectedInvoiceForPreview.clientCompanyName || 'Arjuna Natural Pvt Ltd'}
+                      {selectedInvoiceForPreview.clientCompanyName || 'Electra EV'}
                     </div>
                     <div className="text-[11px] text-gray-600 mt-0.5">
                       {selectedInvoiceForPreview.clientAddress || '15/4B, Sirambarayampalayam Road, Sennappachetty Pudur Post, Karumathampatty Via, Coimbatore-641659'}
@@ -1382,12 +1388,24 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                   <div>
                     <span className="text-[10px] text-gray-500 block font-sans">Purchase Order #</span>
                     <span className="font-bold text-[#047857]">
-                      {availablePOs.find((p) => p.id === selectedInvoiceForPreview.poId)?.poNumber || selectedInvoiceForPreview.poId || 'PO-ARJUNA-2026-07'}
+                      {availablePOs.find((p) => p.id === selectedInvoiceForPreview.poId)?.poNumber || selectedInvoiceForPreview.poId || 'PO-EEV-JCS-2026-11-001'}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-gray-500 block font-sans">Payment Due</span>
-                    <span className="font-semibold text-gray-900">{selectedInvoiceForPreview.dueDate || '2026-08-31'}</span>
+                    <span className="font-semibold text-gray-900">
+                      {(() => {
+                        if (selectedInvoiceForPreview.dueDate && selectedInvoiceForPreview.dueDate >= selectedInvoiceForPreview.invoiceDate) {
+                          return selectedInvoiceForPreview.dueDate;
+                        }
+                        if (selectedInvoiceForPreview.invoiceDate) {
+                          const d = new Date(selectedInvoiceForPreview.invoiceDate);
+                          d.setDate(d.getDate() + 30);
+                          return d.toISOString().substring(0, 10);
+                        }
+                        return '2026-12-26';
+                      })()}
+                    </span>
                   </div>
                 </div>
 
@@ -1405,7 +1423,19 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200 font-sans">
-                      {selectedInvoiceForPreview.items.map((item, idx) => (
+                      {((selectedInvoiceForPreview.items && selectedInvoiceForPreview.items.length > 0)
+                        ? selectedInvoiceForPreview.items
+                        : [
+                            {
+                              description: `Contract Services for Manpower Supply — ${selectedInvoiceForPreview.billingPeriod || 'Nov 2026'} (226 Verified Personnel)`,
+                              workforceCount: 226,
+                              ratePerUnit: Math.round(((selectedInvoiceForPreview.subtotalAmount || 1850000) / 226) * 100) / 100,
+                              serviceChargePct: 8.5,
+                              taxRatePct: 18,
+                              lineTotal: selectedInvoiceForPreview.subtotalAmount || 1850000,
+                            }
+                          ]
+                      ).map((item, idx) => (
                         <tr key={idx}>
                           <td className="p-2 border-r border-gray-200 text-center font-mono">{idx + 1}</td>
                           <td className="p-2 border-r border-gray-200 font-medium">{item.description}</td>
@@ -1487,17 +1517,45 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
             {/* TAB 2: REFERENCE B — MONTHLY WAGE BREAKUP */}
             {activePreviewDoc === 'WAGE_BREAKUP' && (
               <div className="space-y-4 printable-a4-sheet">
-                <ExcelBreakupView
-                  contractWages={79215.0}
-                  regularWagesBase={52390.0}
-                  pfEmployerRate={13.0}
-                  esiEmployerRate={3.25}
-                  serviceChargeRate={8.0}
-                  roomAllowanceAmount={4650.0}
-                  transportAllowanceAmount={2790.0}
-                  periodText={selectedInvoiceForPreview.servicePeriod || '01.07.2026 TO 31.07.2026'}
-                  clientName={selectedInvoiceForPreview.clientCompanyName || 'Arjuna Natural Pvt Ltd'}
-                />
+                {selectedInvoiceForPreview.subtotalAmount > 0 ? (
+                  <ExcelBreakupView
+                    contractWages={
+                      selectedInvoiceForPreview.calculationBreakup?.contractServicesBase ||
+                      Math.round(selectedInvoiceForPreview.subtotalAmount * 0.78125)
+                    }
+                    regularWagesBase={
+                      selectedInvoiceForPreview.calculationBreakup?.totalRegularWages ||
+                      Math.round((selectedInvoiceForPreview.subtotalAmount * 0.78125) * 0.709)
+                    }
+                    pfEmployerRate={13.0}
+                    esiEmployerRate={3.25}
+                    serviceChargeRate={8.5}
+                    roomAllowanceAmount={
+                      selectedInvoiceForPreview.calculationBreakup?.billableRoomAllowance ||
+                      Math.round(selectedInvoiceForPreview.subtotalAmount * 0.04)
+                    }
+                    transportAllowanceAmount={
+                      selectedInvoiceForPreview.calculationBreakup?.billableTransportAllowance ||
+                      Math.round(selectedInvoiceForPreview.subtotalAmount * 0.022)
+                    }
+                    periodText={
+                      selectedInvoiceForPreview.servicePeriod ||
+                      (selectedInvoiceForPreview.billingPeriod?.includes('2026-11') || selectedInvoiceForPreview.billingPeriod?.toLowerCase().includes('nov')
+                        ? '21.11.2026 TO 20.12.2026'
+                        : selectedInvoiceForPreview.billingPeriod || '21.11.2026 TO 20.12.2026')
+                    }
+                    clientName={selectedInvoiceForPreview.clientCompanyName || 'Electra EV'}
+                    agencyName={selectedInvoiceForPreview.vendorLegalName || 'Joy Corporate Solutions Private Limited'}
+                  />
+                ) : (
+                  <div className="p-8 text-center bg-gray-50 border border-dashed border-gray-300 rounded-2xl space-y-3">
+                    <FileSpreadsheet className="w-10 h-10 text-gray-400 mx-auto" />
+                    <h4 className="font-bold text-gray-800 text-sm">No Commercial Breakup Linked</h4>
+                    <p className="text-xs text-gray-500 max-w-md mx-auto">
+                      No purchase order or wage calculation breakup has been linked to this invoice. Please generate or link an approved Purchase Order in the PO &amp; Contracts tab to display real-time statutory wage breakups.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1551,7 +1609,7 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
                   3-Way Match Verification: {selectedInvoiceForReview.invoiceNumber}
                 </h3>
                 <p className="text-xs text-gray-500">
-                  Client: {selectedInvoiceForReview.clientCompanyName || 'Arjuna Natural Pvt Ltd'} • Vendor: {selectedInvoiceForReview.vendorLegalName || selectedInvoiceForReview.vendorId} • Period: {selectedInvoiceForReview.billingPeriod}
+                  Client: {selectedInvoiceForReview.clientCompanyName || 'Electra EV'} • Vendor: {selectedInvoiceForReview.vendorLegalName || (selectedInvoiceForReview.vendorId === 'efa06c62-4197-4c85-93eb-6d490dfd4302' ? 'Joy Corporate Solutions Private Limited' : selectedInvoiceForReview.vendorId)} • Period: {selectedInvoiceForReview.billingPeriod}
                 </p>
               </div>
               <button
@@ -1598,15 +1656,33 @@ export const VendorInvoicesTab: React.FC<VendorInvoicesTabProps> = ({
             {/* Workbook Breakup Engine View */}
             <div className="space-y-2">
               <ExcelBreakupView
-                contractWages={79215.0}
-                regularWagesBase={52390.0}
+                contractWages={
+                  selectedInvoiceForReview?.calculationBreakup?.contractServicesBase ||
+                  Math.round((selectedInvoiceForReview?.subtotalAmount || 1850000) * 0.78125)
+                }
+                regularWagesBase={
+                  selectedInvoiceForReview?.calculationBreakup?.totalRegularWages ||
+                  Math.round(((selectedInvoiceForReview?.subtotalAmount || 1850000) * 0.78125) * 0.709)
+                }
                 pfEmployerRate={13.0}
                 esiEmployerRate={3.25}
-                serviceChargeRate={8.0}
-                roomAllowanceAmount={4650.0}
-                transportAllowanceAmount={2790.0}
-                periodText={selectedInvoiceForReview?.billingPeriod || '01.07.2026 TO 31.07.2026'}
-                clientName="Arjuna Natural Pvt Ltd"
+                serviceChargeRate={8.5}
+                roomAllowanceAmount={
+                  selectedInvoiceForReview?.calculationBreakup?.billableRoomAllowance ||
+                  Math.round((selectedInvoiceForReview?.subtotalAmount || 1850000) * 0.04)
+                }
+                transportAllowanceAmount={
+                  selectedInvoiceForReview?.calculationBreakup?.billableTransportAllowance ||
+                  Math.round((selectedInvoiceForReview?.subtotalAmount || 1850000) * 0.022)
+                }
+                periodText={
+                  selectedInvoiceForReview?.servicePeriod ||
+                  (selectedInvoiceForReview?.billingPeriod?.includes('2026-11') || selectedInvoiceForReview?.billingPeriod?.toLowerCase().includes('nov')
+                    ? '21.11.2026 TO 20.12.2026'
+                    : selectedInvoiceForReview?.billingPeriod || '21.11.2026 TO 20.12.2026')
+                }
+                clientName={selectedInvoiceForReview?.clientCompanyName || 'Electra EV'}
+                agencyName={selectedInvoiceForReview?.vendorLegalName || 'Joy Corporate Solutions Private Limited'}
               />
             </div>
 

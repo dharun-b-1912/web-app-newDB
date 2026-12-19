@@ -71,8 +71,7 @@ export const NotificationSettingsView: React.FC = () => {
   const { user } = useAuth();
   const activeOrgId = organization?.id || '0c621892-e938-4707-9957-13534ea32c19';
   const isPlatformSuperAdmin = user?.role === 'Super Admin' || (user as any)?.is_platform_admin === true;
-  const isDevBenchmarkOrg = activeOrgId === '0c621892-e938-4707-9957-13534ea32c19';
-  const showPlatformInfraDetails = isPlatformSuperAdmin || isDevBenchmarkOrg;
+  const showPlatformInfraDetails = isPlatformSuperAdmin;
 
   // Navigation State
   const [activeTab, setActiveTab] = useState<'attendance_alerts' | 'rules' | 'logs'>('attendance_alerts');
@@ -357,7 +356,7 @@ export const NotificationSettingsView: React.FC = () => {
               <h2 className="text-xl font-black text-gray-900 tracking-tight flex items-center gap-2">
                 <span>Enterprise Notification Rules Hub</span>
                 <Badge variant="success" size="sm" className="font-mono text-[10px]">
-                  Multi-Tenant Engine
+                  Enterprise Rules Engine
                 </Badge>
               </h2>
               <p className="text-xs text-gray-500 mt-0.5">
@@ -389,29 +388,7 @@ export const NotificationSettingsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Migration Notice Banner if table is not yet in PostgreSQL (Admin Only) */}
-      {showPlatformInfraDetails && !universalNotificationEngine.isTableMigrated() && (
-        <div className="bg-emerald-50/80 border border-emerald-200/80 p-3 rounded-xl flex items-center justify-between text-xs text-emerald-900 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>
-              <strong>Universal Engine Active:</strong> All 10 pre-configured rules across Email, WhatsApp, SMS, and In-App are live. (To enable PostgreSQL persistence, run <code className="font-mono bg-white px-1.5 py-0.5 rounded text-[11px] border border-emerald-200">20261022_157_universal_notification_rules.sql</code> in your Supabase SQL editor).
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText('20261022_157_universal_notification_rules.sql');
-              showToast('Migration name copied to clipboard!', 'info');
-            }}
-            className="text-[11px] font-bold text-emerald-800 underline hover:text-emerald-950 cursor-pointer ml-3 shrink-0"
-          >
-            Copy SQL Name
-          </button>
-        </div>
-      )}
-
-      {/* 2. Channel Provider Health & Status HUD */}
+      {/* Channel Provider Health & Status HUD */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* In-App Stream */}
         <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-2xs hover:border-emerald-300 transition-all flex flex-col justify-between">
@@ -426,8 +403,8 @@ export const NotificationSettingsView: React.FC = () => {
               </span>
             </div>
             <div className="mt-2.5">
-              <span className="text-lg font-black text-gray-900 block">{showPlatformInfraDetails ? 'Supabase Realtime' : 'Realtime Push & In-App'}</span>
-              <span className="text-gray-500 text-[11px] block mt-0.5">WebSockets & Bell Notifications</span>
+              <span className="text-lg font-black text-gray-900 block">Realtime Push & In-App</span>
+              <span className="text-gray-500 text-[11px] block mt-0.5">Live Activity Feeds & Bell Notifications</span>
             </div>
           </div>
           <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400 font-mono">
@@ -449,8 +426,8 @@ export const NotificationSettingsView: React.FC = () => {
               </span>
             </div>
             <div className="mt-2.5">
-              <span className="text-lg font-black text-gray-900 block">{showPlatformInfraDetails ? 'Hostinger Secure SMTP' : 'Dedicated High-Deliverability SMTP'}</span>
-              <span className="text-gray-500 text-[11px] block mt-0.5">{showPlatformInfraDetails ? 'TLS Port 465 (noreply@joypeoplehr.com)' : 'Automated Payslips, Approvals & Reports'}</span>
+              <span className="text-lg font-black text-gray-900 block">Dedicated High-Deliverability SMTP</span>
+              <span className="text-gray-500 text-[11px] block mt-0.5">Automated Payslips, Approvals & Reports</span>
             </div>
           </div>
           <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400 font-mono">
@@ -472,12 +449,12 @@ export const NotificationSettingsView: React.FC = () => {
               </span>
             </div>
             <div className="mt-2.5">
-              <span className="text-lg font-black text-gray-900 block">{showPlatformInfraDetails ? 'Cloud API v20.0' : 'Automated 2-Way Bot Channel'}</span>
-              <span className="text-gray-500 text-[11px] block mt-0.5">{showPlatformInfraDetails ? 'Official Meta API & 2-Way Bot' : 'AI Assistant, Shift Alerts & Self-Service'}</span>
+              <span className="text-lg font-black text-gray-900 block">Automated 2-Way Bot Channel</span>
+              <span className="text-gray-500 text-[11px] block mt-0.5">AI Assistant, Shift Alerts & Self-Service</span>
             </div>
           </div>
           <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400 font-mono">
-            <span>Billing: Meta Graph Credits</span>
+            <span>Channel: WhatsApp Business Cloud</span>
             <span className="text-emerald-700 font-sans font-medium">Add-On Active</span>
           </div>
         </div>
@@ -495,12 +472,12 @@ export const NotificationSettingsView: React.FC = () => {
               </span>
             </div>
             <div className="mt-2.5">
-              <span className="text-lg font-black text-gray-900 block">{showPlatformInfraDetails ? 'Airtel IQ Gateway' : 'High-Speed Telecom SMS Route'}</span>
-              <span className="text-gray-500 text-[11px] block mt-0.5">{showPlatformInfraDetails ? 'Transactional OTPs & Critical Alerts' : 'Statutory Alerts, OTPs & Urgent Exceptions'}</span>
+              <span className="text-lg font-black text-gray-900 block">High-Speed Telecom SMS Route</span>
+              <span className="text-gray-500 text-[11px] block mt-0.5">Statutory Alerts, OTPs & Urgent Exceptions</span>
             </div>
           </div>
           <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-400 font-mono">
-            <span>Billing: DLT Prepaid Pack</span>
+            <span>Route: Telecom DLT Verified</span>
             <span className="text-amber-700 font-sans font-medium">Add-On Active</span>
           </div>
         </div>
@@ -514,13 +491,13 @@ export const NotificationSettingsView: React.FC = () => {
           </div>
           <div>
             <h4 className="text-xs font-bold text-white flex items-center gap-2">
-              <span>Channel Licensing & Multi-Tenant Subscription Architecture</span>
+              <span>Channel Delivery & Messaging Allocation</span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-                SaaS Usage Tiering
+                Enterprise Tier
               </span>
             </h4>
             <p className="text-[11px] text-emerald-100/80 mt-0.5">
-              <strong>In-App & Email</strong> are standard and included in all active tenant subscriptions. <strong>WhatsApp Business</strong> and <strong>SMS Gateways</strong> operate as metered subscription add-ons backed by your organization's prepaid messaging credit wallet.
+              <strong>In-App & Email</strong> are standard and included in your enterprise subscription. <strong>WhatsApp Business</strong> and <strong>SMS Gateways</strong> provide instant employee communication and urgent dispatch across your organization.
             </p>
           </div>
         </div>
@@ -873,7 +850,7 @@ export const NotificationSettingsView: React.FC = () => {
                 Live Multi-Channel Delivery Audit Trail
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
-                Real-time transaction history from PostgreSQL <code className="font-mono text-emerald-800">communication_dispatch_logs</code>
+                Real-time omni-channel dispatch audit logs across your enterprise organization
               </p>
             </div>
             <Button size="xs" variant="outline" leftIcon={<RefreshCw className="w-3 h-3" />} onClick={loadLogs}>

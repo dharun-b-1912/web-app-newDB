@@ -74,9 +74,9 @@ export const ClientBillingMasterModule: React.FC = () => {
         setClients(loadedClients);
 
         if (loadedClients.length > 0) {
-          // Prefer Arjuna Natural Pvt Ltd as benchmark test client
+          // Prefer Electra EV as authoritative client
           const initialClient =
-            loadedClients.find((c) => c.id === 'comp-arjuna-01') || loadedClients[0];
+            loadedClients.find((c) => c.id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e') || loadedClients[0];
           setSelectedClientId(initialClient.id);
 
           const clientContracts = await ClientMasterService.getContractsAsync(initialClient.id);
@@ -85,7 +85,7 @@ export const ClientBillingMasterModule: React.FC = () => {
 
           if (clientContracts.length > 0) {
             const initialContract =
-              clientContracts.find((c) => c.id === 'cnt-arjuna-2026-07') || clientContracts[0];
+              clientContracts.find((c) => c.id === 'cnt-eev-2026-11') || clientContracts[0];
             setSelectedContractId(initialContract.id);
           }
         }
@@ -99,23 +99,23 @@ export const ClientBillingMasterModule: React.FC = () => {
     };
   }, []);
 
-  const handleLoadArjunaTestBenchmark = async () => {
+  const handleLoadElectraBenchmark = async () => {
     setIsLoading(true);
     try {
       const loadedClients = await ClientMasterService.getClientsAsync();
       setClients(loadedClients);
-      const arjuna = loadedClients.find((c) => c.id === 'comp-arjuna-01') || loadedClients[0];
-      if (arjuna) {
-        setSelectedClientId(arjuna.id);
-        const clientContracts = await ClientMasterService.getContractsAsync(arjuna.id);
+      const electra = loadedClients.find((c) => c.id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e') || loadedClients[0];
+      if (electra) {
+        setSelectedClientId(electra.id);
+        const clientContracts = await ClientMasterService.getContractsAsync(electra.id);
         setContracts(clientContracts);
-        const arjunaContract =
-          clientContracts.find((c) => c.id === 'cnt-arjuna-2026-07') || clientContracts[0];
-        if (arjunaContract) {
-          setSelectedContractId(arjunaContract.id);
+        const electraContract =
+          clientContracts.find((c) => c.id === 'cnt-eev-2026-11') || clientContracts[0];
+        if (electraContract) {
+          setSelectedContractId(electraContract.id);
         }
-        setSelectedPeriod('July 2026');
-        await refreshRuns(arjuna.id, arjunaContract?.id, 'July 2026');
+        setSelectedPeriod('Nov 2026');
+        await refreshRuns(electra.id, electraContract?.id, 'Nov 2026');
       }
     } finally {
       setIsLoading(false);
@@ -232,11 +232,11 @@ export const ClientBillingMasterModule: React.FC = () => {
 
         <div className="relative z-10 flex items-center gap-3 shrink-0 flex-wrap">
           <button
-            onClick={handleLoadArjunaTestBenchmark}
+            onClick={handleLoadElectraBenchmark}
             disabled={isLoading}
             className="px-4 py-2.5 rounded-2xl bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-300/40 text-white font-black text-xs shadow-md flex items-center gap-2 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-50"
           >
-            <span>🧪 Load Arjuna Naturals July'26 Test Benchmark (₹1,19,777)</span>
+            <span>⚡ Load Electra EV 226-Associate Commercial Benchmark (₹21,83,000)</span>
           </button>
 
           <button
@@ -385,15 +385,15 @@ export const ClientBillingMasterModule: React.FC = () => {
 
               {/* Exact Excel Breakup Sheet Engine Display */}
               <ExcelBreakupView
-                contractWages={activeRun.total_gross_billable_wages || 79215}
-                regularWagesBase={activeRun.client_id === 'comp-arjuna-01' ? 52390 : activeRun.total_gross_billable_wages}
+                contractWages={activeRun.total_gross_billable_wages || 1850000}
+                regularWagesBase={activeRun.total_gross_billable_wages || 1850000}
                 pfEmployerRate={13.0}
                 esiEmployerRate={3.25}
-                serviceChargeRate={8.0}
-                roomAllowanceAmount={4650}
-                transportAllowanceAmount={2790}
-                periodText={activeRun.period === 'July 2026' ? '01.07.2026 TO 31.07.2026' : `01.${activeRun.period} TO 31.${activeRun.period}`}
-                clientName={activeRun.client_name}
+                serviceChargeRate={8.5}
+                roomAllowanceAmount={0}
+                transportAllowanceAmount={0}
+                periodText={activeRun.period || 'Nov 2026'}
+                clientName={activeRun.client_name || 'Electra EV'}
               />
             </div>
           ) : (
@@ -460,7 +460,7 @@ export const ClientBillingMasterModule: React.FC = () => {
             <SlidersHorizontal className="w-12 h-12 text-emerald-600 mx-auto" />
             <h3 className="text-base font-black text-gray-900">No Contract Selected</h3>
             <p className="text-xs text-gray-500 max-w-md mx-auto">
-              Run database migration 134 in Supabase SQL editor to seed your client master &amp; contracts, or click below to build a dynamic billing rule.
+              Select an active client contract from the directory, or click below to build a dynamic wage billing rule.
             </p>
             <button
               onClick={() => setIsRuleBuilderOpen(true)}
@@ -590,15 +590,15 @@ export const ClientBillingMasterModule: React.FC = () => {
               {/* Commercial Breakup Sheet View */}
               <div className="pt-4 border-t border-gray-200">
                 <ExcelBreakupView
-                  contractWages={activeRun.total_gross_billable_wages || 79215}
-                  regularWagesBase={activeRun.client_id === 'comp-arjuna-01' ? 52390 : activeRun.total_gross_billable_wages}
+                  contractWages={activeRun.total_gross_billable_wages || 1850000}
+                  regularWagesBase={activeRun.total_gross_billable_wages || 1850000}
                   pfEmployerRate={13.0}
                   esiEmployerRate={3.25}
-                  serviceChargeRate={8.0}
-                  roomAllowanceAmount={4650}
-                  transportAllowanceAmount={2790}
-                  periodText={activeRun.period === 'July 2026' ? '01.07.2026 TO 31.07.2026' : `01.${activeRun.period} TO 31.${activeRun.period}`}
-                  clientName={activeRun.client_name}
+                  serviceChargeRate={8.5}
+                  roomAllowanceAmount={0}
+                  transportAllowanceAmount={0}
+                  periodText={activeRun.period || 'Nov 2026'}
+                  clientName={activeRun.client_name || 'Electra EV'}
                 />
               </div>
             </div>

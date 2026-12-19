@@ -44,35 +44,35 @@ export function PayrollValidationPanel({
           ? 'bg-red-50/80 border-red-300 text-red-950'
           : 'bg-amber-50/80 border-amber-300 text-amber-950'
       }`}>
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className={`p-2.5 rounded-xl ${
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`p-2.5 rounded-xl shrink-0 ${
               allInvariantsSatisfied ? 'bg-emerald-500 text-white' : blockingErrors.length > 0 ? 'bg-red-500 text-white' : 'bg-amber-500 text-white'
             }`}>
               {allInvariantsSatisfied ? <ShieldCheck size={22} /> : <AlertTriangle size={22} />}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-black">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-black break-words">
                   {allInvariantsSatisfied
                     ? 'All Mathematical Invariants & Reconciliations Satisfied'
                     : blockingErrors.length > 0
                     ? 'Blocking Validation Errors — Export Locked'
                     : 'Payroll Reconciled with Non-Blocking Warnings'}
                 </h3>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${
                   allInvariantsSatisfied ? 'bg-emerald-200 text-emerald-900' : 'bg-amber-200 text-amber-900'
                 }`}>
                   {wageRun.status}
                 </span>
               </div>
-              <p className="text-xs opacity-80 mt-0.5">
+              <p className="text-xs opacity-80 mt-0.5 break-words">
                 Evaluation timestamp: {new Date(validation.evaluatedAt).toLocaleString('en-IN')} · Evaluated across {validation.totalPassedEmployees + validation.totalFailedEmployees} employees
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {onExportMasterPack && (
               <button
                 onClick={onExportMasterPack}

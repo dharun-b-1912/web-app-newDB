@@ -259,20 +259,14 @@ export const authService = {
       if (isSupabaseEnabled) {
         let authEmail = cleanId;
 
-        // If identifier is an Employee Code or Mobile number, resolve to official Work Email
+        // If identifier is an Employee Code or Mobile number, resolve to official Work Email via SECURITY DEFINER RPC
         if (!cleanId.includes('@')) {
           try {
-            const cleanCode = cleanId.replace(/\s+/g, '');
-            const cleanDigits = cleanId.replace(/\D/g, '');
-            let query = supabase.from('employees').select('work_email');
-            if (cleanDigits.length >= 10) {
-              query = query.or(`phone.ilike.%${cleanDigits.slice(-10)}%,employee_code.ilike.%${cleanCode}%`);
-            } else {
-              query = query.ilike('employee_code', `%${cleanCode}%`);
-            }
-            const { data: matchedEmp } = await query.limit(1).maybeSingle();
-            if (matchedEmp?.work_email) {
-              authEmail = matchedEmp.work_email;
+            const { data: resolvedEmail } = await supabase.rpc('resolve_login_email', {
+              p_identifier: cleanId,
+            });
+            if (resolvedEmail && typeof resolvedEmail === 'string') {
+              authEmail = resolvedEmail;
             }
           } catch (lookupErr) {
             console.warn('[AuthService] Identifier lookup notice:', lookupErr);
@@ -433,15 +427,29 @@ export const authService = {
           } catch (_) {}
         }
 
+        if (!isPlatformStaff && !orgId) {
+          return {
+            success: false,
+            errorMessage: 'No active organization workspace is linked to your account. Please contact your HR Administrator.',
+            errorCode: 'TENANT_NOT_FOUND',
+          };
+        }
+
         const sessionUser: AuthSessionUser = {
           id: authUser.id,
           auth_user_id: authUser.id,
           email: authUser.email || cleanId,
           name: resolvedIdentity.fullName,
           avatar_url: resolvedIdentity.avatarUrl || '',
-          organization_id: orgId || (isPlatformStaff ? 'platform-root' : '0c621892-e938-4707-9957-13534ea32c19'),
-          tenant_id: orgId || '0c621892-e938-4707-9957-13534ea32c19',
+          organization_id: orgId || (isPlatformStaff ? 'platform-root' : ''),
+          tenant_id: orgId || (isPlatformStaff ? 'platform-root' : ''),
           employee_id: resolvedIdentity.employeeId || undefined,
+          ...((resolvedIdentity.sessionUser as any)?.vendor_id
+            ? {
+                vendor_id: (resolvedIdentity.sessionUser as any).vendor_id,
+                userType: 'VENDOR',
+              }
+            : {}),
           status: 'Active',
           account_status: accountStatus,
           must_change_password: mustChangePassword,

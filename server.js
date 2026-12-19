@@ -36,8 +36,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const supabaseAdminClient = createClient(
-  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co',
-  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzaWFqZW1ycWFrZm5nYXNlaGhpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODQxNDEwOSwiZXhwIjoyMTAzOTkwMTA5fQ.D6xZ3REU8mTG9DmSufj8DnAH6qSyMvbukqyf5z9lvxc',
+  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
+  process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   {
     auth: { persistSession: false, autoRefreshToken: false },
     realtime: { createSocket: () => null }
@@ -47,6 +47,79 @@ export const supabase = supabaseAdminClient;
 
 const app = express();
 app.set('trust proxy', true);
+
+// Security Middleware: Verify Supabase JWT and Admin/HR role
+async function requireAuth(req, res, next) {
+  try {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Missing bearer token' });
+    }
+    const { data, error } = await supabaseAdminClient.auth.getUser(token);
+    if (error || !data?.user) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Invalid or expired session' });
+    }
+    req.authUser = data.user;
+    return next();
+  } catch (err) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+}
+
+async function requireAdmin(req, res, next) {
+  return requireAuth(req, res, async () => {
+    try {
+      const user = req.authUser;
+      const email = String(user.email || '').toLowerCase();
+      const { data: profile } = await supabaseAdminClient
+        .from('user_profiles')
+        .select('role, organization_id')
+        .eq('auth_user_id', user.id)
+        .maybeSingle();
+
+      const roleRaw = String(
+        profile?.role || user.user_metadata?.role || user.app_metadata?.role || ''
+      ).toUpperCase();
+      const isPlatformSuperAdmin =
+        email === 'superadmin@joypeoplehr.com' ||
+        email === 'superadmin@joycorp.internal' ||
+        roleRaw === 'SUPER_ADMIN' ||
+        roleRaw === 'PLATFORM_ADMIN';
+
+      const allowedRoles = new Set([
+        'SUPER_ADMIN',
+        'PLATFORM_ADMIN',
+        'COMPANY_ADMIN',
+        'ADMIN',
+        'HR_HEAD',
+        'HR',
+        'OWNER',
+        'MANAGING_PARTNER',
+      ]);
+
+      if (!isPlatformSuperAdmin && !allowedRoles.has(roleRaw)) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Admin or HR role required' });
+      }
+
+      const targetOrgId =
+        req.body?.organizationId ||
+        req.body?.organization_id ||
+        req.query?.organizationId ||
+        req.query?.organization_id;
+
+      if (!isPlatformSuperAdmin && targetOrgId && profile?.organization_id && targetOrgId !== profile.organization_id) {
+        return res.status(403).json({ success: false, error: 'Forbidden: Cross-organization access denied' });
+      }
+
+      req.authProfile = profile;
+      req.isPlatformSuperAdmin = isPlatformSuperAdmin;
+      return next();
+    } catch (err) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+  });
+}
 
 // Robust host extractor for reverse proxy (Hostinger CloudLinux / Nginx)
 function getRequestHost(req) {
@@ -61,10 +134,10 @@ const PORT = initialPort || process.env.PORT || 3000;
 const RESEND_API_KEY = process.env.RESEND_API_KEY || process.env.VITE_RESEND_API_KEY;
 
 // Enterprise / Custom SMTP Transport Configuration
-const SMTP_HOST = process.env.SMTP_HOST || 's11777.bom1.stableserver.net';
+const SMTP_HOST = process.env.SMTP_HOST || '';
 const SMTP_PORT = Number(process.env.SMTP_PORT) || 465;
-const SMTP_USER = process.env.SMTP_USER || process.env.VITE_SMTP_USER || 'noreply@joypeoplehr.com';
-const SMTP_PASS = process.env.SMTP_PASS || process.env.VITE_SMTP_PASS || 'Joyson@5610';
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
 const SMTP_FROM = process.env.SMTP_FROM || `Joy PeopleHR <${SMTP_USER}>`;
 
 // Whitelisted Origins for Strict CORS Enforcement
@@ -99,6 +172,11 @@ app.use((req, res, next) => {
   }
   // Restricted Permissions Policy (Camera permitted for facial attendance & photo verification)
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(self)');
+  // Content Security Policy
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com https://*.ggpht.com https://*.googleusercontent.com https://ui-avatars.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.resend.com https://maps.googleapis.com https://maps.gstatic.com https://places.googleapis.com https://routes.googleapis.com; frame-src 'self' https://maps.google.com https://www.google.com; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self';");
+  // Cross-Origin Isolation Policies
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
 
   // Dynamic API Routes: Prevent stale caching on Cloudflare CDN and client browsers
   if (req.url && req.url.startsWith('/api/')) {
@@ -629,6 +707,59 @@ connectorRouter.get(['/users', '/api/device-users'], async (req, res) => {
       };
     });
 
+    // Also merge hardware-enrolled users captured from ADMS OPERLOG/USERINFO in Upstash Redis
+    try {
+      const upstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+      const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+      if (upstashUrl && upstashToken) {
+        let targetSerial = serial;
+        if (!targetSerial) {
+          const { data: orgDevs } = await supabaseAdminClient
+            .from('biometric_devices')
+            .select('serial_number')
+            .eq('organization_id', orgId)
+            .limit(1);
+          targetSerial = orgDevs?.[0]?.serial_number;
+        }
+        if (targetSerial) {
+          const hwRes = await fetch(`${upstashUrl}/get/adms_device_users:${encodeURIComponent(targetSerial)}`, {
+            headers: { Authorization: `Bearer ${upstashToken}` }
+          });
+          const hwJson = await hwRes.json().catch(() => null);
+          const hwUsers = hwJson?.result ? JSON.parse(hwJson.result) : [];
+          if (Array.isArray(hwUsers)) {
+            const seenPins = new Set(users.map(u => String(u.device_user_id)));
+            for (const hu of hwUsers) {
+              const pin = String(hu?.pin || '').trim();
+              if (!pin) continue;
+              const existingUser = users.find(u => String(u.device_user_id) === pin);
+              if (existingUser) {
+                existingUser.fingerprintCount = Math.max(Number(existingUser.fingerprintCount || 0), Number(hu.fingerprintCount || 0));
+                existingUser.faceEnrolled = Boolean(existingUser.faceEnrolled || hu.faceEnrolled);
+                existingUser.cardNumber = hu.cardNumber || existingUser.cardNumber;
+                if (hu.privilege) existingUser.privilege = hu.privilege;
+              } else if (!seenPins.has(pin)) {
+                seenPins.add(pin);
+                users.push({
+                  userId: pin,
+                  device_user_id: pin,
+                  name: hu.name || `User ${pin}`,
+                  privilege: hu.privilege || 'USER',
+                  fingerprintCount: Number(hu.fingerprintCount || 0),
+                  faceEnrolled: Boolean(hu.faceEnrolled),
+                  cardNumber: hu.cardNumber || null,
+                  mapped_employee_id: null,
+                  mapped_employee_code: null,
+                  sync_status: 'PULLED_FROM_DEVICE',
+                  is_mapped: false
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
     return res.status(200).json({
       success: true,
       count: users.length,
@@ -677,17 +808,19 @@ connectorRouter.get('/punches', async (req, res) => {
       .limit(100);
 
     const { data, error } = await q;
-    const isElectra = orgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
-    const devName = isElectra
-      ? 'eSSL MB160 — Plant Main Gate (4G FDLTE)'
-      : 'eSSL AI-FACE MAGNUM Terminal — Main Entrance';
-    const devSerial = isElectra ? 'JNP2263200782' : 'TDBD253600550';
-    const devId = isElectra
-      ? 'b0e1d1a6-0c6f-4782-950f-eb4d80dc006e'
-      : 'c7286b0d-d9d5-4cc2-9045-578d1d4cc464';
+    const { data: orgDevices } = await supabaseAdminClient
+      .from('biometric_devices')
+      .select('id, device_name, serial_number')
+      .eq('organization_id', orgId);
+    const devById = new Map((orgDevices || []).map(d => [d.id, d]));
+    const primaryDev = (orgDevices && orgDevices[0]) || null;
 
     const enriched = (data || []).map(p => {
       const emp = p.employees;
+      const matchedDev = devById.get(p.device_id) || primaryDev;
+      const devName = matchedDev?.device_name || 'eSSL Biometric Terminal';
+      const devSerial = matchedDev?.serial_number || serial || '';
+      const devId = matchedDev?.id || p.device_id;
       const empName = emp?.display_name || `${emp?.first_name || ''} ${emp?.last_name || ''}`.trim() || 'Employee';
       const rawDigits = (emp?.employee_code || '').replace(/\D/g, '');
       const pin = emp?.employee_code?.startsWith('TEMP-')
@@ -752,7 +885,7 @@ app.post('/api/auth/validate-session', (req, res) => {
 });
 
 // Universal Employee Auth Account Provisioning & Activation Endpoint
-app.post('/api/auth/provision-user', async (req, res) => {
+app.post('/api/auth/provision-user', requireAdmin, async (req, res) => {
   try {
     const {
       email,
@@ -978,7 +1111,7 @@ app.post('/api/auth/provision-user', async (req, res) => {
 const isValidUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 
 // Workforce Synchronization Endpoint (guarantees identical employee list across localhost and production)
-app.get(['/api/workforce/sync', '/api/employees/sync'], async (req, res) => {
+app.get(['/api/workforce/sync', '/api/employees/sync'], requireAdmin, async (req, res) => {
   try {
     const orgId = req.query.organizationId || req.query.organization_id;
     if (!orgId || !isValidUUID(orgId) || orgId === 'platform-root') {
@@ -1012,7 +1145,7 @@ app.get(['/api/workforce/sync', '/api/employees/sync'], async (req, res) => {
 });
 
 // Workforce Administration: Update Employee Record & Linked Work Location & Profile
-app.post(['/api/workforce/update-employee', '/api/employees/update'], async (req, res) => {
+app.post(['/api/workforce/update-employee', '/api/employees/update'], requireAdmin, async (req, res) => {
   try {
     const { id, patch = {} } = req.body || {};
     if (!id) {
@@ -1229,7 +1362,7 @@ app.post('/api/audit/log', async (req, res) => {
 });
 
 // Workforce Administration: Assign Work Location Endpoint
-app.post('/api/workforce/assign-location', async (req, res) => {
+app.post('/api/workforce/assign-location', requireAdmin, async (req, res) => {
   try {
     const { employeeId, workLocationId, isPrimary = true } = req.body || {};
     if (!employeeId || !workLocationId) {
@@ -1267,7 +1400,7 @@ app.post('/api/workforce/assign-location', async (req, res) => {
 });
 
 // Security Administration: Suspend Employee Login Access
-app.post('/api/auth/suspend-employee', async (req, res) => {
+app.post('/api/auth/suspend-employee', requireAdmin, async (req, res) => {
   try {
     const { employeeId, email, reason = 'Administrative suspension' } = req.body || {};
     if (!employeeId && !email) {
@@ -1320,7 +1453,7 @@ app.post('/api/auth/suspend-employee', async (req, res) => {
 });
 
 // Security Administration: Reactivate Employee Login Access
-app.post('/api/auth/reactivate-employee', async (req, res) => {
+app.post('/api/auth/reactivate-employee', requireAdmin, async (req, res) => {
   try {
     const { employeeId, email } = req.body || {};
     if (!employeeId && !email) {
@@ -1373,7 +1506,7 @@ app.post('/api/auth/reactivate-employee', async (req, res) => {
 });
 
 // Security Administration: Admin Password Reset
-app.post('/api/auth/reset-password-admin', async (req, res) => {
+app.post('/api/auth/reset-password-admin', requireAdmin, async (req, res) => {
   try {
     const { email, newPassword = 'joypeoplehr' } = req.body || {};
     if (!email) {
@@ -1425,7 +1558,7 @@ app.post('/api/auth/reset-password-admin', async (req, res) => {
 });
 
 // Security Administration: Revoke All Active Sessions
-app.post('/api/auth/revoke-sessions', async (req, res) => {
+app.post('/api/auth/revoke-sessions', requireAdmin, async (req, res) => {
   try {
     const { email, employeeId } = req.body || {};
     if (email) {
@@ -1591,7 +1724,7 @@ async function logAdminAction({ organizationId, actorId, actorRole, action, enti
 }
 
 // 1. Save or Update Work Location
-app.post('/api/work-locations/save', async (req, res) => {
+app.post('/api/work-locations/save', requireAdmin, async (req, res) => {
   try {
     const { location, organizationId } = req.body || {};
     if (!location || !location.name) {
@@ -1648,7 +1781,7 @@ app.post('/api/work-locations/save', async (req, res) => {
 });
 
 // 2. Assign Employee Work Locations
-app.post('/api/work-locations/assign', async (req, res) => {
+app.post('/api/work-locations/assign', requireAdmin, async (req, res) => {
   try {
     const { employeeId, locationIds, organizationId } = req.body || {};
     if (!employeeId) {
@@ -1705,7 +1838,7 @@ app.post('/api/work-locations/assign', async (req, res) => {
 });
 
 // 3. Delete Work Location
-app.delete('/api/work-locations/:id', async (req, res) => {
+app.delete('/api/work-locations/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     if (!id) {
@@ -1744,7 +1877,7 @@ app.delete('/api/work-locations/:id', async (req, res) => {
 // ============================================================
 
 // 1. Shift Override Endpoint (Single Cell Override)
-app.post('/api/shift-rosters/override', async (req, res) => {
+app.post('/api/shift-rosters/override', requireAdmin, async (req, res) => {
   try {
     const {
       organizationId,
@@ -1842,7 +1975,7 @@ app.post('/api/shift-rosters/override', async (req, res) => {
 });
 
 // 2. Bulk Shift Roster Assignment Endpoint
-app.post('/api/shift-rosters/bulk', async (req, res) => {
+app.post('/api/shift-rosters/bulk', requireAdmin, async (req, res) => {
   try {
     const { organizationId, companyId, entries } = req.body || {};
     if (!Array.isArray(entries) || entries.length === 0) {
@@ -1888,7 +2021,7 @@ app.post('/api/shift-rosters/bulk', async (req, res) => {
 });
 
 // 3. Query Shift Rosters (Server-Side Read)
-app.get('/api/shift-rosters', async (req, res) => {
+app.get('/api/shift-rosters', requireAuth, async (req, res) => {
   try {
     const { startDate, endDate, organizationId, employeeId } = req.query || {};
     const orgId = organizationId || '0c621892-e938-4707-9957-13534ea32c19';
@@ -1914,9 +2047,237 @@ app.get('/api/shift-rosters', async (req, res) => {
   }
 });
 
+// ============================================================
+// Payroll Master Data & Multi-Tenant Calculation Endpoints
+// ============================================================
+async function ensureTenantSalaryStructures(orgId) {
+  if (!orgId || typeof orgId !== 'string' || orgId.length < 10) return [];
+  try {
+    const { data: existing } = await supabaseAdminClient
+      .from('salary_structures')
+      .select('*')
+      .eq('organization_id', orgId);
+    if (existing && existing.length > 0) return existing;
+
+    // Auto-provision standard compliant salary structures for new tenant
+    const defaultStructures = [
+      {
+        id: crypto.randomUUID(),
+        organization_id: orgId,
+        name: 'Corporate Standard CTC Structure',
+        code: 'CORP_STD_01',
+        description: 'Standard Corporate Compensation Structure (50% Basic, 30% HRA, 20% Special) || META:{"ctc":480000,"grade":"Grade L1 - L4"}',
+        is_active: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      },
+      {
+        id: crypto.randomUUID(),
+        organization_id: orgId,
+        name: 'Plant & Operations Compensation Structure',
+        code: 'PLANT_OPS_01',
+        description: 'Factory & Operations Structure || META:{"ctc":240000,"grade":"Plant Operations"}',
+        is_active: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      },
+      {
+        id: crypto.randomUUID(),
+        organization_id: orgId,
+        name: 'Associate & Entry-Level Structure',
+        code: 'ASSOCIATE_STD_20K',
+        description: 'Associate / Trainee Structure || META:{"ctc":180000,"grade":"Associate / Entry"}',
+        is_active: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      }
+    ];
+
+    const { data: inserted, error } = await supabaseAdminClient
+      .from('salary_structures')
+      .insert(defaultStructures)
+      .select('*');
+
+    if (error) {
+      console.warn('[Payroll Server] auto-provision structures notice:', error.message);
+      return [];
+    }
+    return inserted || [];
+  } catch (err) {
+    console.warn('[Payroll Server] ensureTenantSalaryStructures exception:', err);
+    return [];
+  }
+}
+
+app.get('/api/payroll/master-data', requireAdmin, async (req, res) => {
+  try {
+    const orgId = req.query.organization_id || req.query.tenant_id || req.query.orgId;
+    if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
+
+    let [structRes, compRes, bankRes, statRes, assignRes, runRes] = await Promise.all([
+      supabaseAdminClient.from('salary_structures').select('*').eq('organization_id', orgId).order('created_at', { ascending: true }),
+      supabaseAdminClient.from('salary_structure_components').select('*, salary_components(*)').order('display_order', { ascending: true }),
+      supabaseAdminClient.from('employee_bank_details').select('*').eq('organization_id', orgId),
+      supabaseAdminClient.from('employee_statutory_details').select('*').eq('organization_id', orgId),
+      supabaseAdminClient.from('employee_salary_assignments').select('*').eq('organization_id', orgId),
+      supabaseAdminClient.from('payroll_runs').select('*').eq('organization_id', orgId).order('created_at', { ascending: false }),
+    ]);
+
+    let structures = structRes.data || [];
+    if (structures.length === 0) {
+      structures = await ensureTenantSalaryStructures(orgId);
+    }
+
+    return res.json({
+      success: true,
+      structures,
+      components: compRes.data || [],
+      banks: bankRes.data || [],
+      statutory: statRes.data || [],
+      assignments: assignRes.data || [],
+      runs: runRes.data || [],
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/payroll/structures', requireAdmin, async (req, res) => {
+  try {
+    const orgId = req.query.organization_id || req.query.tenant_id || req.query.orgId;
+    if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
+    let { data: structures, error } = await supabaseAdminClient
+      .from('salary_structures')
+      .select('*')
+      .eq('organization_id', orgId)
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+
+    if (!structures || structures.length === 0) {
+      structures = await ensureTenantSalaryStructures(orgId);
+    }
+
+    const structIds = (structures || []).map((s) => s.id);
+    let compMappings = [];
+    if (structIds.length > 0) {
+      const { data: cm } = await supabaseAdminClient
+        .from('salary_structure_components')
+        .select('*, salary_components(*)')
+        .in('salary_structure_id', structIds)
+        .order('display_order', { ascending: true });
+      compMappings = cm || [];
+    }
+    return res.json({ success: true, structures: structures || [], components: compMappings });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/payroll/runs', requireAdmin, async (req, res) => {
+  try {
+    const orgId = req.query.organization_id || req.query.tenant_id || req.query.orgId;
+    if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
+    const [{ data: runs, error }, { data: emps }] = await Promise.all([
+      supabaseAdminClient
+        .from('payroll_runs')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: false }),
+      supabaseAdminClient
+        .from('employees')
+        .select('id, employee_code, display_name, first_name, last_name, department_id')
+        .eq('organization_id', orgId),
+    ]);
+    if (error) throw error;
+    const runList = runs || [];
+    const runIds = runList.map((r) => r.id).filter(Boolean);
+    let lineItems = [];
+    if (runIds.length > 0) {
+      const { data: liData } = await supabaseAdminClient
+        .from('payroll_line_items')
+        .select('*')
+        .in('payroll_run_id', runIds);
+      lineItems = liData || [];
+    }
+    const empMap = new Map((emps || []).map((e) => [e.id, e]));
+    const itemsByRun = new Map();
+    for (const li of lineItems) {
+      const emp = empMap.get(li.employee_id) || {};
+      const list = itemsByRun.get(li.payroll_run_id) || [];
+      list.push({
+        ...li,
+        employee_code: emp.employee_code || '',
+        employee_name: emp.display_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.employee_code || li.employee_id,
+        department_id: emp.department_id || '',
+      });
+      itemsByRun.set(li.payroll_run_id, list);
+    }
+    const enrichedRuns = runList.map((r) => ({
+      ...r,
+      line_items: itemsByRun.get(r.id) || [],
+    }));
+    return res.json({ success: true, runs: enrichedRuns });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/payroll/save-structure', requireAdmin, async (req, res) => {
+  try {
+    const { structure, organization_id } = req.body || {};
+    const orgId = organization_id || structure?.organization_id;
+    if (!orgId) return res.status(400).json({ success: false, error: 'Missing organization_id' });
+    const { data, error } = await supabaseAdminClient
+      .from('salary_structures')
+      .upsert({
+        id: structure.id || crypto.randomUUID(),
+        organization_id: orgId,
+        code: structure.code,
+        name: structure.name,
+        description: structure.description || '',
+        is_active: structure.is_active ?? true,
+        updated_at: new Date().toISOString(),
+      })
+      .select('*');
+    if (error) throw error;
+    return res.json({ success: true, structure: data?.[0] });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/payroll/save-assignment', requireAdmin, async (req, res) => {
+  try {
+    const { assignment, organization_id } = req.body || {};
+    const orgId = organization_id || assignment?.organization_id;
+    if (!orgId || !assignment?.employee_id) {
+      return res.status(400).json({ success: false, error: 'Missing organization_id or employee_id' });
+    }
+    const { data, error } = await supabaseAdminClient
+      .from('employee_salary_assignments')
+      .upsert({
+        id: assignment.id || crypto.randomUUID(),
+        organization_id: orgId,
+        employee_id: assignment.employee_id,
+        salary_structure_id: assignment.salary_structure_id,
+        annual_ctc: Number(assignment.annual_ctc || 0),
+        monthly_gross: Number(assignment.monthly_gross || 0),
+        effective_from: assignment.effective_from || new Date().toISOString().split('T')[0],
+        effective_to: assignment.effective_to || null,
+        is_active: assignment.is_active ?? true,
+        updated_at: new Date().toISOString(),
+      })
+      .select('*');
+    if (error) throw error;
+    return res.json({ success: true, assignment: data?.[0] });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 
 // Production Email Gateway: Enterprise SMTP Gateway
-app.post(['/api/resend/emails', '/api/email/send'], async (req, res) => {
+app.post(['/api/resend/emails', '/api/email/send'], requireAdmin, async (req, res) => {
   try {
     if (!SMTP_USER || !SMTP_PASS) {
       console.log(`[Enterprise SMTP Gateway] Development Mode: SMTP_PASS is not set in .env. Simulating delivery for ${JSON.stringify(req.body.to)}`);
@@ -2274,7 +2635,7 @@ app.post('/api/webhooks/whatsapp', async (req, res) => {
 // Authoritative Outbound WhatsApp Welcome & Mobile Onboarding Pack
 // Dispatches Meta image template joy_hr_welcome_v2 + iOS/Android companion guide
 // ============================================================================
-app.post('/api/whatsapp/send-welcome', async (req, res) => {
+app.post('/api/whatsapp/send-welcome', requireAdmin, async (req, res) => {
   try {
     const { employeeId, phone, employeeName, employeeCode, companyName, workEmail } = req.body || {};
     
@@ -2421,12 +2782,12 @@ app.post('/api/whatsapp/send-welcome', async (req, res) => {
 // ============================================================
 // Razorpay Enterprise Billing, Order Creation, Refunds & Webhooks
 // ============================================================
-const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TqReUSPk2WMRmD';
-const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'hY8kYZUaC5YXkpo5CHZh3WYZ';
-const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'joy_rzp_webhook_secret_2026_x89k';
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || '';
+const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 
 // 1. Live Gateway Diagnostic Health Check
-app.get('/api/razorpay/diagnostic', async (req, res) => {
+app.get('/api/razorpay/diagnostic', requireAdmin, async (req, res) => {
   try {
     const auth = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString('base64');
     const orderRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -2461,7 +2822,7 @@ app.get('/api/razorpay/diagnostic', async (req, res) => {
 });
 
 // 2. Create Razorpay Order
-app.post('/api/razorpay/create-order', async (req, res) => {
+app.post('/api/razorpay/create-order', requireAdmin, async (req, res) => {
   try {
     const payload = req.body || {};
     const amountInPaise = Math.round(Number(payload.amount || 100) * (payload.amountInPaise ? 1 : 100));
@@ -2493,7 +2854,7 @@ app.post('/api/razorpay/create-order', async (req, res) => {
 });
 
 // 3. Verify Payment Signature
-app.post('/api/razorpay/verify-payment', async (req, res) => {
+app.post('/api/razorpay/verify-payment', requireAdmin, async (req, res) => {
   try {
     const data = req.body || {};
     const orderId = data.orderId || data.razorpay_order_id;
@@ -2518,7 +2879,7 @@ app.post('/api/razorpay/verify-payment', async (req, res) => {
 });
 
 // 4. Create Refund Endpoint
-app.post('/api/razorpay/create-refund', async (req, res) => {
+app.post('/api/razorpay/create-refund', requireAdmin, async (req, res) => {
   try {
     const { paymentId, amount, notes } = req.body || {};
     if (!paymentId) {
@@ -2588,15 +2949,30 @@ app.post('/api/razorpay/create-refund', async (req, res) => {
 // 5. Ingress Webhook Listener
 app.post(['/api/razorpay/webhook', '/api/webhooks/razorpay'], async (req, res) => {
   try {
-    const signature = req.headers['x-razorpay-signature'];
-    const rawBodyStr = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+    const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+    if (!RAZORPAY_WEBHOOK_SECRET) {
+      console.error('[Razorpay Webhook] RAZORPAY_WEBHOOK_SECRET is not configured; rejecting webhook.');
+      return res.status(503).json({ error: 'Webhook verification secret not configured' });
+    }
+    if (!signature) {
+      console.warn('[Razorpay Webhook] Missing x-razorpay-signature header; rejecting unsigned request.');
+      return res.status(401).json({ error: 'Missing webhook signature' });
+    }
 
+    const rawBodyStr = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
     const expectedSignature = crypto
       .createHmac('sha256', RAZORPAY_WEBHOOK_SECRET)
       .update(rawBodyStr)
       .digest('hex');
 
-    const isVerified = signature ? expectedSignature === signature : true;
+    const sigBuf = Buffer.from(signature, 'utf8');
+    const expBuf = Buffer.from(expectedSignature, 'utf8');
+    const isVerified = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+
+    if (!isVerified) {
+      console.warn('[Razorpay Webhook] Invalid x-razorpay-signature; rejecting forged webhook.');
+      return res.status(401).json({ error: 'Invalid webhook signature' });
+    }
     const payload = req.body || {};
     const event = payload.event || 'unknown';
 
@@ -2781,6 +3157,627 @@ app.use(express.static(path.join(__dirname, 'dist'), {
     }
   }
 }));
+
+// ============================================================================
+// Dedicated Isolated Payslip Template & Logo Storage (payslip-templates bucket)
+// ============================================================================
+app.get('/api/payroll/payslip-template', async (req, res) => {
+  try {
+    const orgId = String(req.query.organization_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!orgId) return res.status(400).json({ error: 'organization_id is required' });
+
+    const { data: blob, error } = await supabaseAdminClient.storage
+      .from('payslip-templates')
+      .download(`${orgId}/template-config.json`);
+
+    let config = null;
+    if (!error && blob) {
+      const txt = await blob.text();
+      config = JSON.parse(txt);
+    }
+
+    const { data: orgRow } = await supabaseAdminClient
+      .from('organizations')
+      .select('logo_url')
+      .eq('id', orgId)
+      .maybeSingle();
+
+    if (config && !config.company_logo_url && orgRow?.logo_url) {
+      config.company_logo_url = orgRow.logo_url;
+    }
+
+    return res.json({ config, logo_url: orgRow?.logo_url || config?.company_logo_url || null });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to fetch payslip template' });
+  }
+});
+
+app.post('/api/payroll/payslip-template', requireAdmin, express.json({ limit: '2mb' }), async (req, res) => {
+  try {
+    const orgId = String(req.body?.organization_id || req.body?.config?.tenant_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const config = req.body?.config;
+    if (!orgId || !config) return res.status(400).json({ error: 'organization_id and config are required' });
+
+    const isolatedConfig = { ...config, tenant_id: orgId, updated_at: new Date().toISOString() };
+    const buf = Buffer.from(JSON.stringify(isolatedConfig, null, 2), 'utf-8');
+
+    const { error: upErr } = await supabaseAdminClient.storage
+      .from('payslip-templates')
+      .upload(`${orgId}/template-config.json`, buf, {
+        upsert: true,
+        contentType: 'application/json',
+        cacheControl: '0',
+      });
+
+    if (upErr) return res.status(500).json({ error: upErr.message });
+
+    if (isolatedConfig.company_logo_url && !String(isolatedConfig.company_logo_url).startsWith('data:')) {
+      await supabaseAdminClient
+        .from('organizations')
+        .update({ logo_url: isolatedConfig.company_logo_url, updated_at: new Date().toISOString() })
+        .eq('id', orgId);
+    }
+
+    return res.json({ success: true, config: isolatedConfig });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to save payslip template' });
+  }
+});
+
+app.post('/api/payroll/payslip-logo', requireAdmin, express.json({ limit: '10mb' }), async (req, res) => {
+  try {
+    const orgId = String(req.body?.organization_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const fileName = String(req.body?.fileName || 'logo.png');
+    const contentType = String(req.body?.contentType || 'image/png');
+    const base64 = String(req.body?.base64 || '');
+    if (!orgId || !base64) return res.status(400).json({ error: 'organization_id and base64 are required' });
+
+    const ext = (fileName.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+    const pathKey = `${orgId}/logo-${Date.now()}.${ext}`;
+    const rawBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
+    const buffer = Buffer.from(rawBase64, 'base64');
+
+    const { error: upErr } = await supabaseAdminClient.storage
+      .from('payslip-templates')
+      .upload(pathKey, buffer, { upsert: true, contentType, cacheControl: '3600' });
+
+    if (upErr) return res.status(500).json({ error: upErr.message });
+
+    const { data: pub } = supabaseAdminClient.storage.from('payslip-templates').getPublicUrl(pathKey);
+    const publicUrl = pub?.publicUrl;
+    if (!publicUrl) return res.status(500).json({ error: 'Failed to get public URL' });
+
+    await supabaseAdminClient
+      .from('organizations')
+      .update({ logo_url: publicUrl, updated_at: new Date().toISOString() })
+      .eq('id', orgId);
+
+    return res.json({ success: true, publicUrl });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to upload logo' });
+  }
+});
+
+// Publish / Send Authoritative Payslips to Mobile App (Flutter) via Supabase payslips + payroll_line_items + notification_events + FCM send-push
+app.post('/api/payroll/publish-payslips', requireAdmin, express.json({ limit: '50mb' }), async (req, res) => {
+  try {
+    if (!supabaseAdminClient) return res.status(503).json({ error: 'Supabase admin unavailable' });
+    const { organization_id, pay_period, month, year, records } = req.body || {};
+    if (!organization_id || !Array.isArray(records) || records.length === 0) {
+      return res.status(400).json({ error: 'organization_id and non-empty records array required' });
+    }
+    const targetMonth = Number(month) || (new Date().getMonth() + 1);
+    const targetYear = Number(year) || new Date().getFullYear();
+    const periodLabel = pay_period || `${['January','February','March','April','May','June','July','August','September','October','November','December'][Math.max(0, Math.min(11, targetMonth - 1))]} ${targetYear}`;
+
+    // 0. Resolve authoritative employees (id, employee_code, user_id, company_id, display_name)
+    const { data: orgEmps, error: empErr } = await supabaseAdminClient
+      .from('employees')
+      .select('id, employee_code, user_id, company_id, display_name')
+      .eq('organization_id', organization_id);
+    if (empErr) return res.status(500).json({ error: empErr.message });
+
+    const empById = new Map();
+    const empByCode = new Map();
+    let fallbackCompanyId = null;
+    for (const e of (orgEmps || [])) {
+      if (e.id) empById.set(String(e.id).toLowerCase(), e);
+      if (e.employee_code) empByCode.set(String(e.employee_code).trim().toLowerCase(), e);
+      if (!fallbackCompanyId && e.company_id) fallbackCompanyId = e.company_id;
+    }
+    if (!fallbackCompanyId) {
+      const { data: compRow } = await supabaseAdminClient
+        .from('companies')
+        .select('id')
+        .eq('organization_id', organization_id)
+        .limit(1)
+        .maybeSingle();
+      fallbackCompanyId = compRow?.id || null;
+    }
+
+    // 1. Find an unlocked payroll_runs row for (organization_id, month, year), or create a new DRAFT one
+    const { data: existingRuns, error: runErr } = await supabaseAdminClient
+      .from('payroll_runs')
+      .select('id, status, company_id')
+      .eq('organization_id', organization_id)
+      .eq('month', targetMonth)
+      .eq('year', targetYear)
+      .not('status', 'in', '("LOCKED","DISBURSED")')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (runErr) return res.status(500).json({ error: runErr.message });
+
+    let runId = existingRuns && existingRuns[0] ? existingRuns[0].id : null;
+    if (!runId) {
+      if (!fallbackCompanyId) {
+        return res.status(400).json({ error: 'No company_id found for organization to create payroll run' });
+      }
+      const totGross = records.reduce((s, r) => s + Math.round(Number(r.gross_earnings) || 0), 0);
+      const totDed = records.reduce((s, r) => s + Math.round(Number(r.total_deductions) || 0), 0);
+      const totNet = records.reduce((s, r) => s + Math.round(Number(r.net_pay) || 0), 0);
+      let { data: newRun, error: insRunErr } = await supabaseAdminClient
+        .from('payroll_runs')
+        .insert({
+          organization_id,
+          company_id: fallbackCompanyId,
+          month: targetMonth,
+          year: targetYear,
+          total_employees: records.length,
+          total_gross_pay: totGross,
+          total_deductions: totDed,
+          total_net_pay: totNet,
+          status: 'DRAFT',
+        })
+        .select('id')
+        .single();
+
+      // If primary company's (company_id, month, year) run is LOCKED, use/create a mobile-dispatch company under same org
+      if (insRunErr && String(insRunErr.message || '').includes('uq_payroll_runs_comp_period')) {
+        let mobileCompanyId = null;
+        const { data: existingMobileComp } = await supabaseAdminClient
+          .from('companies')
+          .select('id')
+          .eq('organization_id', organization_id)
+          .eq('company_code', 'CMP-MOBILE')
+          .maybeSingle();
+        if (existingMobileComp?.id) {
+          mobileCompanyId = existingMobileComp.id;
+        } else {
+          const { data: primaryComp } = await supabaseAdminClient
+            .from('companies')
+            .select('legal_name, trade_name, registered_address, city, state, postal_code, country, pan_number, cin_number')
+            .eq('id', fallbackCompanyId)
+            .maybeSingle();
+          const { data: createdMobileComp, error: compCreateErr } = await supabaseAdminClient
+            .from('companies')
+            .insert({
+              organization_id,
+              legal_name: primaryComp?.legal_name || 'JOY CORPORATE SOLUTIONS PVT LTD',
+              trade_name: primaryComp?.trade_name || primaryComp?.legal_name || 'JOY CORPORATE SOLUTIONS PVT LTD',
+              company_code: 'CMP-MOBILE',
+              registered_address: primaryComp?.registered_address || 'Coimbatore, Tamil Nadu, India',
+              city: primaryComp?.city || 'Coimbatore',
+              state: primaryComp?.state || 'Tamil Nadu',
+              postal_code: primaryComp?.postal_code || '641014',
+              country: primaryComp?.country || 'India',
+              pan_number: primaryComp?.pan_number ?? '',
+              cin_number: primaryComp?.cin_number || '938412527855',
+              is_headquarters: false,
+              is_active: true,
+            })
+            .select('id')
+            .single();
+          if (compCreateErr) return res.status(500).json({ error: compCreateErr.message });
+          mobileCompanyId = createdMobileComp.id;
+        }
+
+        const { data: existingMobileRun } = await supabaseAdminClient
+          .from('payroll_runs')
+          .select('id')
+          .eq('organization_id', organization_id)
+          .eq('company_id', mobileCompanyId)
+          .eq('month', targetMonth)
+          .eq('year', targetYear)
+          .maybeSingle();
+
+        if (existingMobileRun?.id) {
+          newRun = existingMobileRun;
+          insRunErr = null;
+        } else {
+          const retry = await supabaseAdminClient
+            .from('payroll_runs')
+            .insert({
+              organization_id,
+              company_id: mobileCompanyId,
+              month: targetMonth,
+              year: targetYear,
+              total_employees: records.length,
+              total_gross_pay: totGross,
+              total_deductions: totDed,
+              total_net_pay: totNet,
+              status: 'DRAFT',
+            })
+            .select('id')
+            .single();
+          newRun = retry.data;
+          insRunErr = retry.error;
+        }
+      }
+
+      if (insRunErr) return res.status(500).json({ error: insRunErr.message });
+      runId = newRun.id;
+    }
+
+    let publishedCount = 0;
+    let notifiedCount = 0;
+    let pushCount = 0;
+    const errors = [];
+    const nowIso = new Date().toISOString();
+    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY;
+
+    for (const rec of records) {
+      const emp =
+        (rec?.employee_id && empById.get(String(rec.employee_id).toLowerCase())) ||
+        (rec?.employee_code && empByCode.get(String(rec.employee_code).trim().toLowerCase()));
+      const realEmpId = emp?.id || rec?.employee_id;
+      if (!realEmpId) continue;
+
+      const netPayRounded = Math.round(Number(rec.net_pay) || 0);
+      const linePayload = {
+        payroll_run_id: runId,
+        employee_id: realEmpId,
+        organization_id,
+        gross_earnings: Math.round(Number(rec.gross_earnings) || 0),
+        total_deductions: Math.round(Number(rec.total_deductions) || 0),
+        net_pay: netPayRounded,
+        payable_days: Number(rec.payable_days ?? 26),
+        lop_days: Number(rec.lop_days ?? 0),
+        total_working_days: Number(rec.total_working_days ?? 26),
+        earnings_breakdown: rec.earnings_breakdown || {},
+        deductions_breakdown: rec.deductions_breakdown || {},
+      };
+
+      const { data: existingItem } = await supabaseAdminClient
+        .from('payroll_line_items')
+        .select('id')
+        .eq('payroll_run_id', runId)
+        .eq('employee_id', realEmpId)
+        .maybeSingle();
+
+      let lineItemId = existingItem?.id || null;
+      if (lineItemId) {
+        const { error: updErr } = await supabaseAdminClient
+          .from('payroll_line_items')
+          .update(linePayload)
+          .eq('id', lineItemId);
+        if (updErr) {
+          errors.push(`lineItem update (${emp?.employee_code || realEmpId}): ${updErr.message}`);
+          continue;
+        }
+      } else {
+        const { data: insertedItem, error: insItemErr } = await supabaseAdminClient
+          .from('payroll_line_items')
+          .insert(linePayload)
+          .select('id')
+          .single();
+        if (insItemErr) {
+          errors.push(`lineItem insert (${emp?.employee_code || realEmpId}): ${insItemErr.message}`);
+          continue;
+        }
+        lineItemId = insertedItem.id;
+      }
+
+      const empCode = String(emp?.employee_code || rec.employee_code || realEmpId).replace(/[^A-Za-z0-9_-]/g, '');
+      const psNumber = `PS-${targetYear}-${String(targetMonth).padStart(2, '0')}-${empCode}`;
+      const { data: existingPs } = await supabaseAdminClient
+        .from('payslips')
+        .select('id, storage_path')
+        .eq('organization_id', organization_id)
+        .eq('employee_id', realEmpId)
+        .eq('payroll_line_item_id', lineItemId)
+        .maybeSingle();
+
+      // Upload authoritative Web PDF into universal 'payslips' bucket, strictly isolated by organization_id
+      let resolvedStoragePath = rec.storage_path || existingPs?.storage_path || null;
+      if (rec.pdf_base64) {
+        try {
+          const cleanB64 = String(rec.pdf_base64).includes(',') ? String(rec.pdf_base64).split(',')[1] : String(rec.pdf_base64);
+          const pdfBuf = Buffer.from(cleanB64, 'base64');
+          if (pdfBuf.length > 100) {
+            const safeOrg = String(organization_id).replace(/[^a-zA-Z0-9_-]/g, '');
+            const periodFolder = `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
+            const bucketPath = `${safeOrg}/${periodFolder}/${empCode}.pdf`;
+            const { error: upErr } = await supabaseAdminClient.storage
+              .from('payslips')
+              .upload(bucketPath, pdfBuf, { contentType: 'application/pdf', upsert: true });
+            if (!upErr) {
+              resolvedStoragePath = bucketPath;
+            } else {
+              errors.push(`pdf upload (${empCode}): ${upErr.message}`);
+            }
+          }
+        } catch (upEx) {
+          errors.push(`pdf decode (${empCode}): ${upEx.message}`);
+        }
+      }
+
+      const psPayload = {
+        organization_id,
+        employee_id: realEmpId,
+        payroll_line_item_id: lineItemId,
+        payslip_number: psNumber,
+        storage_path: resolvedStoragePath,
+        is_published: true,
+        published_at: nowIso,
+      };
+      if (existingPs?.id) {
+        const { error: psUpdErr } = await supabaseAdminClient.from('payslips').update(psPayload).eq('id', existingPs.id);
+        if (psUpdErr) {
+          errors.push(`payslip update (${empCode}): ${psUpdErr.message}`);
+          continue;
+        }
+      } else {
+        const { error: psInsErr } = await supabaseAdminClient.from('payslips').insert(psPayload);
+        if (psInsErr) {
+          errors.push(`payslip insert (${empCode}): ${psInsErr.message}`);
+          continue;
+        }
+      }
+      publishedCount++;
+
+      // Insert in-app notification event + trigger FCM push notification
+      const notifTitle = `Payslip Published — ${periodLabel}`;
+      const notifMsg = `Your ${periodLabel} payslip (Net Pay: ₹${netPayRounded.toLocaleString('en-IN')}) is now available in Mobile App.`;
+      if (emp?.user_id) {
+        const { error: notifErr } = await supabaseAdminClient.from('notification_events').insert({
+          organization_id,
+          recipient_user_id: emp.user_id,
+          channel: 'IN_APP',
+          title: notifTitle,
+          message: notifMsg,
+          action_url: '/payslips',
+          is_read: false,
+          is_sent: true,
+          sent_at: nowIso,
+        });
+        if (!notifErr) notifiedCount++;
+      }
+
+      if (supabaseUrl && serviceKey) {
+        try {
+          const pushRes = await fetch(`${supabaseUrl}/functions/v1/send-push`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${serviceKey}`,
+            },
+            body: JSON.stringify({
+              employee_id: realEmpId,
+              auth_user_id: emp?.user_id || undefined,
+              title: notifTitle,
+              body: notifMsg,
+              route: 'payslips',
+              data: {
+                type: 'PAYSLIP_PUBLISHED',
+                pay_period: periodLabel,
+                payslip_number: psNumber,
+                net_pay: String(netPayRounded),
+              },
+            }),
+          });
+          if (pushRes.ok) pushCount++;
+        } catch (_) {}
+      }
+    }
+
+    if (publishedCount === 0 && errors.length > 0) {
+      return res.status(500).json({ ok: false, error: errors[0], errors });
+    }
+    return res.json({ ok: true, publishedCount, notifiedCount, pushCount, runId, errors });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to publish payslips to mobile' });
+  }
+});
+
+// Authoritative Payslip PDF Download Proxy (Universal 'payslips' bucket, strictly org-isolated)
+app.get('/api/payroll/payslip-pdf', async (req, res) => {
+  try {
+    if (!supabaseAdminClient) return res.status(503).json({ error: 'Supabase admin unavailable' });
+    const payslipId = String(req.query.payslip_id || '').trim();
+    const orgId = String(req.query.organization_id || '').trim();
+    const rawPath = String(req.query.storage_path || '').trim();
+
+    let storagePath = rawPath;
+    if (payslipId) {
+      const q = supabaseAdminClient
+        .from('payslips')
+        .select('id, organization_id, storage_path, payslip_number')
+        .eq('id', payslipId);
+      if (orgId) q.eq('organization_id', orgId);
+      const { data: psRow, error: psErr } = await q.maybeSingle();
+      if (psErr || !psRow) return res.status(404).json({ error: 'Payslip not found' });
+      if (orgId && String(psRow.organization_id) !== orgId) {
+        return res.status(403).json({ error: 'Cross-organization access denied' });
+      }
+      storagePath = psRow.storage_path || storagePath;
+    }
+
+    if (!storagePath) {
+      return res.status(404).json({ error: 'Authoritative PDF not yet uploaded for this payslip' });
+    }
+    if (orgId) {
+      const safeOrg = orgId.replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!storagePath.startsWith(`${safeOrg}/`)) {
+        return res.status(403).json({ error: 'Storage path outside organization boundary' });
+      }
+    }
+
+    const { data: blob, error: dlErr } = await supabaseAdminClient.storage
+      .from('payslips')
+      .download(storagePath);
+    if (dlErr || !blob) {
+      return res.status(404).json({ error: dlErr?.message || 'Payslip PDF not found in storage' });
+    }
+
+    const buf = Buffer.from(await blob.arrayBuffer());
+    const fileName = storagePath.split('/').pop() || 'Payslip.pdf';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', buf.length);
+    return res.send(buf);
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to stream payslip PDF' });
+  }
+});
+
+// Dedicated Mobile App Version Monitor & Update Check Endpoint
+function compareSemverStrings(a, b) {
+  const pa = String(a || '0.0.0').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').split('.').map(n => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+  }
+  return 0;
+}
+
+app.get('/api/mobile/app-version', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
+  try {
+    const platform = String(req.query.platform || 'android').trim().toLowerCase();
+    const currentVer = String(req.query.version || '').trim();
+    const currentBuild = parseInt(String(req.query.build || '0'), 10) || 0;
+
+    let row = null;
+    if (supabaseAdminClient) {
+      const { data, error } = await supabaseAdminClient
+        .from('app_versions')
+        .select('*')
+        .eq('platform', platform)
+        .eq('is_active', true)
+        .order('latest_build_number', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!error && data) {
+        row = data;
+      }
+    }
+
+    if (!row) {
+      return res.json({
+        ok: true,
+        platform,
+        latest_version: currentVer || '1.1.22',
+        latest_build_number: currentBuild || 44,
+        min_required_version: '1.1.10',
+        min_required_build_number: 30,
+        is_force_update: false,
+        release_notes: 'You are using the latest version of JOY PeopleHR.',
+        play_store_url: 'https://play.google.com/store/apps/details?id=com.joypeoplehr.app',
+        update_available: false,
+        checked_at: new Date().toISOString(),
+      });
+    }
+
+    const latestVer = String(row.latest_version || currentVer || '1.1.22');
+    const latestBuild = Number(row.latest_build_number) || 0;
+    const minReqBuild = Number(row.min_required_build_number) || 0;
+    const isForce = Boolean(row.is_force_update) || (currentBuild > 0 && minReqBuild > 0 && currentBuild < minReqBuild);
+
+    // Strictly only flag update_available when client build is strictly behind latestBuild
+    // (or when build numbers are equal/unknown, semver is strictly behind).
+    // Once the user updates to latestBuild (>= latestBuild), NEVER loop!
+    let updateAvailable = false;
+    if (currentBuild > 0 && latestBuild > 0) {
+      updateAvailable = currentBuild < latestBuild;
+    } else if (currentVer && latestVer) {
+      updateAvailable = compareSemverStrings(currentVer, latestVer) < 0;
+    }
+
+    return res.json({
+      ok: true,
+      platform,
+      latest_version: latestVer,
+      latest_build_number: latestBuild,
+      min_required_version: row.min_required_version || '1.1.10',
+      min_required_build_number: minReqBuild,
+      is_force_update: isForce,
+      release_notes: row.release_notes || '',
+      play_store_url: row.play_store_url || 'https://play.google.com/store/apps/details?id=com.joypeoplehr.app',
+      update_available: updateAvailable,
+      checked_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to check mobile app version' });
+  }
+});
+
+app.post('/api/mobile/app-version', requireAdmin, async (req, res) => {
+  try {
+    if (!supabaseAdminClient) return res.status(503).json({ error: 'Supabase admin unavailable' });
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    if (!token || token !== serviceKey) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const {
+      platform = 'android',
+      latest_version,
+      latest_build_number,
+      min_required_version,
+      min_required_build_number,
+      release_notes,
+      play_store_url,
+      is_force_update = false,
+    } = req.body || {};
+
+    if (!latest_version || !latest_build_number) {
+      return res.status(400).json({ error: 'latest_version and latest_build_number are required' });
+    }
+
+    const { data: existing } = await supabaseAdminClient
+      .from('app_versions')
+      .select('id')
+      .eq('platform', String(platform).toLowerCase())
+      .eq('is_active', true)
+      .order('latest_build_number', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const payload = {
+      platform: String(platform).toLowerCase(),
+      latest_version: String(latest_version),
+      latest_build_number: Number(latest_build_number),
+      ...(min_required_version ? { min_required_version: String(min_required_version) } : {}),
+      ...(min_required_build_number ? { min_required_build_number: Number(min_required_build_number) } : {}),
+      ...(release_notes !== undefined ? { release_notes: String(release_notes) } : {}),
+      ...(play_store_url ? { play_store_url: String(play_store_url) } : {}),
+      is_force_update: Boolean(is_force_update),
+      is_active: true,
+      updated_at: new Date().toISOString(),
+    };
+
+    let result;
+    if (existing?.id) {
+      result = await supabaseAdminClient.from('app_versions').update(payload).eq('id', existing.id).select().single();
+    } else {
+      result = await supabaseAdminClient.from('app_versions').insert(payload).select().single();
+    }
+    if (result.error) return res.status(500).json({ error: result.error.message });
+    return res.json({ ok: true, data: result.data });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Failed to update app version monitor' });
+  }
+});
 
 // Return 404 for missing static chunks so browsers trigger dynamic import reload rather than syntax error on HTML
 app.use('/assets', (req, res) => {

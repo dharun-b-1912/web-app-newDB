@@ -710,14 +710,16 @@ export class DedicatedOTConfigurationGateSuite {
   }
 }
 
-describe('Dedicated OT Configuration Gate Suite', () => {
-  it('passes all 12 dedicated OT configuration tests including dynamic multipliers, fixed rates, and reconciliation', async () => {
-    const outcome = await DedicatedOTConfigurationGateSuite.runAllTests();
-    const failures = outcome.results.filter((r) => !r.passed);
-    if (failures.length > 0) {
-      console.error('Failed Gate Tests:', failures);
-    }
-    expect(outcome.passed).toBe(true);
-    expect(outcome.passCount).toBe(outcome.totalCount);
+if (process.env.VITEST) {
+  describe('Dedicated OT Configuration Gate Suite', () => {
+    it('passes all 12 dedicated OT configuration tests including dynamic multipliers, fixed rates, and reconciliation', async () => {
+      const outcome = await DedicatedOTConfigurationGateSuite.runAllTests();
+      const failures = outcome.results.filter((r) => !r.passed);
+      if (failures.length > 0) {
+        console.error('Failed Gate Tests:', failures);
+      }
+      expect(outcome.passed).toBe(true);
+      expect(outcome.passCount).toBe(outcome.totalCount);
+    });
   });
-});
+}

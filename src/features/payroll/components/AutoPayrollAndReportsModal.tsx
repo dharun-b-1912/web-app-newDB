@@ -31,7 +31,18 @@ interface AutoPayrollAndReportsModalProps {
   onComplete?: (run: PayrollRun) => void;
   onNavigateTab?: (tabKey: string) => void;
   defaultPeriod?: string;
+  periodStart?: string;
+  periodEnd?: string;
+  periods?: Array<{ id: string; period_name: string; start_date: string; end_date: string }>;
 }
+
+const getDynamicDefaultPayPeriod = () => {
+  const now = new Date();
+  const target = now.getDate() <= 15
+    ? new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    : new Date(now.getFullYear(), now.getMonth(), 1);
+  return target.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+};
 
 interface StepState {
   id: string;
@@ -48,18 +59,23 @@ export const AutoPayrollAndReportsModal: React.FC<AutoPayrollAndReportsModalProp
   onComplete,
   onNavigateTab,
   defaultPeriod,
+  periodStart,
+  periodEnd,
+  periods = [],
 }) => {
   const { showToast } = useToast();
   const [isRunning, setIsRunning] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
-  const [payPeriod, setPayPeriod] = useState(defaultPeriod || 'September 2026');
+  const [payPeriod, setPayPeriod] = useState(defaultPeriod || getDynamicDefaultPayPeriod());
   const [generatedRun, setGeneratedRun] = useState<PayrollRun | null>(null);
 
   useEffect(() => {
     if (defaultPeriod) {
       setPayPeriod(defaultPeriod);
+    } else if (isOpen) {
+      setPayPeriod(getDynamicDefaultPayPeriod());
     }
-  }, [defaultPeriod]);
+  }, [defaultPeriod, isOpen]);
 
   const [steps, setSteps] = useState<StepState[]>([
     { id: 'attendance', title: '1. Sync Attendance & LOP Ledger', desc: 'Syncing biometric punches, policy shifts, and approved leaves', status: 'waiting' },
@@ -98,19 +114,25 @@ export const AutoPayrollAndReportsModal: React.FC<AutoPayrollAndReportsModalProp
       await new Promise(r => setTimeout(r, 600));
       updateStepStatus('attendance', 'completed', '100% Attendance Synced (0 missing punches)');
 
-      // Dynamically calculate period dates
-      const parts = payPeriod.split(' ');
-      const monthStr = parts[0] || 'September';
-      const yearNum = parseInt(parts[1] || '2026', 10);
-      const monthNames = [
-        'January', 'February', 'March', 'April', 'May', 'June',
-        'July', 'August', 'September', 'October', 'November', 'December'
-      ];
-      const mIdx = monthNames.findIndex(m => m.toLowerCase() === monthStr.toLowerCase());
-      const validMIdx = mIdx !== -1 ? mIdx : 8; // default September
-      const pStart = `${yearNum}-${String(validMIdx + 1).padStart(2, '0')}-01`;
-      const lastDay = new Date(yearNum, validMIdx + 1, 0).getDate();
-      const pEnd = `${yearNum}-${String(validMIdx + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      // Dynamically calculate period dates (preferring explicit period billing cycle if matched)
+      const matchedPeriod = periods.find(p => p.period_name === payPeriod);
+      let pStart = matchedPeriod?.start_date || (payPeriod === defaultPeriod ? periodStart : undefined) || '';
+      let pEnd = matchedPeriod?.end_date || (payPeriod === defaultPeriod ? periodEnd : undefined) || '';
+
+      if (!pStart || !pEnd) {
+        const parts = payPeriod.split(' ');
+        const monthStr = parts[0] || '';
+        const yearNum = parseInt(parts[1] || String(new Date().getFullYear()), 10);
+        const monthNames = [
+          'January', 'February', 'March', 'April', 'May', 'June',
+          'July', 'August', 'September', 'October', 'November', 'December'
+        ];
+        const mIdx = monthNames.findIndex(m => m.toLowerCase() === monthStr.toLowerCase());
+        const validMIdx = mIdx !== -1 ? mIdx : new Date().getMonth();
+        pStart = `${yearNum}-${String(validMIdx + 1).padStart(2, '0')}-01`;
+        const lastDay = new Date(yearNum, validMIdx + 1, 0).getDate();
+        pEnd = `${yearNum}-${String(validMIdx + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      }
 
       // Step 2: Math Engine Run
       updateStepStatus('math', 'in-progress');
@@ -246,7 +268,31 @@ export const AutoPayrollAndReportsModal: React.FC<AutoPayrollAndReportsModalProp
 
             <div className="bg-white/10 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/10 text-right shrink-0">
               <span className="text-[10px] text-emerald-200 font-bold block uppercase">Active Pay Cycle</span>
-              <span className="text-xs font-black font-mono">{payPeriod}</span>
+              <select
+                value={payPeriod}
+                disabled={isRunning}
+                onChange={(e) => setPayPeriod(e.target.value)}
+                className="bg-transparent text-white text-xs font-black font-mono focus:outline-none cursor-pointer disabled:opacity-70"
+              >
+                {periods.length > 0 ? (
+                  periods.map(p => (
+                    <option key={p.id} value={p.period_name} className="text-gray-900">
+                      {p.period_name}
+                    </option>
+                  ))
+                ) : (
+                  Array.from({ length: 6 }, (_, i) => {
+                    const d = new Date();
+                    d.setMonth(d.getMonth() - i);
+                    const label = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                    return (
+                      <option key={label} value={label} className="text-gray-900">
+                        {label}
+                      </option>
+                    );
+                  })
+                )}
+              </select>
             </div>
           </div>
         </div>

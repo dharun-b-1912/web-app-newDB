@@ -177,7 +177,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
             <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-xs max-w-4xl mx-auto">
               <ExcelBreakupView
                 contractWages={run.total_gross_billable_wages || 79215}
-                regularWagesBase={run.client_id === 'comp-arjuna-01' ? 52390 : run.total_gross_billable_wages}
+                regularWagesBase={run.total_gross_billable_wages}
                 pfEmployerRate={13.0}
                 esiEmployerRate={3.25}
                 serviceChargeRate={8.0}

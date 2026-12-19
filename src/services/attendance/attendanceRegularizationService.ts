@@ -6,7 +6,7 @@
 // Realtime Web/Mobile Sync via Supabase & Outbox Mesh
 // ============================================================================
 
-import { supabase, isSupabaseEnabled } from '../../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled } from '../../lib/supabase';
 import { realtimeChannelManager } from '../realtime/realtimeChannelManager';
 import { getActiveOrgId } from './biometricCommandService';
 import { hrEventBus } from '../hrEventBus';
@@ -287,7 +287,7 @@ class AttendanceRegularizationService {
           // Resolve employee details with ultra-fast skipEnrichment (no 20s multi-table joins)
           let employeeMap = new Map<string, any>();
           try {
-            const emps = await api.getEmployees({ skipEnrichment: true });
+            const emps = await api.getEmployees({ organizationId: tenantId || undefined, skipEnrichment: true });
             emps.forEach((e) => employeeMap.set(e.id, e));
           } catch (_) {}
 
@@ -393,7 +393,7 @@ class AttendanceRegularizationService {
     const requestId = `reg-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
 
     // Resolve employee details if missing
-    let empName = params.employeeName || 'Dharun B';
+    let empName = params.employeeName || 'Employee';
     let empCode = params.employeeCode || 'JCS-017';
     let dept = params.department || 'Development';
     let actualEmployeeUuid: string | null = null;
@@ -544,14 +544,14 @@ class AttendanceRegularizationService {
   public async approveRequest(
     requestId: string,
     actorId = 'emp-hr-001',
-    actorName = 'Hari priya (HR Head)',
+    actorName = 'Administrator',
     comment = 'Approved after verification',
     tenantId = getActiveOrgId()
   ): Promise<{ success: boolean; request: RegularizationRequest; isFinal: boolean }> {
     const list = this.getRequests(tenantId);
     let idx = list.findIndex((r) => r.id === requestId);
     if (idx === -1) {
-      idx = this.memoryCache.findIndex((r) => r.id === requestId);
+      idx = this.memoryCache.findIndex((r) => r.id === requestId && (!tenantId || r.organization_id === tenantId));
     }
 
     let req: RegularizationRequest;
@@ -562,15 +562,38 @@ class AttendanceRegularizationService {
       list.unshift(req);
       idx = 0;
     } else if (isSupabaseEnabled) {
-      // Fallback: Fetch directly from Supabase if not found in cache
-      const { data: dbRow, error: fetchErr } = await supabase
+      // Fallback: Fetch directly from Supabase scoped to active organization
+      const db = supabaseAdmin || supabase;
+      let fetchQuery = db
         .from('attendance_regularizations')
         .select('*')
-        .eq('id', requestId)
-        .maybeSingle();
+        .eq('id', requestId);
+
+      if (tenantId && tenantId.length === 36) {
+        fetchQuery = fetchQuery.eq('organization_id', tenantId);
+      }
+
+      const { data: dbRow, error: fetchErr } = await fetchQuery.maybeSingle();
 
       if (fetchErr || !dbRow) {
         throw new Error(`Regularization request ${requestId} not found.`);
+      }
+
+      let resolvedName = dbRow.employee_name;
+      let resolvedCode = dbRow.employee_code;
+      let resolvedDept = dbRow.department;
+      if (!resolvedName || resolvedName === 'Employee') {
+        try {
+          const emps = await api.getEmployees({ organizationId: tenantId || undefined, skipEnrichment: true });
+          const emp = emps.find(
+            (e: any) => e.id === dbRow.employee_id || e.employee_code === dbRow.employee_id || e.user_id === dbRow.employee_id
+          );
+          if (emp) {
+            resolvedName = `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || (emp as any).display_name || 'Employee';
+            resolvedCode = emp.employee_code || resolvedCode;
+            resolvedDept = (emp as any).department_name || resolvedDept;
+          }
+        } catch (_) {}
       }
 
       req = {
@@ -578,9 +601,9 @@ class AttendanceRegularizationService {
         tenant_id: dbRow.organization_id || tenantId,
         organization_id: dbRow.organization_id || tenantId,
         employee_id: dbRow.employee_id,
-        employee_code: dbRow.employee_code || 'EMP',
-        employee_name: dbRow.employee_name || 'Employee',
-        department: dbRow.department || 'Operations',
+        employee_code: resolvedCode || 'EMP',
+        employee_name: resolvedName || 'Employee',
+        department: resolvedDept || 'Operations',
         attendance_date: dbRow.attendance_date,
         shift_name: 'General Day Shift (GEN-09)',
         shift_window: '09:30 AM - 06:30 PM',
@@ -631,9 +654,14 @@ class AttendanceRegularizationService {
       note: comment,
     });
 
-    // 1. Authoritatively update Supabase 'attendance_regularizations'
+    const effectiveOrg = req.organization_id || tenantId;
+    const isOnDuty = typeof req.reason === 'string' && req.reason.trim().startsWith('[ON_DUTY]');
+    const approvedLocationLabel = isOnDuty ? 'On Duty (HR Approved)' : 'Regularized (HR Approved)';
+
+    // 1. Authoritatively update Supabase 'attendance_regularizations' scoped to active organization
     if (isSupabaseEnabled) {
-      const { error: updErr } = await supabase
+      const db = supabaseAdmin || supabase;
+      let updQuery = db
         .from('attendance_regularizations')
         .update({
           status: 'APPROVED',
@@ -642,16 +670,23 @@ class AttendanceRegularizationService {
         })
         .eq('id', req.id);
 
+      if (effectiveOrg && effectiveOrg.length === 36) {
+        updQuery = updQuery.eq('organization_id', effectiveOrg);
+      }
+
+      const { error: updErr } = await updQuery;
+
       if (updErr) {
-        console.warn('[Regularization] Supabase approval update notice:', updErr.message);
+        console.error('[Regularization] Supabase approval update failed:', updErr.message);
+        throw new Error(`Failed to approve regularization in database: ${updErr.message}`);
       }
     }
 
     // 2. Persist Daily Attendance Record in canonical model
     const dailyRecord = {
       id: `daily-${req.employee_id}-${req.attendance_date}`,
-      organization_id: tenantId,
-      company_id: tenantId,
+      organization_id: effectiveOrg,
+      company_id: effectiveOrg,
       employee_id: req.employee_id,
       employee_code: req.employee_code,
       employee_name: req.employee_name,
@@ -682,10 +717,17 @@ class AttendanceRegularizationService {
     };
 
     // 3. Upsert canonical attendance_daily in Supabase
-    if (isSupabaseEnabled) {
+    const db = supabaseAdmin || supabase;
+    if (isSupabaseEnabled && db) {
       try {
+        const tIn = new Date(inIso).getTime();
+        const tOut = new Date(outIso).getTime();
+        const calcWorkMins = (!isNaN(tIn) && !isNaN(tOut) && tOut > tIn)
+          ? Math.round((tOut - tIn) / 60000)
+          : 480;
+        const breakMins = calcWorkMins >= 480 ? 60 : 0;
         const dailyPayload = {
-          organization_id: tenantId,
+          organization_id: effectiveOrg,
           employee_id: req.employee_id,
           attendance_date: req.attendance_date || (req as any).date,
           first_check_in: inIso,
@@ -693,17 +735,17 @@ class AttendanceRegularizationService {
           status: 'PRESENT',
           payable_status: 1.00,
           is_regularized: true,
-          total_work_minutes: 480,
-          break_minutes: 60,
+          total_work_minutes: calcWorkMins,
+          net_payable_minutes: Math.max(0, calcWorkMins - breakMins),
+          break_minutes: breakMins,
           late_entry_minutes: 0,
           early_exit_minutes: 0,
           overtime_minutes: 0,
-          check_in_source: 'MANUAL',
-          check_out_source: 'MANUAL',
-          source: 'MANUAL',
+          check_in_location_name: approvedLocationLabel,
+          check_out_location_name: approvedLocationLabel,
           updated_at: now,
         };
-        const { error: upsertDailyErr } = await supabase
+        const { error: upsertDailyErr } = await db
           .from('attendance_daily')
           .upsert(dailyPayload, { onConflict: 'employee_id,attendance_date' });
 
@@ -712,9 +754,9 @@ class AttendanceRegularizationService {
         }
 
         // 4. Insert authoritative punches into attendance_punches so punch streams and device logs reflect check-in/out
-        const { error: punchErr } = await supabase.from('attendance_punches').insert([
+        const { error: punchErr } = await db.from('attendance_punches').insert([
           {
-            organization_id: tenantId,
+            organization_id: effectiveOrg,
             employee_id: req.employee_id,
             punch_time: inIso,
             punch_type: 'CHECK_IN',
@@ -725,7 +767,7 @@ class AttendanceRegularizationService {
             is_processed: true,
           },
           {
-            organization_id: tenantId,
+            organization_id: effectiveOrg,
             employee_id: req.employee_id,
             punch_time: outIso,
             punch_type: 'CHECK_OUT',
@@ -785,9 +827,11 @@ class AttendanceRegularizationService {
     // 7. Emit in-app notification to employee
     notificationService.emitEmployeeNotification({
       employeeId: req.employee_id,
-      organizationId: tenantId,
-      title: 'Regularization Approved',
-      message: `Your attendance regularization request for ${req.attendance_date} has been approved. Marked as Present & Payable.`,
+      organizationId: effectiveOrg,
+      title: isOnDuty ? 'On-Duty Request Approved' : 'Regularization Approved',
+      message: isOnDuty
+        ? `Your On-Duty request for ${req.attendance_date} has been approved. Marked as Present & Payable.`
+        : `Your attendance regularization request for ${req.attendance_date} has been approved. Marked as Present & Payable.`,
       actionUrl: '/attendance',
     }).catch(() => {});
 
@@ -800,31 +844,82 @@ class AttendanceRegularizationService {
   public async rejectRequest(
     requestId: string,
     actorId = 'emp-hr-001',
-    actorName = 'Haripriya (HR Head)',
+    actorName = 'Administrator',
     reason = 'Attendance deviation not justified',
     tenantId = getActiveOrgId()
   ): Promise<{ success: boolean; request: RegularizationRequest }> {
     const list = this.getRequests(tenantId);
-    const idx = list.findIndex((r) => r.id === requestId);
-    if (idx === -1) {
+    let idx = list.findIndex((r) => r.id === requestId);
+    let req: RegularizationRequest;
+    if (idx !== -1 && list[idx]) {
+      req = list[idx];
+    } else if (isSupabaseEnabled) {
+      const db = supabaseAdmin || supabase;
+      let fetchQuery = db
+        .from('attendance_regularizations')
+        .select('*')
+        .eq('id', requestId);
+
+      if (tenantId && tenantId.length === 36) {
+        fetchQuery = fetchQuery.eq('organization_id', tenantId);
+      }
+
+      const { data: dbRow, error: fetchErr } = await fetchQuery.maybeSingle();
+      if (fetchErr || !dbRow) {
+        throw new Error(`Regularization request ${requestId} not found.`);
+      }
+      req = {
+        id: dbRow.id,
+        tenant_id: dbRow.organization_id || tenantId,
+        organization_id: dbRow.organization_id || tenantId,
+        employee_id: dbRow.employee_id,
+        employee_code: dbRow.employee_code || 'EMP',
+        employee_name: dbRow.employee_name || 'Employee',
+        department: dbRow.department || 'Operations',
+        attendance_date: dbRow.attendance_date,
+        shift_name: 'General Day Shift (GEN-09)',
+        shift_window: '09:30 AM - 06:30 PM',
+        original_check_in: dbRow.original_check_in || null,
+        original_check_out: dbRow.original_check_out || null,
+        original_status: dbRow.original_status || 'Absent',
+        original_source: 'MANUAL',
+        requested_check_in: dbRow.requested_check_in || '09:30 AM',
+        requested_check_out: dbRow.requested_check_out || '06:30 PM',
+        difference_minutes: 0,
+        reason_code: 'REGULARIZATION',
+        reason: dbRow.reason || 'Regularized by HR',
+        status: 'HR_PENDING',
+        current_stage: 'HR_REVIEW',
+        timeline: [],
+        created_at: dbRow.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      list.unshift(req);
+      idx = 0;
+    } else {
       throw new Error(`Regularization request ${requestId} not found.`);
     }
 
-    const req = list[idx];
     const now = new Date().toISOString();
 
-    // 1. Authoritatively update Supabase
+    // 1. Authoritatively update Supabase scoped to organization
     if (isSupabaseEnabled) {
-      const { data: updatedRow, error: updErr } = await supabase
+      const db = supabaseAdmin || supabase;
+      let updQuery = db
         .from('attendance_regularizations')
         .update({
           status: 'REJECTED',
           rejection_reason: reason,
           updated_at: now,
         })
-        .eq('id', req.id)
-        .select()
-        .single();
+        .eq('id', req.id);
+
+      const effectiveOrg = req.organization_id || tenantId;
+      if (effectiveOrg && effectiveOrg.length === 36) {
+        updQuery = updQuery.eq('organization_id', effectiveOrg);
+      }
+
+      const { error: updErr } = await updQuery.select().single();
 
       if (updErr) {
         console.error('[Regularization] DB reject error:', updErr);

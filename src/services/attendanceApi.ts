@@ -39,8 +39,9 @@ const SEED_OVERTIME: OvertimeRequest[] = [];
 const SEED_WFH: WfhRequest[] = [];
 const SEED_EXCEPTIONS: AttendanceException[] = [];
 
-let _dailyCache: { data: AttendanceDaily[]; timestamp: number } | null = null;
+let _dailyCache: { tenantId: string; dateKey: string; data: AttendanceDaily[]; timestamp: number } | null = null;
 let _dailyInFlight: Promise<AttendanceDaily[]> | null = null;
+const _dailyInFlightMap = new Map<string, Promise<AttendanceDaily[]>>();
 
 function getTenantStorageKey(baseKey: string, tenantId = getActiveOrgId()): string {
   return `${baseKey}_${tenantId}`;
@@ -55,7 +56,7 @@ function loadStorage<T>(baseKey: string, seed: T, tenantId = getActiveOrgId()): 
     if (inMemoryAttendanceCache.has(key)) {
       return inMemoryAttendanceCache.get(key) as T;
     }
-    if (typeof localStorage === 'undefined') {
+    if (isSupabaseEnabled || typeof localStorage === 'undefined') {
       inMemoryAttendanceCache.set(key, seed);
       return seed;
     }
@@ -76,15 +77,10 @@ function saveStorage<T>(baseKey: string, data: T, tenantId = getActiveOrgId()): 
   try {
     const key = getTenantStorageKey(baseKey, tenantId);
     inMemoryAttendanceCache.set(key, data);
-    if (typeof localStorage !== 'undefined') {
+    if (!isSupabaseEnabled && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem(key, JSON.stringify(data));
-      } catch (e: any) {
-        // Safe quota exceeded recovery — data is already safe in memory and Supabase
-        if (e?.name === 'QuotaExceededError' || e?.code === 22) {
-          // In-memory cache handles all queries smoothly
-        }
-      }
+      } catch (_) {}
     }
   } catch (_) {
     // In-memory cache handles state
@@ -100,10 +96,36 @@ export const attendanceApi = {
   },
 
   async getDailyAttendanceAsync(date?: string, department?: string, status?: string, search?: string, orgId?: string): Promise<AttendanceDaily[]> {
+    const tenantId = (orgId && isValidUUID(orgId) && orgId !== 'platform-root') ? orgId : getActiveOrgId();
+    const dateKey = date || 'ALL';
+
+    // Fast 15s org-scoped in-memory cache hit for instant tab switching
+    if (
+      _dailyCache &&
+      _dailyCache.tenantId === tenantId &&
+      _dailyCache.dateKey === dateKey &&
+      Date.now() - _dailyCache.timestamp < 15000 &&
+      (!department || department === 'ALL') &&
+      (!status || status === 'ALL') &&
+      (!search || !search.trim())
+    ) {
+      return [..._dailyCache.data];
+    }
+
+    const inFlightKey = `${tenantId}::${dateKey}`;
+    if (
+      _dailyInFlightMap.has(inFlightKey) &&
+      (!department || department === 'ALL') &&
+      (!status || status === 'ALL') &&
+      (!search || !search.trim())
+    ) {
+      return _dailyInFlightMap.get(inFlightKey)!;
+    }
+
     if (isSupabaseEnabled) {
+      const fetchPromise = (async () => {
       try {
         await ensureSupabaseSession();
-        const tenantId = (orgId && isValidUUID(orgId) && orgId !== 'platform-root') ? orgId : getActiveOrgId();
         const ctrl = new AbortController();
         const tid = setTimeout(() => ctrl.abort(), 12000);
 
@@ -117,22 +139,53 @@ export const attendanceApi = {
         if (date) {
           q = q.eq('attendance_date', date);
         }
-        const { data } = await q;
+        const targetDateStr = date || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-        // Fetch employee details to enrich daily attendance summaries
-        let empMap = new Map<string, any>();
-        try {
-          const { data: empList } = await client
-            .from('employees')
-            .select('id, organization_id, company_id, employee_code, first_name, last_name, display_name, avatar_url, department_id, designation_id, employment_status')
-            .eq('organization_id', tenantId)
-            .abortSignal(ctrl.signal);
-          if (empList && empList.length > 0) {
-            empMap = new Map(empList.map((e: any) => [e.id, e]));
-          }
-        } catch { }
+        let pq = client
+          .from('attendance_punches')
+          .select('employee_id, organization_id, punch_type, verification_mode, punch_source, device_id, punch_time, attendance_date')
+          .eq('organization_id', tenantId)
+          .order('punch_time', { ascending: true })
+          .limit(5000)
+          .abortSignal(ctrl.signal);
+        if (date) {
+          const startRange = new Date(`${date}T00:00:00Z`);
+          startRange.setHours(startRange.getHours() - 14);
+          const endRange = new Date(`${date}T23:59:59Z`);
+          endRange.setHours(endRange.getHours() + 14);
+          pq = pq.gte('punch_time', startRange.toISOString()).lte('punch_time', endRange.toISOString());
+        }
 
-        // Fetch punches for date to determine authoritative source (MOBILE, WEB, BIOMETRIC) and fallback punch timestamps
+        let leaveQ = client
+          .from('leave_requests')
+          .select('id, employee_id, leave_type_id, start_date, end_date, total_days, is_half_day, status, leave_types (name, code, is_paid)')
+          .eq('status', 'APPROVED')
+          .lte('start_date', targetDateStr)
+          .gte('end_date', targetDateStr)
+          .abortSignal(ctrl.signal);
+        if (tenantId && tenantId !== 'platform-root') {
+          leaveQ = leaveQ.eq('organization_id', tenantId);
+        }
+
+        const [dailyRes, empRes, punchRes, leaveRes] = await Promise.all([
+          Promise.resolve(q).catch(() => ({ data: [] } as any)),
+          Promise.resolve(
+            client
+              .from('employees')
+              .select('id, organization_id, company_id, employee_code, first_name, last_name, display_name, avatar_url, department_id, designation_id, employment_status')
+              .eq('organization_id', tenantId)
+              .abortSignal(ctrl.signal)
+          ).catch(() => ({ data: [] } as any)),
+          Promise.resolve(pq).catch(() => ({ data: [] } as any)),
+          Promise.resolve(leaveQ).catch(() => ({ data: [] } as any)),
+        ]);
+        clearTimeout(tid);
+
+        const data = dailyRes?.data || [];
+        const empList = empRes?.data || [];
+        const empMap = new Map<string, any>(empList.map((e: any) => [e.id, e]));
+
+        // Resolve punches for date to determine authoritative source (MOBILE, WEB, BIOMETRIC) and fallback punch timestamps
         const punchMap = new Map<string, {
           checkInSource?: PunchSource;
           checkOutSource?: PunchSource;
@@ -142,22 +195,7 @@ export const attendanceApi = {
           organizationId?: string;
         }>();
         try {
-          let pq = client
-            .from('attendance_punches')
-            .select('employee_id, organization_id, punch_type, verification_mode, punch_source, device_id, punch_time, attendance_date')
-            .eq('organization_id', tenantId)
-            .order('punch_time', { ascending: true })
-            .limit(5000)
-            .abortSignal(ctrl.signal);
-          if (date) {
-            const startRange = new Date(`${date}T00:00:00Z`);
-            startRange.setHours(startRange.getHours() - 14);
-            const endRange = new Date(`${date}T23:59:59Z`);
-            endRange.setHours(endRange.getHours() + 14);
-            pq = pq.gte('punch_time', startRange.toISOString()).lte('punch_time', endRange.toISOString());
-          }
-          const { data: punches } = await pq;
-          clearTimeout(tid);
+          const punches = punchRes?.data;
           if (punches) {
             for (const p of punches) {
               if (date) {
@@ -206,7 +244,6 @@ export const attendanceApi = {
 
         const dailyRows: any[] = [...(data || [])];
         const dailyEmpIds = new Set(dailyRows.map((d: any) => d.employee_id));
-        const targetDateStr = date || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
         // Enrich existing daily rows with latest verified punches from punchMap (e.g. real-time check-outs)
         for (const row of dailyRows) {
@@ -256,16 +293,7 @@ export const attendanceApi = {
 
         // Synthesize and reconcile daily rows from approved LEAVE requests for targetDateStr
         try {
-          let leaveQ = client
-            .from('leave_requests')
-            .select('id, employee_id, leave_type_id, start_date, end_date, total_days, is_half_day, status, leave_types (name, code, is_paid)')
-            .eq('status', 'APPROVED')
-            .lte('start_date', targetDateStr)
-            .gte('end_date', targetDateStr);
-          if (tenantId && tenantId !== 'platform-root') {
-            leaveQ = leaveQ.eq('organization_id', tenantId);
-          }
-          const { data: approvedLeaves } = await leaveQ;
+          const approvedLeaves = leaveRes?.data;
 
           if (approvedLeaves && approvedLeaves.length > 0) {
             for (const lr of approvedLeaves as any[]) {
@@ -463,7 +491,7 @@ export const attendanceApi = {
             updated_at: d.updated_at,
           };
         });
-        _dailyCache = { data: mapped, timestamp: Date.now() };
+        _dailyCache = { tenantId, dateKey, data: mapped, timestamp: Date.now() };
         saveStorage(STORAGE_KEY_DAILY, mapped);
         try {
           if (typeof localStorage !== 'undefined') {
@@ -502,6 +530,18 @@ export const attendanceApi = {
       } catch (err) {
         console.warn('[attendanceApi] getDailyAttendanceAsync notice:', err);
       }
+      return this.getDailyAttendance(date, department, status, search);
+      })();
+
+      if ((!department || department === 'ALL') && (!status || status === 'ALL') && (!search || !search.trim())) {
+        _dailyInFlightMap.set(inFlightKey, fetchPromise);
+        try {
+          return await fetchPromise;
+        } finally {
+          _dailyInFlightMap.delete(inFlightKey);
+        }
+      }
+      return await fetchPromise;
     }
     return this.getDailyAttendance(date, department, status, search);
   },
@@ -999,13 +1039,15 @@ export const attendanceApi = {
     const isUuid = (val: any) =>
       typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
+    const activeTenant = getActiveOrgId();
+    const activeDateKey = date || 'ALL';
     let list: AttendanceDaily[] = [];
-    if (_dailyCache?.data && _dailyCache.data.length > 0) {
+    if (_dailyCache?.data && _dailyCache.data.length > 0 && _dailyCache.tenantId === activeTenant) {
       list = [..._dailyCache.data];
     } else {
-      list = loadStorage<AttendanceDaily[]>(STORAGE_KEY_DAILY, SEED_DAILY);
+      list = loadStorage<AttendanceDaily[]>(STORAGE_KEY_DAILY, SEED_DAILY, activeTenant);
       if (list.length > 0) {
-        _dailyCache = { data: list, timestamp: Date.now() };
+        _dailyCache = { tenantId: activeTenant, dateKey: activeDateKey, data: list, timestamp: Date.now() };
       }
     }
 
@@ -1521,10 +1563,15 @@ export const attendanceApi = {
     if (isSupabaseEnabled) {
       try {
         await ensureSupabaseSession();
-        const { data, error } = await supabase
+        const orgId = getActiveOrgId();
+        let query = supabase
           .from('attendance_regularizations')
           .select('*')
           .order('created_at', { ascending: false });
+        if (orgId && orgId.length === 36) {
+          query = query.eq('organization_id', orgId);
+        }
+        const { data, error } = await query;
         if (!error && Array.isArray(data)) {
           const mapped: RegularizationRequest[] = data.map((r: any) => ({
             id: r.id,

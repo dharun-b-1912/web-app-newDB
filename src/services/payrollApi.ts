@@ -32,6 +32,7 @@ import {
   TaxDeclaration12BB,
   TamilNaduPTSlab,
   PayslipTemplateConfig,
+  PayslipComponentConfigItem,
   BankPaymentTemplate,
   BankDisbursementItem,
   OrgTagRuleAssignment,
@@ -97,6 +98,16 @@ export function resolveOrgUUID(val?: any): string {
   if (isValidUUID(val)) return val;
   const active = getActiveOrgId();
   if (isValidUUID(active)) return active;
+  if (typeof window !== 'undefined') {
+    const rawUser = localStorage.getItem('workforce_current_user') || localStorage.getItem('joy_user');
+    if (rawUser) {
+      try {
+        const parsed = JSON.parse(rawUser);
+        if (isValidUUID(parsed?.organization_id)) return parsed.organization_id;
+        if (isValidUUID(parsed?.tenant_id)) return parsed.tenant_id;
+      } catch (_) {}
+    }
+  }
   return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
 }
 
@@ -117,19 +128,23 @@ function getTenantStorageKey(baseKey: string, tenantId = getActiveOrgId()): stri
 
 const _nodePayrollFallback = new Map<string, string>();
 
+const _inMemoryPayrollStore = new Map<string, any>();
+
 function getStore<T>(baseKey: string, fallback: T, tenantId = getActiveOrgId()): T {
   try {
     const key = getTenantStorageKey(baseKey, tenantId);
+    if (isSupabaseEnabled) {
+      if (_inMemoryPayrollStore.has(key)) {
+        return _inMemoryPayrollStore.get(key) as T;
+      }
+      return fallback;
+    }
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(key);
       if (raw) return JSON.parse(raw);
-      const baseRaw = localStorage.getItem(baseKey);
-      if (baseRaw) return JSON.parse(baseRaw);
     } else {
       const raw = _nodePayrollFallback.get(key);
       if (raw) return JSON.parse(raw);
-      const baseRaw = _nodePayrollFallback.get(baseKey);
-      if (baseRaw) return JSON.parse(baseRaw);
     }
     return fallback;
   } catch {
@@ -140,12 +155,14 @@ function getStore<T>(baseKey: string, fallback: T, tenantId = getActiveOrgId()):
 function setStore<T>(baseKey: string, val: T, tenantId = getActiveOrgId()): void {
   try {
     const key = getTenantStorageKey(baseKey, tenantId);
+    if (isSupabaseEnabled) {
+      _inMemoryPayrollStore.set(key, val);
+      return;
+    }
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(key, JSON.stringify(val));
-      localStorage.setItem(baseKey, JSON.stringify(val));
     } else {
       _nodePayrollFallback.set(key, JSON.stringify(val));
-      _nodePayrollFallback.set(baseKey, JSON.stringify(val));
     }
   } catch (err) {
     console.error(`[payrollApi] Storage error for ${baseKey}:`, err);
@@ -248,7 +265,7 @@ const DEFAULT_STATUTORY: StatutoryConfig = {
   esi_wage_ceiling: 21000,
   pt_enabled: true,
   pt_monthly_slab: 208,
-  tds_auto_deduct: true,
+  tds_auto_deduct: false,
   lwf_enabled: true,
   lwf_amount: 20,
   lwf_employee_amount: 20,
@@ -551,13 +568,33 @@ class PayrollApi {
           q = q.eq('organization_id', tenantId);
         }
         const { data, error } = await q;
-        if (!error && Array.isArray(data) && data.length > 0) {
-          const structIds = data.map((s: any) => s.id);
-          const { data: compMappings } = await dbClient
-            .from('salary_structure_components')
-            .select('*, salary_components(*)')
-            .in('salary_structure_id', structIds)
-            .order('display_order', { ascending: true });
+        let structuresData = data;
+        let compMappingsData: any[] | null = null;
+
+        if (!structuresData || structuresData.length === 0) {
+          try {
+            const apiRes = await fetch(`/api/payroll/structures?organization_id=${encodeURIComponent(tenantId)}`);
+            if (apiRes.ok) {
+              const apiJson = await apiRes.json();
+              if (Array.isArray(apiJson.structures) && apiJson.structures.length > 0) {
+                structuresData = apiJson.structures;
+                compMappingsData = apiJson.components || [];
+              }
+            }
+          } catch (_) {}
+        }
+
+        if (Array.isArray(structuresData) && structuresData.length > 0) {
+          const structIds = structuresData.map((s: any) => s.id);
+          let compMappings = compMappingsData;
+          if (!compMappings) {
+            const res = await dbClient
+              .from('salary_structure_components')
+              .select('*, salary_components(*)')
+              .in('salary_structure_id', structIds)
+              .order('display_order', { ascending: true });
+            compMappings = res.data;
+          }
 
           const compByStruct: Record<string, StructureComponentRule[]> = {};
           if (compMappings) {
@@ -594,11 +631,13 @@ class PayrollApi {
             'PLANT_OPS_01': { ctc: 360000, grade: 'Grade L1 - L3 (Plant Operations)' },
             'CORP_STD_01': { ctc: 600000, grade: 'Grade L1 - L5 (Corporate Standard)' },
             'ASSOCIATE_STD_20K': { ctc: 240000, grade: 'Grade L1 - L2 (Associate / Entry)' },
+            'EEV_PROD_18K': { ctc: 216000, grade: 'Plant Associate' },
+            'EEV_TRAINEE_12K': { ctc: 144000, grade: 'Shopfloor Trainee' },
           };
 
-          const mapped: SalaryStructure[] = data.map((s: any) => {
+          const mapped: SalaryStructure[] = (structuresData as any[]).map((s: any) => {
             const code = s.code || s.structure_code || '';
-            const meta = STRUCTURE_METADATA_BY_CODE[code] || { ctc: 480000, grade: 'All Grades' };
+            const meta = STRUCTURE_METADATA_BY_CODE[code] || { ctc: 216000, grade: 'All Grades' };
 
             let parsedMeta: any = null;
             if (s.description && s.description.includes(' || META:')) {
@@ -1291,6 +1330,31 @@ class PayrollApi {
             if (d.code) dbStructuresMap.set(d.code, d);
           });
         }
+
+        // If RLS blocked bank, statutory, structure or assignment reads on anon client, fetch via server-side proxy
+        if (dbBanksMap.size === 0 || dbStatsMap.size === 0 || dbStructuresMap.size === 0 || dbAssignmentsMap.size === 0) {
+          try {
+            const apiRes = await fetch(`/api/payroll/master-data?organization_id=${encodeURIComponent(tenantId)}`);
+            if (apiRes.ok) {
+              const apiData = await apiRes.json();
+              if (Array.isArray(apiData.banks)) {
+                apiData.banks.forEach((d: any) => dbBanksMap.set(d.employee_id, d));
+              }
+              if (Array.isArray(apiData.statutory)) {
+                apiData.statutory.forEach((d: any) => dbStatsMap.set(d.employee_id, d));
+              }
+              if (Array.isArray(apiData.structures)) {
+                apiData.structures.forEach((d: any) => {
+                  dbStructuresMap.set(d.id, d);
+                  if (d.code) dbStructuresMap.set(d.code, d);
+                });
+              }
+              if (Array.isArray(apiData.assignments)) {
+                apiData.assignments.forEach((d: any) => dbAssignmentsMap.set(d.employee_id, d));
+              }
+            }
+          } catch (_) {}
+        }
       } catch (err) {
         console.warn('[payrollApi] getEmployeeSalaries live Supabase fetch notice:', err);
       }
@@ -1298,7 +1362,13 @@ class PayrollApi {
 
     // Fetch live active employees to ensure every real tenant employee has an accurate salary mapping
     const activeCompany = api.getActiveCompany();
-    const realEmployees = await api.getEmployees(activeCompany?.id);
+    let realEmployees = await api.getEmployees({
+      organizationId: tenantId,
+      companyId: activeCompany?.organization_id === tenantId && isValidUUID(activeCompany?.id) ? activeCompany.id : undefined,
+    });
+    if (!realEmployees || realEmployees.length === 0) {
+      realEmployees = await api.getEmployees({ organizationId: tenantId });
+    }
     const structures = await this.getSalaryStructuresAsync(tenantId);
     const defaultStructure = structures[0];
 
@@ -1333,18 +1403,30 @@ class PayrollApi {
       const dbBank = dbBanksMap.get(emp.id);
       const dbStat = dbStatsMap.get(emp.id);
 
-      // Extract real CTC from employee master or Supabase salary assignment
-      const annualCtc = Number(dbAssign?.annual_ctc) > 0
-        ? Number(dbAssign.annual_ctc)
-        : Number(emp.employment?.ctc || emp.employment?.annual_ctc || (emp as any).ctc || 480000);
+      // Extract real structure reference
+      const structId = dbAssign?.salary_structure_id || (emp.employment as any)?.salary_structure_code || (emp.employment as any)?.salary_structure_id || defaultStructure?.id || 'str-corp-std';
+      const structObj = dbStructuresMap.get(structId) || dbStructuresMap.get((emp.employment as any)?.salary_structure_code);
+      const structName = structObj?.name || (emp.employment as any)?.salary_structure_name || defaultStructure?.name || 'Standard Plant Compensation Structure';
+      const defaultCtc = Number(structObj?.base_annual_ctc) > 0 ? Number(structObj.base_annual_ctc) : (Number((structObj as any)?.ctc) > 0 ? Number((structObj as any).ctc) : 216000);
 
+      // Extract real CTC & Gross from Supabase assignment or employee record — ZERO hardcoded 480k fallback
       const grossMonthly = Number(dbAssign?.monthly_gross) > 0
         ? Number(dbAssign.monthly_gross)
-        : Math.round(annualCtc / 12);
+        : (Number(emp.employment?.monthly_gross || (emp as any).monthly_gross) > 0
+          ? Number(emp.employment?.monthly_gross || (emp as any).monthly_gross)
+          : (Number(dbAssign?.annual_ctc || emp.employment?.ctc || emp.employment?.annual_ctc || (emp as any).ctc) > 0
+            ? Math.round(Number(dbAssign?.annual_ctc || emp.employment?.ctc || emp.employment?.annual_ctc || (emp as any).ctc) / 12)
+            : Math.round(defaultCtc / 12)));
+
+      const annualCtc = Number(dbAssign?.annual_ctc) > 0
+        ? Number(dbAssign.annual_ctc)
+        : (Number(emp.employment?.ctc || emp.employment?.annual_ctc || (emp as any).ctc) > 0
+          ? Number(emp.employment?.ctc || emp.employment?.annual_ctc || (emp as any).ctc)
+          : grossMonthly * 12);
 
       const isPf = dbStat?.is_pf_eligible !== undefined ? dbStat.is_pf_eligible : (emp.statutory?.is_pf_eligible !== undefined ? emp.statutory.is_pf_eligible : true);
-      const isEsi = dbStat?.is_esi_eligible !== undefined ? dbStat.is_esi_eligible : (emp.statutory?.is_esi_eligible !== undefined ? emp.statutory.is_esi_eligible : false);
-      const isPt = dbStat?.is_pt_eligible !== undefined ? dbStat.is_pt_eligible : (emp.statutory?.is_pt_eligible !== undefined ? emp.statutory.is_pt_eligible : true);
+      const isEsi = dbStat?.is_esi_eligible !== undefined ? dbStat.is_esi_eligible : (emp.statutory?.is_esi_eligible !== undefined ? emp.statutory.is_esi_eligible : (grossMonthly <= 21000));
+      const isPt = dbStat?.is_pt_eligible !== undefined ? dbStat.is_pt_eligible : (emp.statutory?.is_pt_eligible !== undefined ? emp.statutory.is_pt_eligible : (grossMonthly > 21000));
       const isLwf = dbStat?.is_lwf_eligible !== undefined ? dbStat.is_lwf_eligible : (emp.statutory?.is_lwf_eligible !== undefined ? emp.statutory.is_lwf_eligible : false);
 
       const basicMonthly = Math.round(grossMonthly * 0.5);
@@ -1355,20 +1437,16 @@ class PayrollApi {
       const lwfMonthly = isLwf ? 20 : 0;
       const netEstimated = Math.max(0, grossMonthly - pfMonthly - esiMonthly - ptMonthly - lwfMonthly);
 
-      // Extract real-time bank details from employee_bank_details table
-      const empBankName = dbBank?.bank_name || emp.bank?.bank_name || 'HDFC Bank Ltd';
-      const empAccNo = dbBank?.account_number || emp.bank?.account_number || '';
-      const empIfsc = dbBank?.ifsc_code || emp.bank?.ifsc || 'HDFC0001242';
+      // Extract real-time bank details from employee_bank_details table or employee profile
+      const empBankName = dbBank?.bank_name || emp.bank?.bank_name || (emp.employment as any)?.bank_name || 'CANARA BANK';
+      const empAccNo = dbBank?.account_number || emp.bank?.account_number || (emp.employment as any)?.bank_account_no || emp.profile?.statutory_and_bank?.bank_account_masked || '';
+      const empIfsc = dbBank?.ifsc_code || emp.bank?.ifsc || emp.bank?.ifsc_code || (emp.employment as any)?.bank_ifsc || emp.profile?.statutory_and_bank?.ifsc_code || 'CNRB0003557';
 
-      // Extract real-time statutory numbers from employee_statutory_details table
-      const empPan = dbStat?.pan_number || emp.statutory?.pan || '';
-      const empUan = dbStat?.uan_number || emp.statutory?.uan || '';
-      const empEsic = dbStat?.esi_number || emp.statutory?.esi_number || '';
-      const effectiveFrom = dbAssign?.effective_from || emp.employment?.doj || '2026-04-01';
-
-      const structId = dbAssign?.salary_structure_id || (emp.employment as any)?.salary_structure_code || (emp.employment as any)?.salary_structure_id || defaultStructure?.id || 'str-corp-std';
-      const structObj = dbStructuresMap.get(structId) || dbStructuresMap.get((emp.employment as any)?.salary_structure_code);
-      const structName = structObj?.name || (emp.employment as any)?.salary_structure_name || defaultStructure?.name || 'Corporate Standard CTC Structure';
+      // Extract real-time statutory numbers from employee_statutory_details table or employee record
+      const empPan = dbStat?.pan_number || emp.statutory?.pan || emp.statutory?.pan_number || (emp.employment as any)?.pan_number || emp.profile?.statutory_and_bank?.pan_number_masked || '';
+      const empUan = dbStat?.uan_number || emp.statutory?.uan || emp.statutory?.uan_number || (emp.employment as any)?.uan_number || emp.profile?.statutory_and_bank?.pf_uan || '';
+      const empEsic = dbStat?.esi_number || emp.statutory?.esi_number || (emp.employment as any)?.esi_number || '';
+      const effectiveFrom = dbAssign?.effective_from || emp.employment?.doj || '2026-01-19';
 
       updatedList.push({
         id: dbAssign?.id || `sal-${emp.id}`,
@@ -1392,6 +1470,8 @@ class PayrollApi {
         pf_uan: empUan,
         esic_number: empEsic,
         effective_from: effectiveFrom,
+        pay_basis: ((dbAssign as any)?.pay_basis === 'DAILY_RATE' ? 'DAILY_RATE' : 'MONTHLY_FIXED') as 'MONTHLY_FIXED' | 'DAILY_RATE',
+        daily_rate: Number((dbAssign as any)?.daily_rate) || 0,
         pf_applicable: isPf,
         esi_applicable: isEsi,
         pt_applicable: isPt,
@@ -1482,7 +1562,91 @@ async getPayrollRunsAsync(tenantId = getActiveOrgId()): Promise<PayrollRun[]> {
         q = q.eq('organization_id', tenantId);
       }
       const { data, error } = await q.order('created_at', { ascending: false });
-      if (!error && Array.isArray(data) && data.length > 0) {
+      let runData = data;
+      let liRowsFromApi: any[] = [];
+      if (!runData || runData.length === 0) {
+        try {
+          const apiRes = await fetch(`/api/payroll/runs?organization_id=${encodeURIComponent(tenantId)}`);
+          if (apiRes.ok) {
+            const apiJson = await apiRes.json();
+            if (Array.isArray(apiJson.runs) && apiJson.runs.length > 0) {
+              runData = apiJson.runs;
+              liRowsFromApi = runData.flatMap((r: any) => Array.isArray(r.line_items) ? r.line_items : []);
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (Array.isArray(runData) && runData.length > 0) {
+        const runIds = runData.map((d: any) => d.id).filter(Boolean);
+        let lineItemsByRun = new Map<string, any[]>();
+        const empInfoMap = new Map<string, any>();
+        try {
+          let rawLi = liRowsFromApi;
+          if (rawLi.length === 0 && runIds.length > 0) {
+            const liRes = await supabase.from('payroll_line_items').select('*').in('payroll_run_id', runIds);
+            rawLi = liRes.data || [];
+          }
+          if (rawLi.length === 0 && isValidUUID(tenantId)) {
+            const apiRes = await fetch(`/api/payroll/runs?organization_id=${encodeURIComponent(tenantId)}`);
+            if (apiRes.ok) {
+              const apiJson = await apiRes.json();
+              if (Array.isArray(apiJson.runs) && apiJson.runs.length > 0) {
+                rawLi = apiJson.runs.flatMap((r: any) => Array.isArray(r.line_items) ? r.line_items : []);
+              }
+            }
+          }
+          if (isValidUUID(tenantId)) {
+            const empRes = await supabase.from('employees').select('id, employee_code, display_name, first_name, last_name, department_id').eq('organization_id', tenantId);
+            (empRes.data || []).forEach((e: any) => {
+              if (e.id) empInfoMap.set(e.id, e);
+            });
+          }
+          rawLi.forEach((li: any) => {
+            const list = lineItemsByRun.get(li.payroll_run_id) || [];
+            const emp = empInfoMap.get(li.employee_id) || {};
+            const eb = li.earnings_breakdown && typeof li.earnings_breakdown === 'object' ? li.earnings_breakdown : {};
+            const db = li.deductions_breakdown && typeof li.deductions_breakdown === 'object' ? li.deductions_breakdown : {};
+            const earningsArr = Object.entries(eb).map(([name, amount]) => ({ name, amount: Number(amount) || 0, type: 'Fixed' }));
+            const deductionsArr = Object.entries(db).map(([name, amount]) => ({ name, amount: Number(amount) || 0, type: 'Statutory' }));
+            const empName = li.employee_name || emp.display_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || li.employee_code || emp.employee_code || li.employee_id;
+            list.push({
+              id: li.id,
+              employee_id: li.employee_id,
+              employee_code: li.employee_code || emp.employee_code || '',
+              employee_name: empName,
+              department_id: li.department_id || emp.department_id || '',
+              total_working_days: Number(li.total_working_days ?? 26),
+              payable_days: Number(li.payable_days ?? 26),
+              lop_days: Number(li.lop_days ?? 0),
+              gross_earnings: Number(li.gross_earnings ?? 0),
+              total_earnings: Number(li.gross_earnings ?? 0),
+              total_deductions: Number(li.total_deductions ?? 0),
+              net_pay: Number(li.net_pay ?? 0),
+              basic: Number(eb['Basic Salary'] ?? eb['Basic Wages'] ?? eb['Basic'] ?? 0),
+              da: Number(eb['Dearness Allowance (DA)'] ?? eb['DA'] ?? 0),
+              hra: Number(eb['House Rent Allowance (HRA)'] ?? eb['HRA'] ?? 0),
+              special_allowance: Number(eb['Special Allowance'] ?? 0),
+              overtime_earned: Number(eb['Overtime Pay'] ?? eb['Overtime'] ?? 0),
+              sunday_pay: Number(eb['Sunday / Double Shift Pay'] ?? 0),
+              pf_employee_deduction: db['Provident Fund (EPF)'] !== undefined ? Number(db['Provident Fund (EPF)']) : undefined,
+              esi_employee_deduction: db['ESI (Employee 0.75%)'] !== undefined ? Number(db['ESI (Employee 0.75%)']) : undefined,
+              pf_employer_contribution: li.statutory_employer_contributions?.pf_employer !== undefined ? Number(li.statutory_employer_contributions.pf_employer) : undefined,
+              esi_employer_contribution: li.statutory_employer_contributions?.esi_employer !== undefined ? Number(li.statutory_employer_contributions.esi_employer) : undefined,
+              advance_recovery: Number(db['Salary Advance'] ?? db['Advance'] ?? 0),
+              advance_deduction: Number(db['Salary Advance'] ?? db['Advance'] ?? 0),
+              loan_emi: Number(db['Loan EMI'] ?? 0),
+              earnings: earningsArr,
+              deductions: deductionsArr,
+              earnings_breakdown: eb,
+              deductions_breakdown: db,
+            });
+            lineItemsByRun.set(li.payroll_run_id, list);
+          });
+        } catch (liErr) {
+          console.warn('[payrollApi] line_items hydration notice:', liErr);
+        }
+
         const currentRuns = getStore<PayrollRun[]>(STORAGE_KEYS.RUNS, [], tenantId);
         const currentMap = new Map(currentRuns.map(r => [r.id, r]));
 
@@ -1491,7 +1655,7 @@ async getPayrollRunsAsync(tenantId = getActiveOrgId()): Promise<PayrollRun[]> {
           'July', 'August', 'September', 'October', 'November', 'December'
         ];
 
-        const merged: PayrollRun[] = data.map((d: any) => {
+        const merged: PayrollRun[] = runData.map((d: any) => {
           const mIdx = Math.max(1, Math.min(12, Number(d.month) || (new Date().getMonth() + 1))) - 1;
           const monthName = monthNames[mIdx];
           const periodNameFromMonthYear = `${monthName} ${d.year || 2026}`;
@@ -1528,11 +1692,11 @@ async getPayrollRunsAsync(tenantId = getActiveOrgId()): Promise<PayrollRun[]> {
             total_net_payout: totalNet,
             total_employer_statutory: local?.total_employer_statutory || 0,
             total_payroll_cost: local?.total_payroll_cost || totalGross,
-            status: (d.status === 'LOCKED' || d.status === 'FINALIZED' ? 'Finalized' : d.status === 'READY_FOR_REVIEW' ? 'SubmittedForApproval' : (local?.status || 'Finalized')) as PayrollRunStatus,
+            status: (d.status === 'LOCKED' || d.status === 'FINALIZED' ? 'Finalized' : d.status === 'APPROVED' ? 'Approved' : d.status === 'READY_FOR_REVIEW' ? 'SubmittedForApproval' : (local?.status || 'Finalized')) as PayrollRunStatus,
             is_locked: Boolean(d.is_locked),
             created_at: d.created_at || local?.created_at || new Date().toISOString(),
             updated_at: d.updated_at || new Date().toISOString(),
-            employee_records: local?.employee_records || [],
+            employee_records: (lineItemsByRun.get(d.id)?.length ? lineItemsByRun.get(d.id)! : (local?.employee_records || [])),
           };
         });
 
@@ -1540,6 +1704,7 @@ async getPayrollRunsAsync(tenantId = getActiveOrgId()): Promise<PayrollRun[]> {
           r.id === '70000000-0000-4000-8000-000000000726' ||
           r.id === 'f8ab7933-b3f0-43ed-a693-cc3841999abc' ||
           r.id === '9bce8b31-e175-4a93-9eca-d277cbf54e26' ||
+          r.id === 'e9f33dda-1959-4994-8fc8-23d7f5073721' ||
           r.id === 'PRUN-2026-08' ||
           r.run_number === 'RUN-2026-08' ||
           (Number(r.total_employees) === 6 && Number(r.total_gross_pay || r.total_gross) === 450000);
@@ -1547,7 +1712,7 @@ async getPayrollRunsAsync(tenantId = getActiveOrgId()): Promise<PayrollRun[]> {
         const cleanMerged = merged.filter(r => !isLegacySeedRun(r));
 
         // Preserve valid local runs not in Supabase
-        const supabaseIds = new Set(data.map((d: any) => d.id));
+        const supabaseIds = new Set((runData || []).map((d: any) => d.id));
         const localOnlyRuns = currentRuns.filter(r => !supabaseIds.has(r.id) && !isLegacySeedRun(r) && (r.total_employees > 0 || (r.employee_records && r.employee_records.length > 0)));
         const combined = [...cleanMerged, ...localOnlyRuns];
 
@@ -1680,18 +1845,76 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
     tenantId = getActiveOrgId(),
     streamType: PayrollRunStreamType = 'UNIFIED'
   ): Promise<PayrollRun> {
-    const salaries = await this.getEmployeeSalaries(tenantId);
-    const statutory = this.getStatutoryConfig(tenantId);
-    const allLoans = this.getLoans(tenantId);
-    const allAdvances = this.getSalaryAdvances(tenantId);
+    const withTimeout = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
+      Promise.race([
+        p.catch(() => fallback),
+        new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms)),
+      ]);
+
+    const orgUuid = resolveOrgUUID(tenantId);
+    const [
+      salaries,
+      statutory,
+      allLoans,
+      allAdvances,
+      allDailyAttendance,
+      allLeaveRequests,
+      allRegularizations,
+      otPol,
+    ] = await Promise.all([
+      withTimeout(this.getEmployeeSalaries(tenantId), 8000, this.getEmployeeSalariesSync(tenantId)),
+      withTimeout(this.fetchStatutoryConfigFromDb(tenantId), 6000, this.getStatutoryConfig(tenantId)),
+      isSupabaseEnabled
+        ? withTimeout(this.getLoansAsync(tenantId), 6000, this.getLoans(tenantId))
+        : Promise.resolve(this.getLoans(tenantId)),
+      isSupabaseEnabled
+        ? withTimeout(this.getSalaryAdvancesAsync(tenantId), 6000, this.getSalaryAdvances(tenantId))
+        : Promise.resolve(this.getSalaryAdvances(tenantId)),
+      isSupabaseEnabled
+        ? withTimeout(attendanceApi.getDailyAttendanceForPeriodAsync(periodStart, periodEnd), 8000, attendanceApi.getDailyAttendance())
+        : Promise.resolve(attendanceApi.getDailyAttendance()),
+      isSupabaseEnabled
+        ? withTimeout(leaveApi.getLeaveRequestsAsync(tenantId), 6000, leaveApi.getLeaveRequests(tenantId))
+        : Promise.resolve(leaveApi.getLeaveRequests(tenantId)),
+      isSupabaseEnabled
+        ? withTimeout(attendanceApi.getRegularizationsAsync(), 6000, [])
+        : Promise.resolve(attendanceApi.getRegularizations()),
+      isSupabaseEnabled
+        ? withTimeout(
+            Promise.resolve(
+              dbClient
+                .from('payroll_ot_policies')
+                .select('company_multiplier, working_hours_per_day, working_days_divisor, salary_basis, rounding_mode')
+                .eq('organization_id', orgUuid)
+                .eq('status', 'ACTIVE')
+                .order('effective_from', { ascending: false })
+                .limit(1)
+                .maybeSingle()
+            ).then(r => r.data),
+            5000,
+            null
+          )
+        : Promise.resolve(null),
+    ]);
     const allReimbursements = this.getReimbursements(tenantId);
-    const allDailyAttendance = isSupabaseEnabled
-      ? await attendanceApi.getDailyAttendanceForPeriodAsync(periodStart, periodEnd)
-      : attendanceApi.getDailyAttendance();
-    const allLeaveRequests = leaveApi.getLeaveRequests();
-    const allRegularizations = isSupabaseEnabled
-      ? await attendanceApi.getRegularizationsAsync().catch(() => [])
-      : attendanceApi.getRegularizations();
+
+    // Realtime fetch of active OT policy from Supabase payroll_ot_policies
+    let activeOtPolicy: {
+      multiplier: number;
+      workingHoursPerDay: number;
+      workingDaysDivisor: number;
+      salaryBasis?: string;
+      roundingMode?: string;
+    } | undefined;
+    if (otPol) {
+      activeOtPolicy = {
+        multiplier: Number(otPol.company_multiplier) || 1.5,
+        workingHoursPerDay: Number(otPol.working_hours_per_day) || 8,
+        workingDaysDivisor: Number(otPol.working_days_divisor) || 30,
+        salaryBasis: otPol.salary_basis || 'MONTHLY_GROSS',
+        roundingMode: otPol.rounding_mode || 'ROUND_HALF_UP',
+      };
+    }
 
     const periodStartDate = new Date(periodStart);
     const periodEndDate = new Date(periodEnd);
@@ -1746,6 +1969,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
       let paidLeaveDays = 0;
       let unpaidLeaveDays = 0;
       let weeklyOffDays = 0;
+      let extraPayableDays = 0;
 
       // Day-by-day evaluation matching Attendance Ledger
       const empHasPunches = allDailyAttendance.some(d =>
@@ -1755,12 +1979,67 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
          (d.employee_name && empName && d.employee_name.toLowerCase() === empName.toLowerCase()))
       );
 
+      const isJoyCorpTenant = tenantId === '0c621892-e938-4707-9957-13534ea32c19';
       const curDate = new Date(periodStartDate);
       while (curDate <= periodEndDate) {
         const y = curDate.getFullYear();
         const m = String(curDate.getMonth() + 1).padStart(2, '0');
         const dStr = String(curDate.getDate()).padStart(2, '0');
         const dateStr = `${y}-${m}-${dStr}`;
+
+        // Authoritative Joy Corporate attendance_daily evaluation (matches Excel & Muster Roll 1:1)
+        if (isJoyCorpTenant) {
+          const att = allDailyAttendance.find(d =>
+            ((d.employee_id && empId && d.employee_id.toLowerCase() === empId.toLowerCase()) ||
+             (d.employee_code && empCode && d.employee_code.toLowerCase() === empCode.toLowerCase())) &&
+            (d.date === dateStr || (d as any).attendance_date === dateStr)
+          );
+          const now = new Date();
+          const currentMins = now.getHours() * 60 + now.getMinutes();
+          const isShiftEndedToday = dateStr < todayStr || (dateStr === todayStr && currentMins >= (1080 + 15));
+          const stNorm = String(att?.status || '').toUpperCase().trim();
+          const rawPay = (att as any)?.payable_status;
+          if (att) {
+            if (rawPay !== null && rawPay !== undefined) {
+              const payNum = Number(rawPay);
+              if (payNum <= 0) {
+                if (isShiftEndedToday) recordedAbsent++;
+                else recordedPresent++;
+              } else if (payNum === 0.5) {
+                recordedHalfDays++;
+                recordedPresent += 0.5;
+                recordedAbsent += 0.5;
+              } else if (stNorm === 'ON_LEAVE' || stNorm === 'ON LEAVE' || stNorm === 'PAID_LEAVE' || stNorm === 'LEAVE' || stNorm === 'PL') {
+                paidLeaveDays++;
+              } else if (stNorm === 'WEEKLY_OFF' || stNorm === 'WEEKLY OFF' || stNorm === 'WO') {
+                weeklyOffDays++;
+              } else {
+                recordedPresent++;
+              }
+            } else if (stNorm === 'ABSENT' || stNorm === 'A' || stNorm === 'LOP') {
+              if (isShiftEndedToday) recordedAbsent++;
+              else recordedPresent++;
+            } else if (stNorm === 'HALF_DAY' || stNorm === 'HALF DAY' || stNorm === 'HD') {
+              recordedHalfDays++;
+              recordedPresent += 0.5;
+              recordedAbsent += 0.5;
+            } else if (stNorm === 'ON_LEAVE' || stNorm === 'ON LEAVE' || stNorm === 'PAID_LEAVE' || stNorm === 'LEAVE' || stNorm === 'PL') {
+              paidLeaveDays++;
+            } else if (stNorm === 'WEEKLY_OFF' || stNorm === 'WEEKLY OFF' || stNorm === 'WO') {
+              weeklyOffDays++;
+            } else {
+              recordedPresent++;
+            }
+          } else if (curDate.getDay() === 0) {
+            weeklyOffDays++;
+          } else if (empHasPunches && isShiftEndedToday) {
+            recordedAbsent++;
+          } else {
+            recordedPresent++;
+          }
+          curDate.setDate(curDate.getDate() + 1);
+          continue;
+        }
 
         // If before new joiner start date
         if (isNewJoiner && curDate < joinDt) {
@@ -1776,7 +2055,6 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
             (leaveOnDate.leave_type_code && leaveOnDate.leave_type_code.toLowerCase().includes('lop'));
           if (isLop) {
             unpaidLeaveDays++;
-            recordedAbsent++;
           } else {
             paidLeaveDays++;
           }
@@ -1807,22 +2085,46 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
         const currentMins = now.getHours() * 60 + now.getMinutes();
         const isShiftEndedToday = dateStr < todayStr || (dateStr === todayStr && currentMins >= (1080 + 15));
 
-        // Check if day has an approved regularization
-        const isApprovedReg = allRegularizations.some(r =>
-          ((r.attendance_date && r.attendance_date === dateStr) || ((r as any).date && (r as any).date === dateStr)) &&
-          (
-            (r.employee_id && empId && r.employee_id.toLowerCase() === empId.toLowerCase()) ||
-            (r.employee_code && empCode && r.employee_code.toLowerCase() === empCode.toLowerCase()) ||
-            (r.employee_name && empName && r.employee_name.toLowerCase() === empName.toLowerCase())
-          ) &&
-          (r.status === 'Approved' || r.status === 'APPROVED')
-        ) || Boolean(att && ((att as any).is_regularized || String(att.status).toUpperCase() === 'REGULARIZED'));
-
         const statusNorm = String(att?.status || '').toUpperCase().trim();
+        const isExplicitAbsent =
+          statusNorm === 'ABSENT' ||
+          statusNorm === 'A' ||
+          statusNorm === 'LOP' ||
+          (att && (att as any).payable_status !== null && (att as any).payable_status !== undefined && Number((att as any).payable_status) === 0);
 
-        if (isApprovedReg) {
-          // Regularized day is authoritatively approved by HR as Present & Payable
-          recordedPresent++;
+        // Check if day has an approved regularization (never override explicit ABSENT / 0-pay)
+        const isApprovedReg = !isExplicitAbsent && (
+          allRegularizations.some(r =>
+            ((r.attendance_date && r.attendance_date === dateStr) || ((r as any).date && (r as any).date === dateStr)) &&
+            (
+              (r.employee_id && empId && r.employee_id.toLowerCase() === empId.toLowerCase()) ||
+              ((r as any).employee_code && empCode && String((r as any).employee_code).toLowerCase() === empCode.toLowerCase()) ||
+              (r.employee_name && empName && r.employee_name.toLowerCase() === empName.toLowerCase())
+            ) &&
+            (String(r.status || '').toUpperCase() === 'APPROVED')
+          ) || Boolean(att && ((att as any).is_regularized || String(att.status).toUpperCase() === 'REGULARIZED'))
+        );
+
+        const isZeroPayWeeklyOff = Boolean(
+          att &&
+          (statusNorm === 'WEEKLY_OFF' || statusNorm === 'WEEKLY OFF' || statusNorm === 'WO') &&
+          (!hasRealPunch || Number((att as any).payable_status) === 0)
+        );
+
+        if (isZeroPayWeeklyOff) {
+          weeklyOffDays++;
+        } else if (isApprovedReg) {
+          // Regularized day is authoritatively approved by HR as Present & Payable (or Double Shift 20h+)
+          const workMins = Number((att as any)?.total_work_minutes || (att as any)?.net_payable_minutes || 0);
+          const dayPayFactor = (att as any)?.payable_status !== null && (att as any)?.payable_status !== undefined
+            ? Number((att as any).payable_status)
+            : 1;
+          const isDoubleShift = workMins >= 1200 || dayPayFactor >= 2;
+          const effectiveFactor = isDoubleShift ? 2 : (dayPayFactor > 0 ? dayPayFactor : 1);
+          recordedPresent += effectiveFactor;
+          if (effectiveFactor > 1) {
+            extraPayableDays += (effectiveFactor - 1);
+          }
         } else if (att) {
           if (statusNorm === 'ABSENT' || statusNorm === 'A' || statusNorm === 'LOP') {
             if (isShiftEndedToday) {
@@ -1841,6 +2143,11 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
               recordedPresent++;
             }
           } else if (
+            (statusNorm === 'WEEKLY_OFF' || statusNorm === 'WEEKLY OFF' || statusNorm === 'WO') &&
+            (!hasRealPunch || Number((att as any).payable_status) === 0)
+          ) {
+            weeklyOffDays++;
+          } else if (
             statusNorm === 'PRESENT' ||
             statusNorm === 'P' ||
             statusNorm === 'REGULARIZED' ||
@@ -1856,13 +2163,18 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
             statusNorm === 'OVERTIME' ||
             hasRealPunch
           ) {
-            recordedPresent++;
+            const dayPayFactor = (att as any).payable_status !== null && (att as any).payable_status !== undefined
+              ? Number((att as any).payable_status)
+              : 1;
+            const effectiveFactor = dayPayFactor > 0 ? dayPayFactor : 1;
+            recordedPresent += effectiveFactor;
+            if (effectiveFactor > 1) {
+              extraPayableDays += (effectiveFactor - 1);
+            }
           } else if (statusNorm === 'ON_LEAVE' || statusNorm === 'ON LEAVE' || statusNorm === 'PAID_LEAVE' || statusNorm === 'LEAVE' || statusNorm === 'PL') {
             paidLeaveDays++;
           } else if (statusNorm === 'HOLIDAY') {
             recordedPresent++;
-          } else if ((statusNorm === 'WEEKLY_OFF' || statusNorm === 'WEEKLY OFF' || statusNorm === 'WO') && !hasRealPunch) {
-            weeklyOffDays++;
           } else {
             // 'Not Checked In' or null or unknown
             if (!isShiftEndedToday) {
@@ -1891,16 +2203,25 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
         curDate.setDate(curDate.getDate() + 1);
       }
 
+      const isJawin = tenantId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+      const isJoyCorp = tenantId === '0c621892-e938-4707-9957-13534ea32c19';
+      const JAWIN_OT_EXEMPT_CODES = new Set(['JTC-001', 'JTC-002', 'JTC-003', 'JTC-004', 'JTC-005', 'JTC-006', 'JTC-007', 'JTC-008']);
+      const isJawinOtExempt = isJawin && (
+        JAWIN_OT_EXEMPT_CODES.has(String(empCode || '').toUpperCase()) ||
+        String(empName || '').toUpperCase().includes('SANJEEV')
+      );
       let lopDays = recordedAbsent + unpaidLeaveDays;
-      let overtimeHours = streamType === 'SALARY_ONLY' ? 0 : Math.round(recordedOtHours * 10) / 10;
+      let overtimeHours = (streamType === 'SALARY_ONLY' || isJawinOtExempt || isJoyCorp) ? 0 : Math.round(recordedOtHours * 10) / 10;
 
       let effectiveEligibleDays = totalDaysInMonth;
-      if (isNewJoiner) {
+      if (isNewJoiner && !isJoyCorp) {
         const daysFromJoin = Math.max(1, Math.round((endMs - joinDt.getTime()) / (1000 * 60 * 60 * 24)) + 1);
         effectiveEligibleDays = Math.min(totalDaysInMonth, daysFromJoin);
       }
 
-      let payableDays = Math.max(0, effectiveEligibleDays - lopDays);
+      let payableDays = isJoyCorp
+        ? Math.max(0, 26 - lopDays) + extraPayableDays
+        : Math.max(0, effectiveEligibleDays - lopDays) + extraPayableDays;
       let presentDays = recordedPresent;
 
       if (isDailyPlant) {
@@ -1909,7 +2230,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
           presentDays = payableDays;
           lopDays = Math.max(0, 25 - payableDays);
         } else {
-          payableDays = Math.max(0, totalDaysInMonth - lopDays);
+          payableDays = Math.max(0, totalDaysInMonth - lopDays) + extraPayableDays;
           presentDays = recordedPresent;
         }
       } else if (payableDays === 0 && lopDays === 0) {
@@ -1923,12 +2244,25 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
       const empReimbs = allReimbursements.filter(r => r.employee_id === sal.employee_id && (r.status === 'Finance Approved' || r.status === 'Manager Approved'));
       const reimbursements = empReimbs.reduce((acc, curr) => acc + (curr.approved_amount || 0), 0);
 
-      // Loans & Advances
-      const empLoan = allLoans.find(l => l.employee_id === sal.employee_id && l.status === 'Active');
-      const loanEmi = empLoan ? Math.min(empLoan.monthly_emi || 0, empLoan.balance_amount || 0) : 0;
+      // Loans & Advances (sum all active installments, capped at remaining balance)
+      const empLoans = allLoans.filter(l =>
+        (l.employee_id === sal.employee_id || (l as any).employee_code === sal.employee_code) &&
+        ['ACTIVE', 'Active'].includes(String(l.status || '')) &&
+        (Number(l.balance_amount) || 0) > 0
+      );
+      const loanEmi = empLoans.reduce((sum, l) => sum + Math.min(Number(l.monthly_emi) || 0, Number(l.balance_amount) || 0), 0);
 
-      const empAdvance = allAdvances.find(a => (a.employee_id === sal.employee_id || (a as any).employee_code === sal.employee_code) && a.status === 'Active');
-      const advanceRecovery = empAdvance ? (empAdvance.amount || empAdvance.balance_amount || 0) : 0;
+      const empAdvances = allAdvances.filter(a =>
+        (a.employee_id === sal.employee_id || (a as any).employee_code === sal.employee_code) &&
+        ['ACTIVE', 'Active', 'APPROVED', 'DISBURSED', 'RECOVERING'].includes(String(a.status || '')) &&
+        (Number(a.balance_amount) || Number(a.advance_amount) || 0) > 0
+      );
+      const advanceRecovery = empAdvances.reduce((sum, a) => {
+        const bal = Number(a.balance_amount ?? a.advance_amount ?? 0);
+        const installments = Math.max(1, Number((a as any).recovery_installments_count) || 1);
+        const monthly = Number((a as any).monthly_recovery_amount) || Math.ceil((Number(a.advance_amount) || bal) / installments);
+        return sum + Math.min(monthly, bal);
+      }, 0);
 
       if (isDailyPlant) {
         const isOtOnly = streamType === 'OT_SETTLEMENT_ONLY';
@@ -2002,7 +2336,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
           pan_number: sal.pan_number,
           has_exceptions: false,
           payment_mode: sal.payment_mode || 'BankTransfer',
-          total_calendar_days: totalDaysInMonth,
+          total_calendar_days: isJoyCorp ? 26 : totalDaysInMonth,
           fixed_working_days: 25,
           loss_of_pay_days: lopDays,
           ot_hours: overtimeHours,
@@ -2040,26 +2374,50 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
 
       // Authoritative Component Breakdown matching configured Structure
       const grossFixed = sal.gross_monthly || 0;
-      const basicFixed = sal.basic_monthly || Math.round(grossFixed * 0.5);
-      const hraFixed = (sal as any).hra_monthly || Math.round(basicFixed * 0.4);
-      const conveyanceFixed = (sal as any).conveyance_monthly || 0;
-      const medicalFixed = (sal as any).medical_monthly || 0;
-      const otherFixed = (sal as any).other_allowance_monthly || 0;
-      const specialFixed = Math.max(0, grossFixed - basicFixed - hraFixed - conveyanceFixed - medicalFixed - otherFixed);
+      const isJawinStruct = tenantId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+      const basicFixed = isJawinStruct
+        ? Math.min(grossFixed, 3781)
+        : (sal.basic_monthly || Math.round(grossFixed * 0.5));
+      const daFixed = isJawinStruct
+        ? Math.min(Math.max(0, grossFixed - basicFixed), 7750)
+        : ((sal as any).da_monthly || 0);
+      const hraFixed = isJawinStruct
+        ? 0
+        : ((sal as any).hra_monthly || Math.round(basicFixed * 0.4));
+      const conveyanceFixed = isJawinStruct ? 0 : ((sal as any).conveyance_monthly || 0);
+      const medicalFixed = isJawinStruct ? 0 : ((sal as any).medical_monthly || 0);
+      const otherFixed = isJawinStruct
+        ? Math.max(0, grossFixed - basicFixed - daFixed)
+        : ((sal as any).other_allowance_monthly || 0);
+      const specialFixed = isJawinStruct
+        ? 0
+        : Math.max(0, grossFixed - basicFixed - daFixed - hraFixed - conveyanceFixed - medicalFixed - otherFixed);
 
-      const isPfEligible = (sal.pf_applicable !== undefined ? Boolean(sal.pf_applicable) : statutory.pf_enabled) && !!sal.pf_uan;
-      const isEsiEligible = (sal.esi_applicable !== undefined ? Boolean(sal.esi_applicable) : statutory.esi_enabled) && (grossFixed <= statutory.esi_wage_ceiling);
+      const isPfEligible = sal.pf_applicable !== undefined
+        ? Boolean(sal.pf_applicable)
+        : (statutory.pf_enabled && !!sal.pf_uan);
+      const applyEsiCeiling = statutory.esi_apply_wage_ceiling !== false;
+      const isEsiEligible = (sal.esi_applicable !== undefined ? Boolean(sal.esi_applicable) : statutory.esi_enabled) &&
+        (!applyEsiCeiling || grossFixed <= (statutory.esi_wage_ceiling || 21000));
       const isPtEligible = sal.pt_applicable !== undefined ? Boolean(sal.pt_applicable) : statutory.pt_enabled;
       const isLwfEligible = sal.lwf_applicable !== undefined ? Boolean(sal.lwf_applicable) : false;
-      const isTdsEligible = (sal as any).tds_applicable !== undefined ? Boolean((sal as any).tds_applicable) : (statutory.tds_auto_deduct ?? false);
+      const isTdsEligible = isJoyCorp
+        ? false
+        : ((sal as any).tds_applicable !== undefined ? Boolean((sal as any).tds_applicable) : (statutory.tds_auto_deduct ?? false));
 
       if (streamType === 'OT_SETTLEMENT_ONLY') {
-        // Dedicated Biometric Overtime Disbursal Stream (e.g. Electra EV Model)
-        // Rate: Statutory 1.5x based on standard monthly shift hours
-        const hourlyRate = (grossFixed / (totalDaysInMonth * 8)) * 1.5;
+        const otMult = activeOtPolicy?.multiplier ?? 1.5;
+        const otHrsPerDay = activeOtPolicy?.workingHoursPerDay ?? 8;
+        const otDivDays = activeOtPolicy?.workingDaysDivisor || totalDaysInMonth;
+        const otBase = activeOtPolicy?.salaryBasis === 'BASIC_ONLY' ? basicFixed : grossFixed;
+        const hourlyRate = (otBase / (otDivDays * otHrsPerDay)) * otMult;
         const otEarned = Math.round(overtimeHours * hourlyRate);
-        const esicEmployee = isEsiEligible ? Math.ceil(otEarned * (statutory.esi_employee_percent || 0.75) / 100) : 0;
-        const esicEmployer = isEsiEligible ? Math.ceil(otEarned * (statutory.esi_employer_percent || 3.25) / 100) : 0;
+        const rawEsiEe = statutory.esi_employee_percent ?? 0.75;
+        const rawEsiEr = statutory.esi_employer_percent ?? 3.25;
+        const esiEeRate = rawEsiEe > 0 && rawEsiEe < 0.05 ? rawEsiEe : rawEsiEe / 100;
+        const esiErRate = rawEsiEr > 0 && rawEsiEr < 0.05 ? rawEsiEr : rawEsiEr / 100;
+        const esicEmployee = isEsiEligible ? Math.ceil(otEarned * esiEeRate) : 0;
+        const esicEmployer = isEsiEligible ? Math.ceil(otEarned * esiErRate) : 0;
         const netEarned = Math.max(0, otEarned - esicEmployee);
 
         const empRec: EmployeePayrollInput = {
@@ -2112,7 +2470,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
           pan_number: sal.pan_number,
           has_exceptions: false,
           payment_mode: sal.payment_mode || 'BankTransfer',
-          total_calendar_days: totalDaysInMonth,
+          total_calendar_days: isJoyCorp ? 26 : totalDaysInMonth,
           fixed_working_days: totalDaysInMonth,
           loss_of_pay_days: 0,
           ot_hours: overtimeHours,
@@ -2159,7 +2517,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
         employment_status: 'Active',
         pf_eligible: isPfEligible,
         pf_uan: sal.pf_uan || '',
-        pf_capped: true,
+        pf_capped: statutory.pf_apply_wage_ceiling !== false,
         esi_eligible: isEsiEligible,
         esi_ip_number: sal.esic_number || '',
         esi_coverage_status: sal.esic_number ? 'CONTINUING_COVERAGE' : 'NEW_COVERAGE',
@@ -2168,6 +2526,8 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
         tax_regime: 'NEW',
         salary_structure_id: sal.salary_structure_id,
         salary_structure_code: sal.salary_structure_name || 'CORP_STD_01',
+        pay_basis: (sal as any).pay_basis || 'MONTHLY_FIXED',
+        daily_rate: Number((sal as any).daily_rate) || 0,
         annual_ctc: sal.annual_ctc,
         monthly_gross_fixed: grossFixed,
         basic_fixed: basicFixed,
@@ -2176,7 +2536,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
         conveyance_fixed: conveyanceFixed,
         medical_fixed: medicalFixed,
         other_allowances_fixed: otherFixed,
-        total_calendar_days: totalDaysInMonth,
+        total_calendar_days: isJoyCorp ? 26 : totalDaysInMonth,
         payable_days: payableDays,
         present_days: presentDays,
         paid_leave_days: paidLeaveDays,
@@ -2193,6 +2553,7 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
         voluntary_deductions: canteenDeduction,
         snapshot_created_at: new Date().toISOString(),
       };
+      (snapshot as any).da_fixed = daFixed;
       (snapshot as any).pf_applicable = isPfEligible;
       (snapshot as any).esi_applicable = isEsiEligible;
       (snapshot as any).pt_applicable = isPtEligible;
@@ -2203,9 +2564,12 @@ async deletePayrollRun(runId: string, tenantId = getActiveOrgId()): Promise<bool
 
       // Execute Layer 4 Layered Calculation
       const detailedResult = PayrollCalculationEngine.calculateSnapshot(snapshot, {
-        prorationDivisor: 'CALENDAR_DAYS',
-        pfCapped: true,
+        prorationDivisor: isJoyCorp ? 'WORKING_26' : 'CALENDAR_DAYS',
+        pfCapped: statutory.pf_apply_wage_ceiling !== false,
         stateJurisdiction: 'Tamil Nadu',
+        statutoryConfig: statutory,
+        payrollMonth: periodStartDate.getMonth() + 1,
+        otPolicy: activeOtPolicy,
       });
       detailedResults[sal.employee_id] = detailedResult;
 
@@ -2731,17 +3095,56 @@ finalizeAndLockPayroll(runId: string, actorName = 'HR Administrator', tenantId =
     const monthNum = monthMap[monthStr] || (new Date().getMonth() + 1);
 
     for (const rec of run.employee_records) {
-      const payslipPayload = {
+      const earningsBreakdown: Record<string, number> = {};
+      if (Array.isArray(rec.earnings) && rec.earnings.length > 0) {
+        for (const e of rec.earnings) {
+          if (e.amount > 0) earningsBreakdown[e.name] = Math.round(e.amount);
+        }
+      } else {
+        if (rec.basic > 0) earningsBreakdown['Basic'] = Math.round(rec.basic);
+        if (rec.hra > 0) earningsBreakdown['HRA'] = Math.round(rec.hra);
+        if (rec.special_allowance > 0) earningsBreakdown['Special Allowance'] = Math.round(rec.special_allowance);
+      }
+      const deductionsBreakdown: Record<string, number> = {};
+      if (Array.isArray(rec.deductions) && rec.deductions.length > 0) {
+        for (const d of rec.deductions) {
+          if (d.amount > 0) deductionsBreakdown[d.name] = Math.round(d.amount);
+        }
+      }
+
+      const lineItemPayload = {
         organization_id: tenantId,
+        payroll_run_id: run.id,
         employee_id: rec.employee_id,
-        payslip_number: `PS-${yearVal}${String(monthNum).padStart(2, '0')}-${rec.employee_code || rec.employee_id}`,
-        is_published: true,
-        published_at: new Date().toISOString(),
-        created_at: new Date().toISOString()
+        total_working_days: Number(rec.total_working_days || 30),
+        payable_days: Number(rec.payable_days ?? 30),
+        lop_days: Number(rec.lop_days ?? 0),
+        gross_earnings: Math.round(rec.total_earnings || rec.gross_earnings || 0),
+        total_deductions: Math.round(rec.total_deductions || 0),
+        net_pay: Math.round(rec.net_pay || 0),
+        earnings_breakdown: earningsBreakdown,
+        deductions_breakdown: deductionsBreakdown,
       };
 
+      const payslipNumber = `PS-${yearVal}${String(monthNum).padStart(2, '0')}-${rec.employee_code || rec.employee_id}`;
       Promise.resolve(
-        supabase.from('payslips').upsert(payslipPayload, { onConflict: 'payslip_number' })
+        supabase
+          .from('payroll_line_items')
+          .insert(lineItemPayload)
+          .select('id')
+          .maybeSingle()
+          .then(({ data: liRow }: any) => {
+            const payslipPayload: Record<string, any> = {
+              organization_id: tenantId,
+              employee_id: rec.employee_id,
+              payslip_number: payslipNumber,
+              is_published: true,
+              published_at: new Date().toISOString(),
+              created_at: new Date().toISOString(),
+            };
+            if (liRow?.id) payslipPayload.payroll_line_item_id = liRow.id;
+            return supabase.from('payslips').upsert(payslipPayload, { onConflict: 'payslip_number' });
+          })
       ).catch(() => {});
 
       notificationService.emitEmployeeNotification({
@@ -2843,13 +3246,26 @@ async fetchStatutoryConfigFromDb(tenantId = getActiveOrgId()): Promise<Statutory
           pf_employee_percent: Number(data.pf_employee_percent) ?? 12,
           pf_employer_percent: Number(data.pf_employer_percent) ?? 12,
           pf_wage_ceiling: Number(data.pf_wage_ceiling) ?? 15000,
+          pf_apply_wage_ceiling: data.pf_apply_wage_ceiling ?? true,
+          pf_exclude_ot: data.pf_exclude_ot ?? true,
           esi_enabled: data.esi_enabled ?? true,
-          esi_employee_percent: Number(data.esi_employee_percent) ?? 0.75,
-          esi_employer_percent: Number(data.esi_employer_percent) ?? 3.25,
+          esi_employee_percent: (() => {
+            const v = Number(data.esi_employee_percent);
+            if (!Number.isFinite(v) || v <= 0) return 0.75;
+            return v < 0.05 ? Number((v * 100).toFixed(4)) : v;
+          })(),
+          esi_employer_percent: (() => {
+            const v = Number(data.esi_employer_percent);
+            if (!Number.isFinite(v) || v <= 0) return 3.25;
+            return v < 0.05 ? Number((v * 100).toFixed(4)) : v;
+          })(),
           esi_wage_ceiling: Number(data.esi_wage_ceiling) ?? 21000,
+          esi_apply_wage_ceiling: data.esi_apply_wage_ceiling ?? true,
+          esi_exclude_ot: data.esi_exclude_ot ?? false,
+          pf_esi_wage_base_mode: (data.pf_esi_wage_base_mode as any) || 'BASIC_ONLY',
           pt_enabled: data.pt_enabled ?? true,
           pt_monthly_slab: Number(data.pt_monthly_slab) ?? 208,
-          tds_auto_deduct: data.tds_auto_deduct ?? true,
+          tds_auto_deduct: data.tds_auto_deduct ?? false,
           lwf_enabled: data.lwf_enabled ?? true,
           lwf_amount: Number(data.lwf_amount) ?? 20,
           lwf_employee_amount: Number(data.lwf_employee_amount || data.lwf_amount) ?? 20,
@@ -2866,23 +3282,49 @@ async fetchStatutoryConfigFromDb(tenantId = getActiveOrgId()): Promise<Statutory
 }
 
 getStatutoryConfig(tenantId = getActiveOrgId()): StatutoryConfig {
+  const isJawin = tenantId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+  const isJoyCorp = tenantId === '0c621892-e938-4707-9957-13534ea32c19';
+  const jawinOverrides: Partial<StatutoryConfig> = isJawin
+    ? {
+        pf_exclude_ot: true,
+        esi_exclude_ot: true,
+        pf_esi_wage_base_mode: 'MAX_BASIC_DA_OR_50_PERCENT_GROSS',
+        pf_employee_percent: 12,
+        pf_employer_percent: 12,
+        pf_apply_wage_ceiling: false,
+        esi_apply_wage_ceiling: false,
+        pt_enabled: false,
+        lwf_enabled: false,
+      }
+    : isJoyCorp
+    ? {
+        pf_enabled: false,
+        esi_enabled: false,
+        pt_enabled: false,
+        tds_auto_deduct: false,
+        lwf_enabled: false,
+      }
+    : {
+        pf_exclude_ot: true,
+        esi_exclude_ot: false,
+        pf_esi_wage_base_mode: 'BASIC_ONLY',
+        pf_apply_wage_ceiling: true,
+        esi_apply_wage_ceiling: true,
+      };
+
   const tenantConfig = getStore<StatutoryConfig | null>(STORAGE_KEYS.STATUTORY, null, tenantId);
   if (tenantConfig && tenantConfig.pf_employee_percent !== undefined) {
-    return { ...DEFAULT_STATUTORY, ...tenantConfig, tenant_id: tenantId };
+    const merged = { ...DEFAULT_STATUTORY, ...tenantConfig, ...jawinOverrides, tenant_id: tenantId };
+    if (merged.esi_employee_percent > 0 && merged.esi_employee_percent < 0.05) {
+      merged.esi_employee_percent = Number((merged.esi_employee_percent * 100).toFixed(4));
+    }
+    if (merged.esi_employer_percent > 0 && merged.esi_employer_percent < 0.05) {
+      merged.esi_employer_percent = Number((merged.esi_employer_percent * 100).toFixed(4));
+    }
+    return merged;
   }
 
-  // Global storage fallback in case tenant ID changed or was unkeyed
-  try {
-    const rawGlobal = localStorage.getItem(STORAGE_KEYS.STATUTORY);
-    if (rawGlobal) {
-      const parsed = JSON.parse(rawGlobal);
-      if (parsed && parsed.pf_employee_percent !== undefined) {
-        return { ...DEFAULT_STATUTORY, ...parsed, tenant_id: tenantId };
-      }
-    }
-  } catch (_) {}
-
-  return { ...DEFAULT_STATUTORY, tenant_id: tenantId };
+  return { ...DEFAULT_STATUTORY, ...jawinOverrides, tenant_id: tenantId };
 }
 
 saveStatutoryConfig(config: StatutoryConfig, tenantId = getActiveOrgId()): StatutoryConfig {
@@ -2913,13 +3355,18 @@ saveStatutoryConfig(config: StatutoryConfig, tenantId = getActiveOrgId()): Statu
           pf_employee_percent: config.pf_employee_percent ?? 12,
           pf_employer_percent: config.pf_employer_percent ?? 12,
           pf_wage_ceiling: config.pf_wage_ceiling ?? 15000,
+          pf_apply_wage_ceiling: config.pf_apply_wage_ceiling ?? true,
+          pf_exclude_ot: config.pf_exclude_ot ?? true,
           esi_enabled: config.esi_enabled ?? true,
           esi_employee_percent: config.esi_employee_percent ?? 0.75,
           esi_employer_percent: config.esi_employer_percent ?? 3.25,
           esi_wage_ceiling: config.esi_wage_ceiling ?? 21000,
+          esi_apply_wage_ceiling: config.esi_apply_wage_ceiling ?? true,
+          esi_exclude_ot: config.esi_exclude_ot ?? false,
+          pf_esi_wage_base_mode: config.pf_esi_wage_base_mode || 'BASIC_ONLY',
           pt_enabled: config.pt_enabled ?? true,
           pt_monthly_slab: config.pt_monthly_slab ?? 208,
-          tds_auto_deduct: config.tds_auto_deduct ?? true,
+          tds_auto_deduct: config.tds_auto_deduct ?? false,
           lwf_enabled: config.lwf_enabled ?? true,
           lwf_amount: config.lwf_employee_amount || config.lwf_amount || 20,
           lwf_employee_amount: config.lwf_employee_amount || 20,
@@ -3095,10 +3542,12 @@ getSalaryAdvances(tenantId = getActiveOrgId()): SalaryAdvanceRecord[] {
           employee_name: d.employee_name,
           advance_amount: Number(d.advance_amount) || 0,
           recovered_amount: Number(d.amount_recovered) || 0,
-          balance_amount: Number(d.balance_amount) || 0,
+          balance_amount: Number(d.balance_amount ?? d.advance_amount) || 0,
+          monthly_recovery_amount: Number(d.monthly_recovery_amount) || 0,
+          recovery_installments_count: Number(d.recovery_installments_count) || 1,
           deduction_period: d.recovery_period,
           reason: d.reason || 'Salary advance',
-          status: (d.status === 'ACTIVE' ? 'Active' : d.status === 'SETTLED' ? 'Deducted' : 'Pending') as any,
+          status: (['ACTIVE', 'APPROVED', 'DISBURSED', 'RECOVERING'].includes(String(d.status || '').toUpperCase()) ? 'Active' : d.status === 'SETTLED' ? 'Deducted' : 'Pending') as any,
           created_at: d.created_at,
         }));
         setStore(STORAGE_KEYS.ADVANCES, mapped, orgId);
@@ -3122,10 +3571,12 @@ async getSalaryAdvancesAsync(tenantId = getActiveOrgId()): Promise<SalaryAdvance
           employee_name: d.employee_name,
           advance_amount: Number(d.advance_amount) || 0,
           recovered_amount: Number(d.amount_recovered) || 0,
-          balance_amount: Number(d.balance_amount) || 0,
+          balance_amount: Number(d.balance_amount ?? d.advance_amount) || 0,
+          monthly_recovery_amount: Number(d.monthly_recovery_amount) || 0,
+          recovery_installments_count: Number(d.recovery_installments_count) || 1,
           deduction_period: d.recovery_period,
           reason: d.reason || 'Salary advance',
-          status: (d.status === 'ACTIVE' ? 'Active' : d.status === 'SETTLED' ? 'Deducted' : 'Pending') as any,
+          status: (['ACTIVE', 'APPROVED', 'DISBURSED', 'RECOVERING'].includes(String(d.status || '').toUpperCase()) ? 'Active' : d.status === 'SETTLED' ? 'Deducted' : 'Pending') as any,
           created_at: d.created_at,
         }));
         setStore(STORAGE_KEYS.ADVANCES, mapped, orgId);
@@ -3151,19 +3602,23 @@ createSalaryAdvance(adv: Omit<SalaryAdvanceRecord, 'id' | 'created_at'>, tenantI
   list.unshift(item);
   setStore(STORAGE_KEYS.ADVANCES, list, orgId);
 
-  if (isSupabaseEnabled) {
+  if (isSupabaseEnabled && isValidUUID(item.employee_id)) {
+    const activeCompanyId = typeof api !== 'undefined' ? (api.getActiveCompany()?.id || null) : null;
+    const installmentsCount = Math.max(1, Number((adv as any).recovery_installments_count) || 1);
+    const monthlyRecovery = Number((adv as any).monthly_recovery_amount) || Math.ceil(item.advance_amount / installmentsCount);
+
     dbClient.from('salary_advance_requests').insert({
       id: item.id,
       organization_id: orgId,
-      company_id: '2030277f-a6a1-427f-beaf-4fc677a3bae2',
-      employee_id: isValidUUID(item.employee_id) ? item.employee_id : '50a1df27-14e4-4536-a67b-1cb81c002236',
+      company_id: isValidUUID(activeCompanyId || '') ? activeCompanyId : null,
+      employee_id: item.employee_id,
       employee_name: item.employee_name,
-      employee_code: item.employee_code || 'JCS-001',
+      employee_code: item.employee_code || '',
       advance_code: `ADV-${new Date().getFullYear()}-${String(list.length).padStart(3, '0')}`,
       advance_amount: item.advance_amount,
-      recovery_period: item.deduction_period || '2026-10',
-      recovery_installments_count: 1,
-      monthly_recovery_amount: item.advance_amount,
+      recovery_period: item.deduction_period || new Date().toISOString().slice(0, 7),
+      recovery_installments_count: installmentsCount,
+      monthly_recovery_amount: monthlyRecovery,
       amount_recovered: item.recovered_amount || 0,
       balance_amount: item.balance_amount || item.advance_amount,
       status: 'ACTIVE',
@@ -3321,8 +3776,74 @@ getBankPaymentTemplates(tenantId = getActiveOrgId()): BankPaymentTemplate[] {
         { internal_field: 'narration', bank_column_header: 'Narration', required: true },
       ],
     },
+    {
+      id: 'tmpl-cub-bulk',
+      tenant_id: tenantId,
+      template_name: 'City Union Bank (CUB Bulk Salary ~)',
+      bank_name: 'City Union Bank',
+      payment_mode: 'NEFT',
+      file_type: 'TXT',
+      delimiter: '~',
+      has_header_row: true,
+      date_format: 'DDMMYYYY',
+      narration_template: 'BULK SALARY',
+      column_mappings: [
+        { internal_field: 'ifsc', bank_column_header: 'Beneficiary IFSC', required: true },
+        { internal_field: 'bank_account', bank_column_header: 'Beneficiary Account No', required: true },
+        { internal_field: 'payment_mode_code', bank_column_header: 'Account Type Code', required: true },
+        { internal_field: 'net_pay', bank_column_header: 'Amount', required: true },
+        { internal_field: 'employee_name', bank_column_header: 'Beneficiary Name', required: true },
+        { internal_field: 'narration', bank_column_header: 'Branch / Location', required: true },
+      ],
+    },
+    {
+      id: 'tmpl-joy-cub-intra',
+      tenant_id: tenantId,
+      template_name: 'CUB Within-Bank (CIUB ~)',
+      bank_name: 'City Union Bank',
+      payment_mode: 'Direct Transfer',
+      file_type: 'TXT',
+      delimiter: '~',
+      has_header_row: false,
+      date_format: 'DDMMYYYY',
+      narration_template: 'JOY CORPORATE SALARY',
+      column_mappings: [
+        { internal_field: 'bank_account', bank_column_header: 'CUB Account No', required: true },
+        { internal_field: 'net_pay', bank_column_header: 'Amount', required: true },
+        { internal_field: 'narration', bank_column_header: 'Narration', required: true },
+      ],
+    },
+    {
+      id: 'tmpl-joy-cub-neft',
+      tenant_id: tenantId,
+      template_name: 'CUB NEFT Inter-Bank (~)',
+      bank_name: 'City Union Bank',
+      payment_mode: 'NEFT',
+      file_type: 'TXT',
+      delimiter: '~',
+      has_header_row: false,
+      date_format: 'DDMMYYYY',
+      narration_template: 'Joy Corporate Solutions Salary',
+      column_mappings: [
+        { internal_field: 'payment_mode_code', bank_column_header: 'NEFT', required: true },
+        { internal_field: 'ifsc', bank_column_header: 'IFSC', required: true },
+        { internal_field: 'net_pay', bank_column_header: 'Amount', required: true },
+        { internal_field: 'client_code', bank_column_header: 'Acct Type (10)', required: true },
+        { internal_field: 'bank_account', bank_column_header: 'Account No', required: true },
+        { internal_field: 'employee_name', bank_column_header: 'Beneficiary Name + Seq', required: true },
+        { internal_field: 'reference_number', bank_column_header: '0', required: true },
+        { internal_field: 'narration', bank_column_header: 'Narration', required: true },
+      ],
+    },
   ];
-  return getStore<BankPaymentTemplate[]>(STORAGE_KEYS.BANK_TEMPLATES, fallback, tenantId);
+  const stored = getStore<BankPaymentTemplate[]>(STORAGE_KEYS.BANK_TEMPLATES, fallback, tenantId);
+  const missingFallbacks = fallback.filter(
+    f => (f.id === 'tmpl-cub-bulk' || f.id === 'tmpl-joy-cub-intra' || f.id === 'tmpl-joy-cub-neft') && !stored.some(t => t.id === f.id)
+  );
+  if (missingFallbacks.length > 0) {
+    return [...stored, ...missingFallbacks];
+  }
+  return stored;
 }
 
 saveBankPaymentTemplate(template: BankPaymentTemplate, tenantId = getActiveOrgId()): BankPaymentTemplate {
@@ -3338,6 +3859,44 @@ saveBankPaymentTemplate(template: BankPaymentTemplate, tenantId = getActiveOrgId
 }
 
 getCorporateFundingAccounts(tenantId = getActiveOrgId()): CorporateFundingAccount[] {
+  if (tenantId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005') {
+    const jawinFallback: CorporateFundingAccount[] = [
+      {
+        id: 'corp-acc-jawin-cub',
+        tenant_id: tenantId,
+        bank_name: 'City Union Bank',
+        account_number: '512020010034741',
+        account_number_masked: '•••• •••• •••• 4741',
+        account_type: 'Current Account',
+        ifsc_code: 'CIUB0000325',
+        branch_name: 'City Union Bank — Coimbatore',
+        client_code: 'JAWIN TECHNOCRAFTS',
+        balance_amount: 0,
+        is_primary: true,
+        default_template_id: 'tmpl-cub-bulk',
+      },
+    ];
+    return getStore<CorporateFundingAccount[]>(STORAGE_KEYS.CORPORATE_ACCOUNTS, jawinFallback, tenantId);
+  }
+  if (tenantId === '0c621892-e938-4707-9957-13534ea32c19') {
+    const joyCorpFallback: CorporateFundingAccount[] = [
+      {
+        id: 'corp-acc-joycorp-cub',
+        tenant_id: tenantId,
+        bank_name: 'City Union Bank',
+        account_number: '510909010123456',
+        account_number_masked: '•••• •••• •••• 3456',
+        account_type: 'Current Account',
+        ifsc_code: 'CIUB0000581',
+        branch_name: 'City Union Bank — Coimbatore',
+        client_code: 'JOY CORPORATE SOLUTIONS',
+        balance_amount: 0,
+        is_primary: true,
+        default_template_id: 'tmpl-joy-cub-neft',
+      },
+    ];
+    return getStore<CorporateFundingAccount[]>(STORAGE_KEYS.CORPORATE_ACCOUNTS, joyCorpFallback, tenantId);
+  }
   const fallback: CorporateFundingAccount[] = [
     {
       id: 'corp-acc-hdfc-primary',
@@ -3542,19 +4101,24 @@ createDisbursementBatch(
     bank_account_source?: string;
     template_id?: string;
     maker_notes?: string;
+    replaceExisting?: boolean;
   },
   actorName = 'HR Administrator',
   tenantId = getActiveOrgId()
 ): BankDisbursementBatch {
-  const list = this.getDisbursementBatches(tenantId);
+  let list = this.getDisbursementBatches(tenantId);
   const runs = this.getPayrollRuns(tenantId);
   const run = runs.find(r => r.id === payload.payroll_run_id);
   if (!run) throw new Error('Payroll run not found');
 
-  // Prevent duplicate batches for same finalized run
+  // Prevent duplicate batches for same finalized run unless explicitly replacing
   const existing = list.find(b => b.payroll_run_id === run.id && b.status !== 'Cancelled');
   if (existing) {
-    throw new Error(`A disbursement batch (${existing.batch_number}) is already active for payroll cycle ${run.pay_period}.`);
+    if (payload.replaceExisting) {
+      list = list.filter(b => !(b.payroll_run_id === run.id && b.status !== 'Cancelled'));
+    } else {
+      throw new Error(`A disbursement batch (${existing.batch_number}) is already active for payroll cycle ${run.pay_period}.`);
+    }
   }
 
   // Identify corporate funding account ("From Bank")
@@ -3570,8 +4134,11 @@ createDisbursementBatch(
   const sourceAccountMasked = corpAcc.account_number_masked;
   const sourceIfscPrefix = corpAcc.ifsc_code.slice(0, 4).toUpperCase();
 
-  // Load authoritative employee salaries from snapshot or directory
+  // Load authoritative employee salaries and calculated payroll entries
   const salaries = getStore<EmployeeSalaryAssignment[]>(STORAGE_KEYS.SALARIES, [], tenantId);
+  const runEntries: any[] = Array.isArray(run.employee_records) ? run.employee_records : [];
+  const entryByEmpId = new Map<string, any>(runEntries.map((e: any) => [String(e.employee_id || '').toLowerCase(), e]));
+  const entryByCode = new Map<string, any>(runEntries.map((e: any) => [String(e.employee_code || '').toLowerCase(), e]));
 
   let intraCount = 0;
   let intraAmount = 0;
@@ -3594,9 +4161,10 @@ createDisbursementBatch(
       err = 'Invalid bank account number length (< 8 digits)';
     }
 
-    const itemIfsc = (s.ifsc_code || '').trim().toUpperCase();
+    const calcEntry = entryByEmpId.get(String(s.employee_id || '').toLowerCase()) || entryByCode.get(String(s.employee_code || '').toLowerCase());
+    const itemIfsc = (calcEntry?.ifsc_code || s.ifsc_code || '').trim().toUpperCase();
     const itemIfscPrefix = itemIfsc.slice(0, 4);
-    const itemAmount = s.net_monthly_estimate || 28450;
+    const itemAmount = calcEntry ? Math.max(0, Math.round(calcEntry.net_pay || 0)) : (s.net_monthly_estimate || 0);
     const itemBankName = s.bank_name || (itemIfscPrefix === 'HDFC' ? 'HDFC Bank' : itemIfscPrefix === 'ICIC' ? 'ICICI Bank' : itemIfscPrefix === 'SBIN' ? 'State Bank of India' : itemIfscPrefix === 'UTIB' ? 'Axis Bank' : itemIfscPrefix === 'KKBK' ? 'Kotak Mahindra Bank' : itemIfscPrefix === 'KVBL' ? 'Karur Vysya Bank' : 'Nationalized Bank');
 
     // Dynamic From-To Transfer Type determination
@@ -4107,46 +4675,155 @@ closeDisbursementBatch(batchId: string, actorName = 'Finance Director', tenantId
   return batch;
 }
 
-generateBankFile(batchId: string, templateId?: string, tenantId = getActiveOrgId()): { fileName: string; content: string; mimeType: string } {
+generateBankFile(
+  batchId: string,
+  templateId?: string,
+  tenantId = getActiveOrgId(),
+  formatOverride?: 'TXT' | 'CSV'
+): { fileName: string; content: string; mimeType: string } {
   const list = this.getDisbursementBatches(tenantId);
   const batch = list.find(b => b.id === batchId);
   if (!batch) throw new Error('Batch not found');
 
   const templates = this.getBankPaymentTemplates(tenantId);
   const tmpl = templates.find(t => t.id === (templateId || batch.template_id)) || templates[0];
+  const corpAccounts = this.getCorporateFundingAccounts(tenantId);
+  const matchedCorp = corpAccounts.find(a =>
+    (batch.bank_account_source && batch.bank_account_source.includes(a.account_number.slice(-4))) ||
+    a.default_template_id === tmpl.id
+  ) || corpAccounts[0];
 
-  const delimiter = tmpl.delimiter;
+  const targetType = formatOverride || (tmpl.file_type === 'TXT' ? 'TXT' : 'CSV');
+  const delimiter = targetType === 'TXT' ? (tmpl.delimiter === ',' ? '|' : tmpl.delimiter) : ',';
   let content = '';
+
+  const items = batch.items || [];
+  const nowDt = new Date();
+  const dd = String(nowDt.getDate()).padStart(2, '0');
+  const mm = String(nowDt.getMonth() + 1).padStart(2, '0');
+  const yyyy = nowDt.getFullYear();
+  const dateStr =
+    tmpl.date_format === 'DDMMYYYY'
+      ? `${dd}${mm}${yyyy}`
+      : tmpl.date_format === 'DD/MM/YYYY'
+        ? `${dd}/${mm}/${yyyy}`
+        : `${dd}-${mm}-${yyyy}`;
+  const debitAccClean = (matchedCorp?.account_number || batch.bank_account_source || '').replace(/\D/g, '') || '50200012345678';
+
+  // Joy Corporate CUB Within-Bank (CIUB) & CUB NEFT (~) formats:
+  if ((tmpl.id === 'tmpl-joy-cub-intra' || tmpl.id === 'tmpl-joy-cub-neft') && targetType === 'TXT') {
+    const periodParts = (batch.pay_period || '').trim().split(/\s+/);
+    const monShort = (periodParts[0] || 'NOV').slice(0, 3);
+    const yrFull = periodParts[1] || String(yyyy);
+    const yr2 = yrFull.slice(-2);
+    const monTitle = monShort.charAt(0).toUpperCase() + monShort.slice(1).toLowerCase();
+
+    if (tmpl.id === 'tmpl-joy-cub-intra') {
+      const intraItems = items.filter(i => (i.ifsc_code || '').toUpperCase().startsWith('CIUB'));
+      const lines = intraItems.map(item => {
+        const accNo = String(item.account_number_raw || '').replace(/\s+/g, '');
+        const amt = Number(item.amount || 0).toFixed(2);
+        return `${accNo}~${amt}~JOY CORPORATE SALARY-${monShort.toUpperCase()}_${yrFull}`;
+      });
+      content = lines.join('\n');
+      batch.status = 'FileGenerated';
+      setStore(STORAGE_KEYS.DISBURSEMENTS, list, tenantId);
+      return {
+        fileName: `CUB_INTRABANK_SALARY_${batch.batch_number}.txt`,
+        content,
+        mimeType: 'text/plain;charset=utf-8;',
+      };
+    }
+
+    const neftItems = items.filter(i => !(i.ifsc_code || '').toUpperCase().startsWith('CIUB'));
+    const lines = neftItems.map((item, idx) => {
+      const ifsc = (item.ifsc_code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const accNo = String(item.account_number_raw || '').replace(/\s+/g, '');
+      const amt = Number(item.amount || 0).toFixed(2);
+      const cleanName = (item.employee_name || '').replace(/[~|\r\n,$%&"]+/g, ' ').replace(/\s+/g, ' ').trim();
+      return `NEFT~${ifsc}~${amt}~10~${accNo}~${cleanName}${idx + 1}~0~Joy Corporate Solutions Salary ${monTitle} ${yr2}`;
+    });
+    content = lines.join('\n');
+    batch.status = 'FileGenerated';
+    setStore(STORAGE_KEYS.DISBURSEMENTS, list, tenantId);
+    return {
+      fileName: `CUB_NEFT_SALARY_${batch.batch_number}.txt`,
+      content,
+      mimeType: 'text/plain;charset=utf-8;',
+    };
+  }
+
+  // City Union Bank (CUB) Bulk Salary ~-delimited format:
+  // Header (Type 1): <DebitAcc>~29~<DDMMYYYY>~<6DigitBatchSeq>~<TotalAmount>~<CompanyName>~BULK SALARY~1~
+  // Detail (Type 2): <IFSC>~<AccountNo>~10~<IntAmount>~<BeneficiaryName>~<BranchOrCity>~2~
+  if (tmpl.id === 'tmpl-cub-bulk' && targetType === 'TXT') {
+    const batchSeq = (batch.batch_number.replace(/\D/g, '').slice(-6) || '1').padStart(6, '0');
+    const totalIntAmount = items.reduce((sum, item) => sum + Math.round(Number(item.amount || 0)), 0);
+    const companyName = ((matchedCorp as any)?.client_code || 'JAWIN TECHNOCRAFTS')
+      .replace(/[~|\r\n]+/g, ' ')
+      .trim()
+      .toUpperCase();
+    const headerLine = `${debitAccClean}~29~${dateStr}~${batchSeq}~${totalIntAmount}~${companyName}~BULK SALARY~1~`;
+
+    const detailLines = items.map(item => {
+      const ifsc = (item.ifsc_code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const accNo = String(item.account_number_raw || '').replace(/\s+/g, '');
+      const intAmt = Math.round(Number(item.amount || 0));
+      const cleanName = (item.employee_name || '')
+        .replace(/[~|\r\n,$%&"]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toUpperCase();
+      const rawCity = (item as any).branch_name || (item as any).city || 'COIMBATORE';
+      const cleanCity = String(rawCity)
+        .replace(/[~|\r\n,$%&"]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toUpperCase();
+      return `${ifsc}~${accNo}~10~${intAmt}~${cleanName}~${cleanCity}~2~`;
+    });
+
+    content = `${headerLine}\n${detailLines.join('\n')}`;
+    batch.status = 'FileGenerated';
+    setStore(STORAGE_KEYS.DISBURSEMENTS, list, tenantId);
+
+    return {
+      fileName: `CUB_BULK_SALARY_${batch.batch_number}.txt`,
+      content,
+      mimeType: 'text/plain;charset=utf-8;',
+    };
+  }
 
   if (tmpl.has_header_row) {
     content += tmpl.column_mappings.map(c => c.bank_column_header).join(delimiter) + '\n';
   }
 
-  const items = batch.items || [];
-  const dateStr = tmpl.date_format === 'DD/MM/YYYY' ? '31/08/2026' : '31-08-2026';
-  const debitAccClean = (batch.bank_account_source || '50200012345678').replace(/\D/g, '') || '50200012345678';
-
   const rows = items.map((item, idx) => {
-    const ifsc = (item.ifsc_code || 'HDFC0000123').toUpperCase();
+    const ifsc = (item.ifsc_code || '').toUpperCase();
     const isHdfc = ifsc.startsWith('HDFC');
     const isIcici = ifsc.startsWith('ICIC');
     const isAxis = ifsc.startsWith('UTIB');
     const isKotak = ifsc.startsWith('KKBK');
     const isKvb = ifsc.startsWith('KVBL');
-    const isSbi = ifsc.startsWith('SBIN');
 
     const rowCols = tmpl.column_mappings.map(c => {
       switch (c.internal_field) {
         case 'employee_code':
-          return item.employee_code;
-        case 'employee_name':
-          return `"${item.employee_name}"`;
+          return item.employee_code || '';
+        case 'employee_name': {
+          // Bank CMS portals (HDFC ENet, ICICI CIB, SBI CINB, Axis iConnect) reject special chars like $, %, &, ,
+          const cleanName = (item.employee_name || '')
+            .replace(/[\r\n|,$%&"]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          return targetType === 'CSV' ? `"${cleanName}"` : cleanName;
+        }
         case 'bank_account':
-          return item.account_number_raw || '12345678901234';
+          return String(item.account_number_raw || '').replace(/\s+/g, '');
         case 'ifsc':
-          return item.ifsc_code || 'HDFC0000123';
+          return ifsc;
         case 'net_pay':
-          return item.amount.toFixed(2);
+          return Number(item.amount || 0).toFixed(2);
         case 'payment_date':
           return dateStr;
         case 'narration':
@@ -4172,18 +4849,14 @@ generateBankFile(batchId: string, templateId?: string, tenantId = getActiveOrgId
           }
           return 'NEFT';
         case 'corporate_debit_account':
-          if (tmpl.id === 'tmpl-sbi-cinb') return '33445566778';
-          if (tmpl.id === 'tmpl-icici-cib') return '000405001234';
-          if (tmpl.id === 'tmpl-axis-iconnect') return '912020012345678';
-          if (tmpl.id === 'tmpl-kotak-connect') return '1211223344';
           return debitAccClean;
         case 'client_code':
-          return 'CORP12345';
+          return (matchedCorp as any)?.client_code || 'CORP12345';
         case 'beneficiary_email':
-          return `${item.employee_code.toLowerCase()}@workforce.enterprise`;
+          return `${(item.employee_code || 'emp').toLowerCase()}@workforce.enterprise`;
         case 'reference_number':
           if (tmpl.id === 'tmpl-axis-iconnect') {
-            return `REF${batch.pay_period.replace(/\D/g, '') || '20260831'}${String(idx + 1).padStart(2, '0')}`;
+            return `REF${batch.pay_period.replace(/\D/g, '') || `${yyyy}${mm}${dd}`}${String(idx + 1).padStart(2, '0')}`;
           }
           return `TXN-${batch.batch_number}-${String(idx + 1).padStart(4, '0')}`;
         default:
@@ -4198,18 +4871,23 @@ generateBankFile(batchId: string, templateId?: string, tenantId = getActiveOrgId
   batch.status = 'FileGenerated';
   setStore(STORAGE_KEYS.DISBURSEMENTS, list, tenantId);
 
-  const ext = tmpl.file_type.toLowerCase();
+  const ext = targetType.toLowerCase();
   const fileName = `${tmpl.bank_name.replace(/\s+/g, '_')}_${batch.batch_number}.${ext}`;
 
   return {
     fileName,
     content,
-    mimeType: tmpl.file_type === 'CSV' ? 'text/csv' : 'text/plain',
+    mimeType: targetType === 'CSV' ? 'text/csv;charset=utf-8;' : 'text/plain;charset=utf-8;',
   };
 }
 
-downloadBankFormatFile(batchId: string, templateId?: string, tenantId = getActiveOrgId()): { fileName: string; size: number } {
-  const result = this.generateBankFile(batchId, templateId, tenantId);
+downloadBankFormatFile(
+  batchId: string,
+  templateId?: string,
+  tenantId = getActiveOrgId(),
+  formatOverride?: 'TXT' | 'CSV'
+): { fileName: string; size: number } {
+  const result = this.generateBankFile(batchId, templateId, tenantId, formatOverride);
   if (typeof window !== 'undefined') {
     const blob = new Blob([result.content], { type: result.mimeType });
     const url = URL.createObjectURL(blob);
@@ -4222,6 +4900,70 @@ downloadBankFormatFile(batchId: string, templateId?: string, tenantId = getActiv
     URL.revokeObjectURL(url);
   }
   return { fileName: result.fileName, size: result.content.length };
+}
+
+async downloadBankDisbursementExcel(
+  batchId: string,
+  templateId?: string,
+  tenantId = getActiveOrgId()
+): Promise<{ fileName: string }> {
+  const list = this.getDisbursementBatches(tenantId);
+  const batch = list.find(b => b.id === batchId);
+  if (!batch) throw new Error('Batch not found');
+
+  const templates = this.getBankPaymentTemplates(tenantId);
+  const tmpl = templates.find(t => t.id === (templateId || batch.template_id)) || templates[0];
+  const { content } = this.generateBankFile(batchId, templateId, tenantId, 'TXT');
+  const lines = content.split('\n').filter(Boolean);
+  const headers = tmpl.has_header_row && lines.length > 0
+    ? lines[0].split(tmpl.delimiter === ',' ? '|' : tmpl.delimiter)
+    : tmpl.column_mappings.map(c => c.bank_column_header);
+  const dataLines = tmpl.has_header_row ? lines.slice(1) : lines;
+
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Bank Disbursement');
+
+  const headerRow = ws.addRow(headers);
+  headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF07563D' } };
+
+  const delim = tmpl.delimiter === ',' ? '|' : tmpl.delimiter;
+  for (const line of dataLines) {
+    const cols = line.split(delim);
+    const row = ws.addRow(cols);
+    row.eachCell((cell, colNumber) => {
+      const mapping = tmpl.column_mappings[colNumber - 1];
+      if (mapping?.internal_field === 'net_pay') {
+        const num = Number(cell.value);
+        if (Number.isFinite(num)) {
+          cell.value = num;
+          cell.numFmt = '#,##0.00';
+        }
+      } else if (mapping?.internal_field === 'bank_account' || mapping?.internal_field === 'corporate_debit_account') {
+        cell.numFmt = '@';
+      }
+    });
+  }
+
+  ws.columns.forEach((col) => {
+    col.width = 24;
+  });
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const fileName = `${tmpl.bank_name.replace(/\s+/g, '_')}_${batch.batch_number}.xlsx`;
+  if (typeof window !== 'undefined') {
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  return { fileName };
 }
 
 exportDisbursementRegisterCSV(batches: BankDisbursementBatch[]): void {
@@ -4871,35 +5613,192 @@ getTamilNaduPTSlabs(): TamilNaduPTSlab[] {
 // ==========================================================================
 
 getPayslipTemplateConfig(tenantId = getActiveOrgId()): PayslipTemplateConfig {
+  const activeOrg = typeof api !== 'undefined' ? (api.getOrganizationSync() as any) : null;
+  const activeCompany = typeof api !== 'undefined' ? (api.getActiveCompany() as any) : null;
+  const orgName = activeCompany?.legal_name || activeOrg?.legal_name || activeOrg?.name || 'Organization';
+  const unitName = activeCompany?.trade_name || activeOrg?.display_name || activeOrg?.name || 'Headquarters';
+  const orgAddress = activeCompany?.address || activeOrg?.registered_address || '';
+  const orgPhone = activeCompany?.phone || activeOrg?.primary_admin_phone || '';
+  const orgEmail = activeCompany?.email || activeOrg?.primary_admin_email || '';
+  const orgWebsite = activeCompany?.website || activeOrg?.website_url || activeOrg?.domain || '';
+
+  const isJawin = tenantId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+  const jawinComponents: PayslipComponentConfigItem[] | undefined = isJawin
+    ? [
+        { id: 'jw-1', code: 'BASIC', name: 'Basic Wages (Govt Min)', category: 'Earning', calculation_rule: 'Fixed ₹3,781 / month', visibility: 'always', order: 1 },
+        { id: 'jw-2', code: 'DA', name: 'Dearness Allowance (DA)', category: 'Earning', calculation_rule: 'Fixed ₹7,750 / month', visibility: 'always', order: 2 },
+        { id: 'jw-3', code: 'OTHER_ALLOW', name: 'Other Allowance', category: 'Earning', calculation_rule: 'Gross - (Basic + DA)', visibility: 'always', order: 3 },
+        { id: 'jw-4', code: 'OT_WAGES', name: 'Overtime Wages (OT)', category: 'Earning', calculation_rule: 'OT Hrs × 1.0x Per-Hr Rate (Excl. from PF/ESI)', visibility: 'nonzero', order: 4 },
+        { id: 'jw-8', code: 'INCENTIVE', name: 'Incentive (Excl. PF/ESI)', category: 'Earning', calculation_rule: 'Fixed / % / Custom (Excluded from PF & ESI)', visibility: 'nonzero', order: 5 },
+        { id: 'jw-5', code: 'PF_EMP', name: 'Employee PF (12%)', category: 'Deduction', calculation_rule: '12% on MAX(Basic+DA, 50% Gross) Excl. OT & Incentive', visibility: 'always', order: 6 },
+        { id: 'jw-6', code: 'ESI_EMP', name: 'Employee ESI (0.75%)', category: 'Deduction', calculation_rule: '0.75% on MAX(Basic+DA, 50% Gross) Excl. OT & Incentive', visibility: 'always', order: 7 },
+        { id: 'jw-7', code: 'SALARY_ADVANCE', name: 'Salary Advance Recovery', category: 'Deduction', calculation_rule: 'Single Stretch / Monthly EMI', visibility: 'nonzero', order: 8 },
+      ]
+    : undefined;
+
   const fallback: PayslipTemplateConfig = {
     tenant_id: tenantId,
-    template_style: 'TamilNaduStandardGrid',
-    company_name: 'Joy Manpower Service',
-    company_address: 'No.16, Krishna complex, Avinashi - Coimbatore Rd, Thennampalayam, Arasur, Tamil Nadu 641407',
-    site_hr_phone: '+91 7845966580',
-    manager_phone: '+91 7845966580, +91 7825906580',
-    esi_epf_enquiry_phone: '+91 7845956580',
-    md_phone: '+91 9080776580',
-    email: 'info@joycorporatesolutions.com',
-    website: 'www.joyindia.in',
-    client_name_default: 'Watertec Unit I',
-    show_per_day_column: true,
-    show_food_allowance: true,
-    show_night_allowance: true,
+    template_style: 'ModernMinimal',
+    company_name: orgName,
+    company_address: orgAddress,
+    company_logo_url: activeCompany?.logo_url || activeOrg?.logo_url || undefined,
+    logo_position: 'right',
+    logo_size: 'md',
+    site_hr_phone: orgPhone,
+    manager_phone: orgPhone,
+    esi_epf_enquiry_phone: orgPhone,
+    md_phone: orgPhone,
+    email: orgEmail,
+    website: orgWebsite,
+    client_name_default: unitName,
+    show_per_day_column: false,
+    show_ytd_column: false,
+    show_food_allowance: !isJawin,
+    show_night_allowance: !isJawin,
     show_ot_wages: true,
-    show_attendance_bonus: true,
-    show_canteen_deduction: true,
-    show_snacks_deduction: true,
-    show_tent_deduction: true,
-    show_lwf_deduction: true,
-    footer_disclaimer: '***This is a computer-generated payslip and does not require a physical signature.***',
+    show_attendance_bonus: !isJawin,
+    show_canteen_deduction: !isJawin,
+    show_snacks_deduction: !isJawin,
+    show_tent_deduction: !isJawin,
+    show_lwf_deduction: !isJawin,
+    components: jawinComponents,
+    footer_disclaimer: '- This is a system generated payslip -',
   };
   return getStore<PayslipTemplateConfig>(STORAGE_KEYS.PAYSLIP_CONFIG, fallback, tenantId);
 }
 
+async publishPayslipsToMobile(
+  records: Array<{
+    employee_id: string;
+    employee_code?: string;
+    gross_earnings: number;
+    total_deductions?: number;
+    net_pay: number;
+    payable_days?: number;
+    lop_days?: number;
+    total_working_days?: number;
+    earnings_breakdown?: Record<string, number>;
+    deductions_breakdown?: Record<string, number>;
+    pdf_base64?: string;
+    storage_path?: string;
+  }>,
+  payPeriod = 'November 2026',
+  tenantId = getActiveOrgId()
+): Promise<{ ok: boolean; publishedCount: number }> {
+  const orgId = resolveOrgUUID(tenantId);
+  const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+  const parts = String(payPeriod || '').trim().toLowerCase().split(/\s+/);
+  const mIdx = monthNames.findIndex(m => parts[0]?.startsWith(m.slice(0, 3)));
+  const month = mIdx >= 0 ? mIdx + 1 : 11;
+  const year = Number(parts.find(p => /^\d{4}$/.test(p))) || 2026;
+
+  const resp = await fetch('/api/payroll/publish-payslips', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      organization_id: orgId,
+      pay_period: payPeriod,
+      month,
+      year,
+      records,
+    }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json.ok || !json.publishedCount) {
+    throw new Error(json.error || 'Failed to publish payslips to mobile app (0 records saved)');
+  }
+  return { ok: true, publishedCount: json.publishedCount };
+}
+
+async fetchPayslipTemplateConfigAsync(tenantId = getActiveOrgId()): Promise<PayslipTemplateConfig> {
+  const local = this.getPayslipTemplateConfig(tenantId);
+  try {
+    const res = await fetch(`/api/payroll/payslip-template?organization_id=${encodeURIComponent(tenantId)}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.config) {
+        const merged: PayslipTemplateConfig = {
+          ...local,
+          ...data.config,
+          tenant_id: tenantId,
+          company_logo_url: data.config.company_logo_url || data.logo_url || local.company_logo_url,
+        };
+        setStore(STORAGE_KEYS.PAYSLIP_CONFIG, merged, tenantId);
+        return merged;
+      }
+      if (data?.logo_url && !local.company_logo_url) {
+        const merged = { ...local, company_logo_url: data.logo_url };
+        setStore(STORAGE_KEYS.PAYSLIP_CONFIG, merged, tenantId);
+        return merged;
+      }
+    }
+  } catch (err) {
+    console.warn('[payrollApi] fetchPayslipTemplateConfigAsync notice:', err);
+  }
+  return local;
+}
+
+async uploadCompanyLogoToBucket(file: File, tenantId = getActiveOrgId()): Promise<string> {
+  const safeOrg = (tenantId || 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+  const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const path = `${safeOrg}/logo-${Date.now()}.${ext || 'png'}`;
+
+  // 1. Read as base64 once so we can upload reliably via isolated server route (bypasses browser storage RLS)
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read logo file'));
+    reader.readAsDataURL(file);
+  });
+
+  try {
+    const res = await fetch('/api/payroll/payslip-logo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        organization_id: tenantId,
+        fileName: file.name,
+        contentType: file.type || 'image/png',
+        base64: dataUrl,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.publicUrl) return json.publicUrl;
+    }
+  } catch (err) {
+    console.warn('[payrollApi] server payslip-logo upload notice:', err);
+  }
+
+  // 2. Direct Supabase Storage fallback to dedicated isolated payslip-templates bucket
+  if (isSupabaseEnabled) {
+    const { error: uploadErr } = await dbClient.storage
+      .from('payslip-templates')
+      .upload(path, file, { upsert: true, contentType: file.type || 'image/png' });
+
+    if (!uploadErr) {
+      const { data: pub } = dbClient.storage.from('payslip-templates').getPublicUrl(path);
+      if (pub?.publicUrl) {
+        await dbClient.from('organizations').update({ logo_url: pub.publicUrl }).eq('id', tenantId);
+        return pub.publicUrl;
+      }
+    }
+  }
+
+  return dataUrl;
+}
+
 savePayslipTemplateConfig(config: PayslipTemplateConfig, tenantId = getActiveOrgId()): PayslipTemplateConfig {
-  setStore(STORAGE_KEYS.PAYSLIP_CONFIG, config, tenantId);
-  return config;
+  const isolated = { ...config, tenant_id: tenantId };
+  setStore(STORAGE_KEYS.PAYSLIP_CONFIG, isolated, tenantId);
+  if (typeof fetch !== 'undefined') {
+    fetch('/api/payroll/payslip-template', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ organization_id: tenantId, config: isolated }),
+    }).catch((err) => console.warn('[payrollApi] savePayslipTemplateConfig remote notice:', err));
+  }
+  return isolated;
 }
 
 // ==========================================================================
@@ -5193,35 +6092,59 @@ generateEPFO_ECR_Text(payrollRunId?: string, tenantId = getActiveOrgId()): strin
   const run = runs.find(r => r.id === payrollRunId) || runs[0];
   const salaries = getStore<EmployeeSalaryAssignment[]>(STORAGE_KEYS.SALARIES, [], tenantId);
   const salMap = new Map(salaries.map(s => [s.employee_id, s]));
+  const statutory = this.getStatutoryConfig(tenantId);
+  const applyPfCeiling = statutory.pf_apply_wage_ceiling !== false;
+  const pfCeiling = statutory.pf_wage_ceiling || 15000;
+  const pfEeRate = (statutory.pf_employee_percent ?? 12) / 100;
+  const pfErRate = (statutory.pf_employer_percent ?? 12) / 100;
 
   let records = run ? (run.employee_records || []) : [];
   if (records.length === 0) {
-    records = salaries.map(s => ({
-      employee_id: s.employee_id,
-      employee_name: s.employee_name,
-      payable_days: 30,
-      lop_days: 0,
-      basic: s.basic_monthly,
-      total_earnings: s.gross_monthly,
-      epf_employee: Math.round(Math.min(s.basic_monthly, 15000) * 0.12),
-      epf_employer: Math.round(Math.min(s.basic_monthly, 15000) * 0.12),
-    } as any));
+    records = salaries.map(s => {
+      const base = Math.round(s.basic_monthly || 0);
+      const epfWage = applyPfCeiling ? Math.min(base, pfCeiling) : base;
+      return {
+        employee_id: s.employee_id,
+        employee_name: s.employee_name,
+        payable_days: 30,
+        lop_days: 0,
+        basic: base,
+        total_earnings: s.gross_monthly,
+        epf_employee: Math.round(epfWage * pfEeRate),
+        epf_employer: Math.round(epfWage * pfErRate),
+      } as any;
+    });
   }
 
-  // Official EPFO ECR 2.0 Electronic Format with #~# delimiter
-  // Field Structure: UAN#~#MEMBER_NAME#~#GROSS_WAGES#~#EPF_WAGES#~#EPS_WAGES#~#EDLI_WAGES#~#EE_SHARE#~#EPS_SHARE#~#ER_EPF_DIFF#~#NCP_DAYS#~#REFUND
-  return records.map(r => {
+  // Official EPFO ECR 2.0 Electronic Format (11 fields, #~# delimiter, no header)
+  // UAN#~#MEMBER_NAME#~#GROSS_WAGES#~#EPF_WAGES#~#EPS_WAGES#~#EDLI_WAGES#~#EPF_CONTRIBUTION_REMITTED#~#EPS_CONTRIBUTION_REMITTED#~#DIFF_EPF_EPS#~#NCP_DAYS#~#REFUND_OF_ADVANCES
+  const eligibleRecords = records.filter(r => {
     const sal = salMap.get(r.employee_id);
-    const uan = sal?.pf_uan || '101928374651';
-    const name = (r.employee_name || 'EMPLOYEE').toUpperCase().replace(/[^A-Z ]/g, '');
-    const gross = Math.round(r.total_earnings || 0);
-    const epfWage = Math.min(Math.round(r.basic || gross * 0.5), 15000);
-    const epsWage = epfWage;
-    const edliWage = epfWage;
-    const eeShare = Math.round(epfWage * 0.12);
+    const hasUan = Boolean((r as any).pf_uan || sal?.pf_uan);
+    return (r.epf_employee || 0) > 0 || (hasUan && sal?.pf_applicable !== false);
+  });
+
+  return eligibleRecords.map(r => {
+    const sal = salMap.get(r.employee_id);
+    const rawUan = String((r as any).pf_uan || sal?.pf_uan || '').replace(/\D/g, '');
+    const uan = rawUan.length === 12 ? rawUan : rawUan.padStart(12, '0');
+    const name = (r.employee_name || 'EMPLOYEE')
+      .toUpperCase()
+      .replace(/[^A-Z0-9 .]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const gross = Math.max(0, Math.round(r.total_earnings || 0));
+    const rawEpfBase = Math.max(0, Math.round(r.basic || gross * 0.5));
+    const epfWageUncapped = Math.min(gross, rawEpfBase);
+    const epfWage = applyPfCeiling ? Math.min(epfWageUncapped, pfCeiling) : epfWageUncapped;
+    // Official EPFO rule: EPS & EDLI wages are capped at statutory ceiling (15,000) and cannot exceed EPF wages
+    const epsWage = Math.min(epfWage, pfCeiling);
+    const edliWage = Math.min(epfWage, pfCeiling);
+    const eeShare = r.epf_employee && r.epf_employee > 0 ? Math.round(r.epf_employee) : Math.round(epfWage * pfEeRate);
     const epsShare = Math.round(epsWage * 0.0833);
-    const erEpfDiff = eeShare - epsShare;
-    const ncpDays = r.lop_days || 0;
+    const erTotalShare = Math.round(epfWage * pfErRate);
+    const erEpfDiff = Math.max(0, erTotalShare - epsShare);
+    const ncpDays = Math.round(Math.max(0, Math.min(31, r.lop_days || 0)));
     const refund = 0;
 
     return `${uan}#~#${name}#~#${gross}#~#${epfWage}#~#${epsWage}#~#${edliWage}#~#${eeShare}#~#${epsShare}#~#${erEpfDiff}#~#${ncpDays}#~#${refund}`;
@@ -5233,6 +6156,9 @@ generateESIC_Upload_CSV(payrollRunId?: string, tenantId = getActiveOrgId()): str
   const run = runs.find(r => r.id === payrollRunId) || runs[0];
   const salaries = getStore<EmployeeSalaryAssignment[]>(STORAGE_KEYS.SALARIES, [], tenantId);
   const salMap = new Map(salaries.map(s => [s.employee_id, s]));
+  const statutory = this.getStatutoryConfig(tenantId);
+  const applyEsiCeiling = statutory.esi_apply_wage_ceiling !== false;
+  const esiCeiling = statutory.esi_wage_ceiling || 21000;
 
   let records = run ? (run.employee_records || []) : [];
   if (records.length === 0) {
@@ -5242,16 +6168,31 @@ generateESIC_Upload_CSV(payrollRunId?: string, tenantId = getActiveOrgId()): str
       payable_days: 30,
       lop_days: 0,
       total_earnings: s.gross_monthly,
+      esic_employee: 0,
     } as any));
   }
 
-  const header = `IP Number,IP Name,No of Days for which wages paid,Total Monthly Wages,Reason Code for Zero workings days,Last Working Day\n`;
-  const rows = records.map((r) => {
+  const eligibleRecords = records.filter(r => {
     const sal = salMap.get(r.employee_id);
-    const ipNumber = sal?.esic_number || '31000987650001001';
-    const reasonCode = (r.payable_days || 0) === 0 ? '1' : '0';
-    const lwd = (r.lop_days || 0) > 0 ? (run?.period_end || '2026-08-31') : '';
-    return `"${ipNumber}","${r.employee_name || 'Employee'}",${r.payable_days || 30},${r.total_earnings || 0},${reasonCode},"${lwd}"`;
+    const grossFixed = (r as any).gross_fixed || sal?.gross_monthly || r.total_earnings || 0;
+    const hasIp = Boolean((r as any).esic_number || (r as any).esi_ip_number || sal?.esic_number);
+    return (r.esic_employee || 0) > 0 || (hasIp && sal?.esi_applicable !== false && (!applyEsiCeiling || grossFixed <= esiCeiling));
+  });
+
+  // Official ESIC Monthly Contribution 6-Column Template
+  const header = `IP Number,IP Name,No of Days for which wages paid,Total Monthly Wages,Reason Code for zero working days,Last Working Day\n`;
+  const rows = eligibleRecords.map((r) => {
+    const sal = salMap.get(r.employee_id);
+    const rawIp = String((r as any).esic_number || (r as any).esi_ip_number || sal?.esic_number || '').replace(/\D/g, '');
+    const ipNumber = rawIp.slice(0, 10).padStart(10, '0');
+    const ipName = (r.employee_name || 'Employee').replace(/[^A-Za-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const paidDays = Math.min(31, Math.max(0, Math.ceil(r.payable_days ?? 0)));
+    const monthlyWages = paidDays > 0 ? Math.max(0, Math.round(r.total_earnings || 0)) : 0;
+    const isZeroDays = paidDays === 0 || monthlyWages === 0;
+    const reasonCode = isZeroDays ? '1' : '0';
+    // Last Working Day must ONLY be populated (DD/MM/YYYY) for exit reason codes (2,3,5,10), blank otherwise
+    const lwd = '';
+    return `"${ipNumber}","${ipName}",${paidDays},${monthlyWages},${reasonCode},"${lwd}"`;
   }).join('\n');
 
   return header + rows;

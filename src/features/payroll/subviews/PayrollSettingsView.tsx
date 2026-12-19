@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../../components/ui/Toast';
 import { payrollApi } from '../../../services/payrollApi';
+import { api } from '../../../services/api';
+import { getActiveOrgId } from '../../../services/attendance/biometricCommandService';
+import { OTPolicyEngine } from '../../../services/payroll/otPolicyEngine';
+import { OTPolicyRecord } from '../../../types/otPolicy';
 import { PayslipTemplateConfig, PayslipComponentConfigItem } from '../../../types/payroll';
 import { cn } from '../../../lib/utils';
 import { Badge } from '../../../components/ui/Badge';
@@ -28,11 +32,53 @@ export const PayrollSettingsView: React.FC = () => {
   // Active subnav tab
   const [activeTab, setActiveTab] = useState<'ot_policy' | 'payslip_builder' | 'components_master' | 'banking' | 'cycle'>('ot_policy');
 
+  const activeOrgId = getActiveOrgId();
+  const activeOrg = api.getOrganizationSync() as any;
+
   // Selected Template State
   const [selectedTemplateKey, setSelectedTemplateKey] = useState<string>('factory_std');
   const [templateConfig, setTemplateConfig] = useState<PayslipTemplateConfig>(() =>
-    payrollApi.getPayslipTemplateConfig()
+    payrollApi.getPayslipTemplateConfig(activeOrgId)
   );
+  const [sampleEmpId, setSampleEmpId] = useState<string>('EMP-001');
+  const [samplePayPeriod, setSamplePayPeriod] = useState<string>(() =>
+    new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  );
+  const [activeOtPolicy, setActiveOtPolicy] = useState<OTPolicyRecord | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    setTemplateConfig(payrollApi.getPayslipTemplateConfig(activeOrgId));
+
+    (async () => {
+      try {
+        const [remoteTpl, emps, otPol, runs] = await Promise.all([
+          payrollApi.fetchPayslipTemplateConfigAsync(activeOrgId).catch(() => null),
+          api.getEmployees(activeOrgId).catch(() => []),
+          OTPolicyEngine.loadActivePolicyFromBackend(activeOrgId).catch(() => null),
+          payrollApi.getPayrollRunsAsync ? payrollApi.getPayrollRunsAsync(activeOrgId).catch(() => []) : Promise.resolve([]),
+        ]);
+        if (!mounted) return;
+        if (remoteTpl) {
+          setTemplateConfig(remoteTpl);
+          if (remoteTpl.components && remoteTpl.components.length > 0) {
+            setTemplateComponents(remoteTpl.components);
+          }
+        }
+        if (emps && emps.length > 0) {
+          setSampleEmpId(emps[0].employee_code || emps[0].id);
+        }
+        if (otPol) setActiveOtPolicy(otPol);
+        if (runs && runs.length > 0 && runs[0].pay_period) {
+          setSamplePayPeriod(runs[0].pay_period);
+        }
+      } catch (_) {}
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [activeOrgId]);
 
   // Search & Filter in Component Tables
   const [compSearchQuery, setCompSearchQuery] = useState('');
@@ -47,7 +93,7 @@ export const PayrollSettingsView: React.FC = () => {
   const [customCompVisibility, setCustomCompVisibility] = useState<'always' | 'nonzero' | 'hide'>('always');
 
   // Dynamic Template Components List
-  const [templateComponents, setTemplateComponents] = useState<PayslipComponentConfigItem[]>([
+  const DEFAULT_COMPONENTS: PayslipComponentConfigItem[] = [
     { id: 'c1', code: 'BASIC', name: 'Basic Wages', category: 'Earning', calculation_rule: '50% of Gross CTC', visibility: 'always', order: 1 },
     { id: 'c2', code: 'DA', name: 'Dearness Allowance (DA)', category: 'Earning', calculation_rule: 'Statutory CPI Index', visibility: 'always', order: 2 },
     { id: 'c3', code: 'HRA', name: 'House Rent Allowance', category: 'Earning', calculation_rule: '40% of Basic (Non-Metro)', visibility: 'always', order: 3 },
@@ -65,20 +111,32 @@ export const PayrollSettingsView: React.FC = () => {
     { id: 'c15', code: 'LOAN_EMI', name: 'Salary Advance & Loan Recovery', category: 'Deduction', calculation_rule: 'Active Amortization Schedule', visibility: 'nonzero', order: 15 },
     { id: 'c16', code: 'ER_PF', name: 'Employer EPF (12%)', category: 'Employer Contribution', calculation_rule: '12% (3.67% EPF + 8.33% EPS)', visibility: 'always', order: 16 },
     { id: 'c17', code: 'ER_ESI', name: 'Employer ESIC (3.25%)', category: 'Employer Contribution', calculation_rule: '3.25% of Gross', visibility: 'always', order: 17 },
-  ]);
+  ];
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const isJawinOrg = activeOrgId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005' || (activeOrg?.name || '').toLowerCase().includes('jawin');
+  const [templateComponents, setTemplateComponents] = useState<PayslipComponentConfigItem[]>(
+    () => (templateConfig.components && templateConfig.components.length > 0 ? templateConfig.components : DEFAULT_COMPONENTS)
+  );
+
+  const [designerSection, setDesignerSection] = useState<'layout' | 'branding' | 'components'>('layout');
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setTemplateConfig(prev => ({
-          ...prev,
-          company_logo_url: reader.result as string,
-        }));
-        showToast('✓ Company Logo uploaded and previewed in payslip template.');
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setIsUploadingLogo(true);
+    try {
+      const publicUrl = await payrollApi.uploadCompanyLogoToBucket(file, activeOrgId);
+      setTemplateConfig(prev => {
+        const next = { ...prev, company_logo_url: publicUrl };
+        payrollApi.savePayslipTemplateConfig({ ...next, components: templateComponents }, activeOrgId);
+        return next;
+      });
+      showToast('✓ Company Logo uploaded to isolated payslip-templates bucket & saved.');
+    } catch (err: any) {
+      showToast(err?.message || 'Logo upload failed', 'error');
+    } finally {
+      setIsUploadingLogo(false);
     }
   };
 
@@ -92,10 +150,11 @@ export const PayrollSettingsView: React.FC = () => {
   const handleSaveAll = () => {
     const payload: PayslipTemplateConfig = {
       ...templateConfig,
+      tenant_id: activeOrgId,
       components: templateComponents,
     };
-    payrollApi.savePayslipTemplateConfig(payload);
-    showToast('✓ Payslip Template and Component Master configurations saved successfully.');
+    payrollApi.savePayslipTemplateConfig(payload, activeOrgId);
+    showToast('✓ Payslip Template and Component Master saved in real time to isolated storage.');
   };
 
   const handleCreateCustomComponent = () => {
@@ -207,16 +266,18 @@ export const PayrollSettingsView: React.FC = () => {
           <span>Universal Component Master Library ({templateComponents.length})</span>
         </button>
 
-        <button
-          onClick={() => setActiveTab('banking')}
-          className={cn(
-            "px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap",
-            activeTab === 'banking' ? "bg-[#07563D] text-white shadow-2xs" : "text-gray-600 hover:bg-gray-100"
-          )}
-        >
-          <CreditCard className="w-4 h-4" />
-          <span>Corporate Banking & Disbursement</span>
-        </button>
+        {!isJawinOrg && (
+          <button
+            onClick={() => setActiveTab('banking')}
+            className={cn(
+              "px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap",
+              activeTab === 'banking' ? "bg-[#07563D] text-white shadow-2xs" : "text-gray-600 hover:bg-gray-100"
+            )}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>Corporate Banking & Disbursement</span>
+          </button>
+        )}
 
         <button
           onClick={() => setActiveTab('cycle')}
@@ -239,251 +300,375 @@ export const PayrollSettingsView: React.FC = () => {
       {/* TAB 1: PAYSLIP TEMPLATE DESIGNER & BRANDING */}
       {/* ========================================================================= */}
       {activeTab === 'payslip_builder' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left Panel: Template Configuration (7 Cols) */}
-          <div className="lg:col-span-7 space-y-6">
-            {/* Template Selector & Info */}
-            <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
-                <div>
-                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block font-mono">
-                    Active Payslip Template Profile
-                  </span>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <h3 className="text-sm font-bold text-gray-900">
-                      Factory Monthly Payslip (Tamil Nadu Industrial Grid)
-                    </h3>
-                    <Badge variant="emerald">Active • v2.0</Badge>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Left Panel: Clean Tabbed Controls (5 Cols, sticky while scrolling preview) */}
+          <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-4">
+            {/* Designer Section Switcher */}
+            <div className="bg-white p-1.5 rounded-2xl border border-gray-200/80 shadow-2xs grid grid-cols-3 gap-1">
+              {[
+                { id: 'layout', label: '1. Layout & Logo' },
+                { id: 'branding', label: '2. Company Info' },
+                { id: 'components', label: '3. Components' },
+              ].map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => setDesignerSection(sec.id as any)}
+                  className={cn(
+                    'py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer text-center',
+                    designerSection === sec.id
+                      ? 'bg-[#07563D] text-white shadow-xs'
+                      : 'text-gray-600 hover:bg-gray-100'
+                  )}
+                >
+                  {sec.label}
+                </button>
+              ))}
+            </div>
+
+            {designerSection === 'layout' && (
+              <div className="space-y-4">
+                {/* Template Style Selector */}
+                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-gray-900">Payslip Template Style</h3>
+                    <Badge variant="emerald">Active</Badge>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTemplateConfig(prev => ({ ...prev, template_style: 'ModernMinimal' }))
+                      }
+                      className={cn(
+                        'p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer space-y-1',
+                        (templateConfig.template_style || 'ModernMinimal') === 'ModernMinimal'
+                          ? 'border-[#07563D] bg-emerald-50/50 shadow-xs'
+                          : 'border-gray-200 hover:border-gray-300 bg-white'
+                      )}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-gray-900">Minimal Modern</span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                          Clean
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-500 leading-snug">
+                        Clean 2-column summary, Earnings/Deductions + YTD &amp; Net Payable card.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTemplateConfig(prev => ({ ...prev, template_style: 'TamilNaduStandardGrid' }))
+                      }
+                      className={cn(
+                        'p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer space-y-1',
+                        templateConfig.template_style === 'TamilNaduStandardGrid'
+                          ? 'border-[#07563D] bg-emerald-50/50 shadow-xs'
+                          : 'border-gray-200 hover:border-gray-300 bg-white'
+                      )}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-gray-900">Statutory Grid</span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                          Detailed
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-500 leading-snug">
+                        Industrial grid with bank details, OT split &amp; employer CTC summary.
+                      </p>
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => showToast('✓ Duplicated template to: Factory Monthly Payslip (Copy)')}
-                    className="text-xs font-bold text-gray-700"
-                  >
-                    <Copy className="w-3.5 h-3.5 mr-1" /> Duplicate
-                  </Button>
-                </div>
-              </div>
-
-              {/* Column Formatting Toggles */}
-              <div className="space-y-2">
-                <span className="text-xs font-bold text-gray-800 block">
-                  Payslip Table Column Formatting Options:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-gray-200 bg-gray-50/50 hover:bg-gray-50 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={templateConfig.show_per_day_column}
-                      onChange={e =>
-                        setTemplateConfig(prev => ({ ...prev, show_per_day_column: e.target.checked }))
-                      }
-                      className="mt-0.5 accent-[#07563D] w-4 h-4 rounded"
-                    />
+                {/* Company Logo Upload & Placement Canvas */}
+                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-4">
+                  <div className="flex items-center justify-between">
                     <div>
-                      <span className="font-bold text-gray-900 block">Show Per Day Column (Rate/Day)</span>
-                      <span className="text-[11px] text-gray-500">Standard for factory & contract labour payslips</span>
+                      <h3 className="text-sm font-bold text-gray-900">Company Logo &amp; Placement</h3>
+                      <p className="text-[11px] text-gray-500">Stored in dedicated isolated <code className="font-mono text-emerald-700">payslip-templates</code> bucket</p>
                     </div>
-                  </label>
+                    {templateConfig.company_logo_url && (
+                      <button
+                        type="button"
+                        onClick={() => setTemplateConfig(prev => ({ ...prev, company_logo_url: undefined }))}
+                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Remove Logo
+                      </button>
+                    )}
+                  </div>
 
-                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-gray-200 bg-gray-50/50 hover:bg-gray-50 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={templateConfig.show_ot_breakdown ?? true}
-                      onChange={e =>
-                        setTemplateConfig(prev => ({ ...prev, show_ot_breakdown: e.target.checked }))
-                      }
-                      className="mt-0.5 accent-[#07563D] w-4 h-4 rounded"
-                    />
-                    <div>
-                      <span className="font-bold text-gray-900 block">Show OT Hours & Rate Split</span>
-                      <span className="text-[11px] text-gray-500">Itemized line item for overtime hours and multiplier</span>
-                    </div>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* Structured Components Table */}
-            <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
-                <div>
-                  <h3 className="text-sm font-bold text-gray-900">Included Payslip Components & Visibility</h3>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    Toggle visibility: <span className="font-bold text-emerald-800">Always Show (✓)</span>, <span className="font-bold text-blue-800">Show if Non-Zero (✓*)</span>, or <span className="font-bold text-gray-500">Hide (✕)</span>.
-                  </p>
-                </div>
-
-                {/* Filter Pills */}
-                <div className="flex items-center gap-1 bg-gray-100 p-0.5 rounded-xl border border-gray-200 text-xs">
-                  {['all', 'Earning', 'Deduction'].map(cat => (
-                    <button
-                      key={cat}
-                      onClick={() => setCompCategoryFilter(cat)}
-                      className={cn(
-                        "px-2.5 py-1 rounded-lg font-bold text-[11px] capitalize transition-all",
-                        compCategoryFilter === cat ? "bg-white text-gray-900 shadow-2xs" : "text-gray-500 hover:text-gray-900"
+                  <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-gray-50 border border-dashed border-gray-300">
+                    <div className="w-16 h-16 rounded-xl bg-white border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                      {templateConfig.company_logo_url ? (
+                        <img
+                          src={templateConfig.company_logo_url}
+                          alt="Company Logo"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-bold text-gray-400 text-center px-1">No Logo</span>
                       )}
-                    >
-                      {cat}
-                    </button>
+                    </div>
+
+                    <div className="flex-1 space-y-1.5">
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#07563D] hover:bg-[#05402d] text-white text-xs font-bold cursor-pointer transition">
+                        <span>{isUploadingLogo ? 'Uploading to Bucket...' : 'Upload Company Logo'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={handleLogoUpload}
+                          disabled={isUploadingLogo}
+                          className="hidden"
+                        />
+                      </label>
+                      <p className="text-[10px] text-gray-500">PNG, JPG, WEBP or SVG up to 5 MB.</p>
+                    </div>
+                  </div>
+
+                  {/* Logo Placement & Size Controls */}
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="block font-bold text-gray-700 mb-1.5">Logo Placement</span>
+                      <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-xl">
+                        {(['left', 'center', 'right'] as const).map(pos => (
+                          <button
+                            key={pos}
+                            type="button"
+                            onClick={() => setTemplateConfig(prev => ({ ...prev, logo_position: pos }))}
+                            className={cn(
+                              'py-1.5 rounded-lg font-bold capitalize text-[11px] cursor-pointer transition',
+                              (templateConfig.logo_position || 'right') === pos
+                                ? 'bg-white text-[#07563D] shadow-xs'
+                                : 'text-gray-500 hover:text-gray-900'
+                            )}
+                          >
+                            {pos}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block font-bold text-gray-700 mb-1.5">Logo Size</span>
+                      <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-xl">
+                        {([
+                          { id: 'sm', label: 'Small' },
+                          { id: 'md', label: 'Medium' },
+                          { id: 'lg', label: 'Large' },
+                        ] as const).map(sz => (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onClick={() => setTemplateConfig(prev => ({ ...prev, logo_size: sz.id }))}
+                            className={cn(
+                              'py-1.5 rounded-lg font-bold text-[11px] cursor-pointer transition',
+                              (templateConfig.logo_size || 'md') === sz.id
+                                ? 'bg-white text-[#07563D] shadow-xs'
+                                : 'text-gray-500 hover:text-gray-900'
+                            )}
+                          >
+                            {sz.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Column Visibility Options */}
+                <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-3">
+                  <h3 className="text-sm font-bold text-gray-900">Table Columns</h3>
+                  <div className="space-y-2 text-xs">
+                    <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 border border-gray-200 cursor-pointer">
+                      <span className="font-bold text-gray-800">Show YTD (Year-to-Date) Column</span>
+                      <input
+                        type="checkbox"
+                        checked={templateConfig.show_ytd_column ?? true}
+                        onChange={e => setTemplateConfig(prev => ({ ...prev, show_ytd_column: e.target.checked }))}
+                        className="accent-[#07563D] w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 border border-gray-200 cursor-pointer">
+                      <span className="font-bold text-gray-800">Show Per-Day Rate Column (Statutory Grid)</span>
+                      <input
+                        type="checkbox"
+                        checked={templateConfig.show_per_day_column}
+                        onChange={e => setTemplateConfig(prev => ({ ...prev, show_per_day_column: e.target.checked }))}
+                        className="accent-[#07563D] w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 border border-gray-200 cursor-pointer">
+                      <span className="font-bold text-gray-800">Show OT Hours &amp; Rate Split</span>
+                      <input
+                        type="checkbox"
+                        checked={templateConfig.show_ot_breakdown ?? true}
+                        onChange={e => setTemplateConfig(prev => ({ ...prev, show_ot_breakdown: e.target.checked }))}
+                        className="accent-[#07563D] w-4 h-4"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {designerSection === 'branding' && (
+              <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-4">
+                <h3 className="text-sm font-bold text-gray-900 border-b border-gray-100 pb-3">
+                  Company Header Branding &amp; Authorized Contacts
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">Company Display Name</label>
+                    <input
+                      type="text"
+                      value={templateConfig.company_name}
+                      onChange={e => setTemplateConfig(prev => ({ ...prev, company_name: e.target.value }))}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">Unit / Branch Name</label>
+                    <input
+                      type="text"
+                      value={templateConfig.client_name_default}
+                      onChange={e => setTemplateConfig(prev => ({ ...prev, client_name_default: e.target.value }))}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-gray-700 font-bold mb-1">Company Registered Address</label>
+                    <textarea
+                      rows={2}
+                      value={templateConfig.company_address}
+                      onChange={e => setTemplateConfig(prev => ({ ...prev, company_address: e.target.value }))}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">Site HR Helpline</label>
+                    <input
+                      type="text"
+                      value={templateConfig.site_hr_phone}
+                      onChange={e => setTemplateConfig(prev => ({ ...prev, site_hr_phone: e.target.value }))}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">EPF / ESI Helpline</label>
+                    <input
+                      type="text"
+                      value={templateConfig.esi_epf_enquiry_phone}
+                      onChange={e => setTemplateConfig(prev => ({ ...prev, esi_epf_enquiry_phone: e.target.value }))}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-gray-700 font-bold mb-1">Footer Disclaimer</label>
+                    <input
+                      type="text"
+                      value={templateConfig.footer_disclaimer}
+                      onChange={e => setTemplateConfig(prev => ({ ...prev, footer_disclaimer: e.target.value }))}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {designerSection === 'components' && (
+              <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900">Payslip Components</h3>
+                    <p className="text-[11px] text-gray-500">Choose Always, Non-Zero, or Hide</p>
+                  </div>
+                  <div className="flex items-center gap-1 bg-gray-100 p-0.5 rounded-xl border border-gray-200 text-xs">
+                    {['all', 'Earning', 'Deduction'].map(cat => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCompCategoryFilter(cat)}
+                        className={cn(
+                          'px-2.5 py-1 rounded-lg font-bold text-[11px] capitalize transition-all cursor-pointer',
+                          compCategoryFilter === cat ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-500 hover:text-gray-900'
+                        )}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="max-h-[460px] overflow-y-auto divide-y divide-gray-100 pr-1">
+                  {filteredComponents.map(comp => (
+                    <div key={comp.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-gray-900 truncate">{comp.name}</div>
+                        <div className="text-[10px] text-gray-400 font-mono">{comp.code} • {comp.category}</div>
+                      </div>
+                      <div className="inline-flex items-center gap-1 bg-gray-100 p-0.5 rounded-lg border border-gray-200 text-[10px] shrink-0">
+                        {(['always', 'nonzero', 'hide'] as const).map(vis => (
+                          <button
+                            key={vis}
+                            type="button"
+                            onClick={() => handleToggleVisibility(comp.id, vis)}
+                            className={cn(
+                              'px-2 py-0.5 rounded font-bold capitalize cursor-pointer transition-all',
+                              comp.visibility === vis
+                                ? vis === 'always'
+                                  ? 'bg-[#07563D] text-white'
+                                  : vis === 'nonzero'
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-gray-600 text-white'
+                                : 'text-gray-500 hover:text-gray-900'
+                            )}
+                          >
+                            {vis === 'nonzero' ? 'Non-Zero' : vis}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
-
-              {/* Table */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
-                    <tr>
-                      <th className="p-3">Component Name</th>
-                      <th className="p-3">Type</th>
-                      <th className="p-3">Calculation Rule</th>
-                      <th className="p-3 text-center">Visibility</th>
-                      <th className="p-3 text-center">Order</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {filteredComponents.map(comp => (
-                      <tr key={comp.id} className="hover:bg-gray-50/70">
-                        <td className="p-3 font-bold text-gray-900">
-                          <div>{comp.name}</div>
-                          <span className="text-[10px] text-gray-400 font-mono">{comp.code}</span>
-                        </td>
-                        <td className="p-3">
-                          <Badge variant={comp.category === 'Earning' ? 'emerald' : comp.category === 'Deduction' ? 'rose' : 'blue'}>
-                            {comp.category}
-                          </Badge>
-                        </td>
-                        <td className="p-3 text-gray-600 font-medium">{comp.calculation_rule}</td>
-                        <td className="p-3 text-center">
-                          <div className="inline-flex items-center gap-1 bg-gray-100 p-0.5 rounded-lg border border-gray-200 text-[11px]">
-                            <button
-                              onClick={() => handleToggleVisibility(comp.id, 'always')}
-                              className={cn(
-                                "px-2 py-0.5 rounded font-bold transition-all",
-                                comp.visibility === 'always' ? "bg-[#07563D] text-white shadow-xs" : "text-gray-500 hover:text-gray-900"
-                              )}
-                              title="Always display on payslip"
-                            >
-                              Always
-                            </button>
-                            <button
-                              onClick={() => handleToggleVisibility(comp.id, 'nonzero')}
-                              className={cn(
-                                "px-2 py-0.5 rounded font-bold transition-all",
-                                comp.visibility === 'nonzero' ? "bg-blue-700 text-white shadow-xs" : "text-gray-500 hover:text-gray-900"
-                              )}
-                              title="Show only when amount > 0"
-                            >
-                              Non-Zero
-                            </button>
-                            <button
-                              onClick={() => handleToggleVisibility(comp.id, 'hide')}
-                              className={cn(
-                                "px-2 py-0.5 rounded font-bold transition-all",
-                                comp.visibility === 'hide' ? "bg-gray-600 text-white shadow-xs" : "text-gray-500 hover:text-gray-900"
-                              )}
-                              title="Hide from payslip"
-                            >
-                              Hide
-                            </button>
-                          </div>
-                        </td>
-                        <td className="p-3 text-center font-mono font-bold text-gray-600">{comp.order}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Branding & Contact Info */}
-            <div className="bg-white p-5 rounded-3xl border border-gray-200/80 shadow-2xs space-y-4">
-              <h3 className="text-sm font-bold text-gray-900 border-b border-gray-100 pb-3">
-                Company Header Branding & Authorized Contacts
-              </h3>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Company Display Name</label>
-                  <input
-                    type="text"
-                    value={templateConfig.company_name}
-                    onChange={e => setTemplateConfig(prev => ({ ...prev, company_name: e.target.value }))}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Client Unit Name</label>
-                  <input
-                    type="text"
-                    value={templateConfig.client_name_default}
-                    onChange={e => setTemplateConfig(prev => ({ ...prev, client_name_default: e.target.value }))}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-gray-700 font-bold mb-1">Company Registered Address</label>
-                  <textarea
-                    rows={2}
-                    value={templateConfig.company_address}
-                    onChange={e => setTemplateConfig(prev => ({ ...prev, company_address: e.target.value }))}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Site HR Helpline</label>
-                  <input
-                    type="text"
-                    value={templateConfig.site_hr_phone}
-                    onChange={e => setTemplateConfig(prev => ({ ...prev, site_hr_phone: e.target.value }))}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">EPF / ESI Helpline</label>
-                  <input
-                    type="text"
-                    value={templateConfig.esi_epf_enquiry_phone}
-                    onChange={e => setTemplateConfig(prev => ({ ...prev, esi_epf_enquiry_phone: e.target.value }))}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-mono"
-                  />
-                </div>
-              </div>
-            </div>
+            )}
           </div>
 
-          {/* Right Panel: Live Universal Blue Payslip Preview Canvas (5 Cols) */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="sticky top-6 space-y-4">
+          {/* Right Panel: Spacious Live A4 Payslip Canvas (7 Cols) */}
+          <div className="xl:col-span-7">
+            <div className="sticky top-6 bg-slate-100/80 p-4 sm:p-6 rounded-3xl border border-slate-200/90">
               {(() => {
                 const { viewModel } = PayslipGeneratorService.buildPayslipViewModel(
-                  'WF-1001',
-                  'August 2026',
-                  'org-main',
+                  sampleEmpId,
+                  samplePayPeriod,
+                  activeOrgId,
                   {
                     legalName: templateConfig.company_name,
                     displayName: templateConfig.client_name_default || templateConfig.company_name,
                     address: templateConfig.company_address,
+                    phone: templateConfig.site_hr_phone,
+                    email: templateConfig.email,
+                    website: templateConfig.website,
                     logoUrl: templateConfig.company_logo_url,
+                    logoPosition: templateConfig.logo_position || 'right',
+                    logoSize: templateConfig.logo_size || 'md',
+                    templateStyle: templateConfig.template_style || 'ModernMinimal',
+                    showYtdColumn: templateConfig.show_ytd_column ?? false,
                     footerText: templateConfig.footer_disclaimer,
                   }
                 );
+                const docElId = `payslip-doc-${viewModel.employee.employeeCode}`;
 
                 return (
                   <UniversalPayslipTemplate
                     documentModel={viewModel}
-                    onPrint={() => UniversalPayslipPdfService.printDocument(viewModel)}
-                    onDownloadPdf={() => UniversalPayslipPdfService.downloadPdf(viewModel)}
+                    onPrint={() => UniversalPayslipPdfService.printDocument(viewModel, docElId)}
+                    onDownloadPdf={() => UniversalPayslipPdfService.downloadPdf(viewModel, docElId)}
                     showActions={true}
                   />
                 );
@@ -563,29 +748,53 @@ export const PayrollSettingsView: React.FC = () => {
       {/* ========================================================================= */}
       {/* TAB 3: CORPORATE BANKING */}
       {/* ========================================================================= */}
-      {activeTab === 'banking' && (
+      {activeTab === 'banking' && !isJawinOrg && (
         <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-2xs space-y-4">
           <div className="flex justify-between items-center border-b border-gray-100 pb-3">
             <div>
               <h3 className="text-sm font-bold text-gray-900">Corporate Funding Accounts & Payment Advice Config</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Debit accounts and bank formats for salary batch settlement</p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Debit accounts and bank formats for <strong className="text-gray-800">{activeOrg?.display_name || activeOrg?.name || templateConfig.company_name}</strong> salary batch settlement
+              </p>
             </div>
             <Badge variant="emerald">Dual Maker-Checker Active</Badge>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-2">
-              <span className="text-xs font-bold text-gray-900 block">Primary Corporate Payout Account (HDFC Bank)</span>
-              <div className="text-gray-600 font-mono text-[11px]">Account No: 50200081928471 • IFSC: HDFC0001242</div>
-              <div className="text-gray-500 text-[11px]">Branch: Avinashi Road, Coimbatore, Tamil Nadu</div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-2">
-              <span className="text-xs font-bold text-gray-900 block">Secondary Escrow & Tax Account (SBI)</span>
-              <div className="text-gray-600 font-mono text-[11px]">Account No: 38192847192 • IFSC: SBIN0000842</div>
-              <div className="text-gray-500 text-[11px]">Branch: Main Branch, Coimbatore, Tamil Nadu</div>
-            </div>
-          </div>
+          {(() => {
+            const fundingAccounts = payrollApi.getCorporateFundingAccounts ? payrollApi.getCorporateFundingAccounts(activeOrgId) : [];
+            if (fundingAccounts && fundingAccounts.length > 0) {
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  {fundingAccounts.map((acc: any) => (
+                    <div key={acc.id} className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-2">
+                      <span className="text-xs font-bold text-gray-900 block">
+                        {acc.account_name || acc.bank_name} {acc.is_primary ? '(Primary)' : ''}
+                      </span>
+                      <div className="text-gray-600 font-mono text-[11px]">
+                        Account No: {acc.account_number} • IFSC: {acc.ifsc_code}
+                      </div>
+                      <div className="text-gray-500 text-[11px]">
+                        Branch: {acc.branch_name || 'Main Branch'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+            return (
+              <div className="p-5 rounded-2xl bg-gray-50 border border-dashed border-gray-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="font-bold text-gray-900 block">
+                    No Corporate Funding Account Configured for {activeOrg?.display_name || activeOrg?.name || 'this organization'}
+                  </span>
+                  <span className="text-gray-500 text-[11px]">
+                    Add your organization&apos;s corporate debit bank account &amp; IFSC in Bank Disbursement settings before generating NEFT/RTGS payout batches.
+                  </span>
+                </div>
+                <Badge variant="neutral">Tenant Scoped</Badge>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -597,7 +806,9 @@ export const PayrollSettingsView: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
             <div>
               <h3 className="text-sm font-bold text-gray-900">Monthly Payroll Execution Calendar & Cutoff Policies</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Deterministic cutoff rules for attendance synchronization, standard monthly working days, and wage basis</p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Deterministic cutoff rules for <strong className="text-gray-800">{activeOrg?.display_name || activeOrg?.name || templateConfig.company_name}</strong> ({samplePayPeriod})
+              </p>
             </div>
             <Badge variant="emerald">Active Calendar Schedule</Badge>
           </div>
@@ -606,18 +817,22 @@ export const PayrollSettingsView: React.FC = () => {
             <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-1">
               <span className="text-[10px] font-bold text-gray-400 uppercase font-mono">Monthly Pay Cycle</span>
               <div className="text-sm font-black text-gray-900 font-mono">01st to End of Month</div>
-              <p className="text-[11px] text-gray-500">Standard 30/31 days calendar basis</p>
+              <p className="text-[11px] text-gray-500">Active Cycle: {samplePayPeriod}</p>
             </div>
 
             <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-1">
               <span className="text-[10px] font-bold text-gray-400 uppercase font-mono">Standard Working Days Basis</span>
-              <div className="text-sm font-black text-emerald-800 font-mono">25.0 Fixed Days / Month</div>
-              <p className="text-[11px] text-gray-500">Scheduled base working days per worker</p>
+              <div className="text-sm font-black text-emerald-800 font-mono">
+                {activeOtPolicy?.working_days_divisor ?? 30}.0 Days / Month ({activeOtPolicy?.working_hours_per_day ?? 8}h Payable)
+              </div>
+              <p className="text-[11px] text-gray-500">
+                OT Rate: {activeOtPolicy?.company_multiplier ? `${activeOtPolicy.company_multiplier.toFixed(2)}x` : '1.00x'} • Synced from OT Policy
+              </p>
             </div>
 
             <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-1">
               <span className="text-[10px] font-bold text-gray-400 uppercase font-mono">Disbursement Day</span>
-              <div className="text-sm font-black text-[#07563D] font-mono">Last Working Day (31st)</div>
+              <div className="text-sm font-black text-[#07563D] font-mono">End of Month / 01st–05th</div>
               <p className="text-[11px] text-gray-500">Bank transfer file staged for Maker signoff</p>
             </div>
           </div>

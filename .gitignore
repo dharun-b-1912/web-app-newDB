@@ -68,36 +68,47 @@ flutter_app/
 # Vendor Binaries & Large Setup Files
 Essl Support files/
 
-# Playwright
+# Credentials & Secrets (Protected)
+credentials/
+1 PRIVATE KEY/
+rzp-key.csv
+upload_certificate.*
+*.der
+*.pem
+*.jks
+
+# Mobile Artifacts & Binaries
+artifacts/
+*.aab
+*.apk
+*.dll
+
+# Client Data & Test Data
+data/
+Test Data/
+
+# Tools & Support Files
+tools/
+Essl Support files/
+
+# Playwright & Tests
 /test-results/
 /playwright-report/
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
-*.aab
-*.apk
 
-# Scratch and Temp
-scratch/
-*.dll
-*.tar.gz
-1 PRIVATE KEY/
-*.pdf
-!Test Data/MIS REPORT TEST/*.pdf
-/*.cjs
-/*.mjs
-/*.pptx
-/presentation/
-schema_keys.json
+# Recordings & Media
 demo_recording/
 recordings/
-upload_certificate.*
-*.der
-*.pem
-artifacts/
-assets/
-JOY PeopleHR Corporate Logo.png
+flight-records/
 
-
-rzp-key.csv
+# Scratch and Temp Packages
+scratch/
+*.tar.gz
 deploy_package.tar.gz
+schema_keys.json
+
+*.jks
+*.keystore
+key.properties

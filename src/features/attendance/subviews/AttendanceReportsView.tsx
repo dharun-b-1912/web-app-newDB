@@ -431,13 +431,17 @@ export const AttendanceReportsView: React.FC = () => {
         dailyData?.organizationId ||
         weeklyData?.organizationId ||
         monthlyData?.organizationId ||
-        '0c621892-e938-4707-9957-13534ea32c19',
+        api.getActiveCompany()?.organization_id ||
+        (api as any).getOrganizationSync?.()?.id ||
+        '',
       companyName:
         dailyData?.companyName ||
         weeklyData?.companyName ||
         monthlyData?.companyName ||
+        api.getActiveCompany()?.trade_name ||
         api.getActiveCompany()?.legal_name ||
-        'Electra EV',
+        (api as any).getOrganizationSync?.()?.name ||
+        'Organization Scoped',
       daily: dailyData,
       weekly: weeklyData,
       monthly: monthlyData,

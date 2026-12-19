@@ -157,11 +157,16 @@ export const DisbursementBatchDetailModal: React.FC<DisbursementBatchDetailModal
     }
   };
 
-  // Download Bank File
-  const handleDownloadFile = (tmplId?: string) => {
+  // Download Bank File (TXT / CSV / Excel)
+  const handleDownloadFile = async (tmplId?: string, formatOverride?: 'TXT' | 'CSV' | 'XLSX') => {
     try {
       const targetId = tmplId || selectedDownloadTemplateId || batch.template_id;
-      const fileData = payrollApi.generateBankFile(batch.id, targetId);
+      if (formatOverride === 'XLSX') {
+        const res = await payrollApi.downloadBankDisbursementExcel(batch.id, targetId);
+        showToast(`✓ Downloaded ${res.fileName}`);
+        return;
+      }
+      const fileData = payrollApi.generateBankFile(batch.id, targetId, undefined, formatOverride);
       const blob = new Blob([fileData.content], { type: fileData.mimeType });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -997,19 +1002,37 @@ export const DisbursementBatchDetailModal: React.FC<DisbursementBatchDetailModal
                           </div>
                         </div>
 
-                        <div className="pt-3 mt-3 border-t border-gray-100 flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-gray-400 font-mono">{tmpl.delimiter === ',' ? 'Comma Separated' : 'Pipe Delimited'}</span>
-                          <Button
-                            size="xs"
-                            variant={isDefault ? "primary" : "outline"}
-                            onClick={() => handleDownloadFile(tmpl.id)}
-                            className={cn(
-                              "text-[11px] font-bold rounded-lg cursor-pointer",
-                              isDefault ? "bg-[#07563D] hover:bg-[#064e37] text-white" : "border-gray-200 text-gray-700 hover:bg-gray-50"
-                            )}
-                          >
-                            <Download className="w-3 h-3 mr-1" /> Export {tmpl.file_type}
-                          </Button>
+                        <div className="pt-3 mt-3 border-t border-gray-100 flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10px] text-gray-400 font-mono">TXT | CSV | Excel</span>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => handleDownloadFile(tmpl.id, 'TXT')}
+                              className="text-[10px] font-bold rounded-lg cursor-pointer border-gray-200 text-gray-700 hover:bg-gray-50"
+                            >
+                              <Download className="w-3 h-3 mr-1" /> TXT
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => handleDownloadFile(tmpl.id, 'CSV')}
+                              className="text-[10px] font-bold rounded-lg cursor-pointer border-gray-200 text-gray-700 hover:bg-gray-50"
+                            >
+                              <Download className="w-3 h-3 mr-1" /> CSV
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant={isDefault ? "primary" : "outline"}
+                              onClick={() => handleDownloadFile(tmpl.id, 'XLSX')}
+                              className={cn(
+                                "text-[10px] font-bold rounded-lg cursor-pointer",
+                                isDefault ? "bg-[#07563D] hover:bg-[#064e37] text-white" : "border-emerald-200 text-[#07563D] hover:bg-emerald-50"
+                              )}
+                            >
+                              <Download className="w-3 h-3 mr-1" /> Excel
+                            </Button>
+                          </div>
                         </div>
                       </div>
                     );

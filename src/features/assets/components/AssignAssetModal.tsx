@@ -108,7 +108,7 @@ export const AssignAssetModal: React.FC<AssignAssetModalProps> = ({
       onSuccess();
       onClose();
     } catch (err: any) {
-      showToast(err.message || 'Failed to record assignment in Supabase.', 'error');
+      showToast(err.message || 'Failed to record assignment.', 'error');
     } finally {
       setIsSubmitting(false);
     }

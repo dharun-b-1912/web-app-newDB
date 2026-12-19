@@ -1353,14 +1353,14 @@ export const attendanceReportExportService = {
         properties: { tabColor: { argb: '0F172A' } },
       });
 
-      wsMonthLedger.mergeCells('A1', 'J1');
+      wsMonthLedger.mergeCells('A1', 'L1');
       wsMonthLedger.getCell('A1').value = `${company} — Monthly Employee Workforce Master Attendance Ledger`;
       wsMonthLedger.getCell('A1').font = { name: 'Calibri', bold: true, size: 12, color: { argb: 'FFFFFFFF' } };
       wsMonthLedger.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
       wsMonthLedger.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
       wsMonthLedger.getRow(1).height = 24;
 
-      const mFullHeaders = ['Emp Code', 'Employee Name', 'Department', 'Designation', 'Shift Assigned', 'Scheduled Days', 'Days Present', 'Days Late', 'Total Work Hours', 'Monthly Attendance %'];
+      const mFullHeaders = ['Emp Code', 'Employee Name', 'Department', 'Designation', 'Shift Assigned', 'Scheduled Days', 'Days Present', 'Half Days', 'Days Late', 'Total Work Hours', 'Overtime Hours', 'Monthly Attendance %'];
       const rMFullH = wsMonthLedger.getRow(3);
       mFullHeaders.forEach((h, idx) => {
         const c = rMFullH.getCell(idx + 1);
@@ -1372,45 +1372,53 @@ export const attendanceReportExportService = {
 
       let mLedIdx = 4;
       const monthLedgerSource = (options.monthlyEmployeeLedger && options.monthlyEmployeeLedger.length > 0)
-        ? options.monthlyEmployeeLedger
+        ? [...options.monthlyEmployeeLedger].sort((a: any, b: any) => String(a.employeeCode || '').localeCompare(String(b.employeeCode || ''), undefined, { numeric: true }))
         : rows.map(r => ({
             employeeCode: r.emp.employee_code || '',
             employeeName: r.record?.employee_name || '',
             department: r.emp.department_name || r.emp.department || 'General',
             designation: r.emp.designation_title || r.emp.designation || 'Staff',
-            shift: r.shift?.shift_code || 'GEN-09',
+            shift: (r.shift as any)?.code || r.shift?.shift_code || 'GEN-01',
             scheduledDays: curDayNum,
             presentDays: (r.record?.status === 'Present' || !!r.record?.first_check_in) ? 1 : 0,
-            lateDays: (r.record?.late_minutes || 0) > 0 ? 1 : 0,
+            halfDays: String(r.record?.status || '').toUpperCase() === 'HALF_DAY' ? 1 : 0,
+            lateDays: ((r.record as any)?.late_entry_minutes ?? r.record?.late_minutes ?? 0) > 0 ? 1 : 0,
             totalWorkMinutes: r.record?.total_work_minutes || r.record?.net_working_minutes || 0,
+            totalOtMinutes: r.record?.overtime_minutes || 0,
             attendancePct: (r.record?.status === 'Present' || !!r.record?.first_check_in) ? 100 : 0,
           }));
 
-      monthLedgerSource.forEach((empItem: any) => {
+      monthLedgerSource.forEach((empItem: any, rowNum: number) => {
         const row = wsMonthLedger.getRow(mLedIdx);
         const workHoursStr = formatMinutesToHoursStr(empItem.totalWorkMinutes);
+        const otHoursStr = formatMinutesToHoursStr(empItem.totalOtMinutes || 0);
         row.getCell(1).value = empItem.employeeCode;
         row.getCell(2).value = empItem.employeeName;
         row.getCell(3).value = empItem.department;
         row.getCell(4).value = empItem.designation;
-        row.getCell(5).value = empItem.shift || 'GEN-09';
+        row.getCell(5).value = empItem.shift || 'GEN-01';
         row.getCell(6).value = `${empItem.scheduledDays} Days`;
         row.getCell(7).value = `${empItem.presentDays} Days`;
-        row.getCell(8).value = `${empItem.lateDays} Days`;
-        row.getCell(9).value = workHoursStr;
-        row.getCell(10).value = `${empItem.attendancePct}%`;
+        row.getCell(8).value = `${empItem.halfDays || 0} Days`;
+        row.getCell(9).value = `${empItem.lateDays} Days`;
+        row.getCell(10).value = workHoursStr;
+        row.getCell(11).value = otHoursStr;
+        row.getCell(12).value = `${empItem.attendancePct}%`;
 
-        for (let c = 1; c <= 10; c++) {
+        for (let c = 1; c <= 12; c++) {
           const cell = row.getCell(c);
           cell.font = { name: 'Calibri', size: 9 };
           cell.alignment = { horizontal: c >= 6 ? 'center' : 'left', vertical: 'middle' };
+          if (rowNum % 2 === 1) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          }
           applyBorders(cell);
         }
         mLedIdx++;
       });
 
       wsMonthLedger.columns = [
-        { width: 14 }, { width: 24 }, { width: 18 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 18 }, { width: 20 }
+        { width: 14 }, { width: 24 }, { width: 20 }, { width: 20 }, { width: 14 }, { width: 15 }, { width: 15 }, { width: 13 }, { width: 13 }, { width: 18 }, { width: 16 }, { width: 20 }
       ];
     }
 

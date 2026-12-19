@@ -58,6 +58,7 @@ import { useAuth } from '../../../hooks/useAuth';
 export const AttendancePolicyConfigView: React.FC = () => {
   const { showToast } = useToast();
   const { user } = useAuth();
+  const currentOrgId = user?.organization_id || (user as any)?.tenant_id || '';
 
   const [policies, setPolicies] = useState<AttendancePolicy[]>([]);
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'DRAFT' | 'SCHEDULED' | 'SUSPENDED' | 'ARCHIVED'>('ALL');
@@ -454,7 +455,7 @@ export const AttendancePolicyConfigView: React.FC = () => {
     }
 
     const policyPayload: Omit<AttendancePolicy, 'id' | 'version' | 'created_at' | 'updated_at'> = {
-      tenant_id: '0c621892-e938-4707-9957-13534ea32c19',
+      tenant_id: currentOrgId || '',
       policy_code: pCode,
       policy_name: pName,
       policy_type: pType,

@@ -86,8 +86,13 @@ class WorkforceIdentityEngine {
           .update({ current_sequence: nextSeq, updated_at: new Date().toISOString() })
           .eq('id', rule.id);
       } else {
-        // Query current max count
-        const { count } = await supabase.from('employees').select('id', { count: 'exact', head: true });
+        // Query current max count scoped to active organization
+        const activeOrgId = (options as any)?.organizationId || (typeof window !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null);
+        let countQ = supabase.from('employees').select('id', { count: 'exact', head: true });
+        if (activeOrgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrgId)) {
+          countQ = countQ.eq('organization_id', activeOrgId);
+        }
+        const { count } = await countQ;
         nextSeq = (count || 0) + 1;
       }
 
@@ -113,9 +118,14 @@ class WorkforceIdentityEngine {
    */
   async checkForDuplicates(params: DuplicateCheckParams): Promise<DuplicateMatchResult> {
     try {
-      const { data: emps, error } = await supabase
+      const activeOrgId = (params as any)?.organizationId || (typeof window !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null);
+      let dupQ = supabase
         .from('employees')
         .select('id, employee_code, first_name, last_name, status, work_email, profile, company_name, designation_title, department_name, employment');
+      if (activeOrgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrgId)) {
+        dupQ = dupQ.eq('organization_id', activeOrgId);
+      }
+      const { data: emps, error } = await dupQ;
 
       if (error || !emps) {
         return { hasDuplicate: false };

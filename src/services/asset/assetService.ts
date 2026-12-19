@@ -61,7 +61,7 @@ class AssetService {
 
     const fetchPromise = (async () => {
       try {
-        const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+        const client = supabase;
         const query = client
           .from('assets')
           .select('*')
@@ -243,7 +243,7 @@ class AssetService {
     deductionAmount?: number;
     description?: string;
   }): Promise<UniversalAsset> {
-    const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+    const client = supabase;
 
     // Resolve company and organization context strictly
     const activeComp = typeof api !== 'undefined' && api.getActiveCompany ? api.getActiveCompany() : null;
@@ -331,7 +331,7 @@ class AssetService {
    * Update Asset status in Supabase (e.g. from Available to Assigned or Retired)
    */
   async updateAssetStatus(assetId: string, status: string, orgId?: string): Promise<void> {
-    const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+    const client = supabase;
     const targetOrg = resolveTargetOrg(orgId);
     if (!targetOrg) return;
 
@@ -361,7 +361,7 @@ class AssetService {
    * Delete asset from Supabase
    */
   async deleteAsset(assetId: string, orgId?: string): Promise<void> {
-    const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+    const client = supabase;
     const targetOrg = resolveTargetOrg(orgId);
     if (!targetOrg) {
       throw new Error('Tenant organization context is required to delete an asset.');

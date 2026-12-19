@@ -238,7 +238,10 @@ export const DeviceUsersManagerModal: React.FC<DeviceUsersManagerModalProps> = (
         if (evt.summary) {
           setLastSyncSummary(evt.summary);
         }
-        showToast(evt.message, evt.status === 'COMPLETED' ? 'success' : 'error');
+        const fallbackMsg = evt.status === 'COMPLETED'
+          ? 'Device user sync completed.'
+          : 'Device user sync failed — terminal did not respond.';
+        showToast(evt.message || fallbackMsg, evt.status === 'COMPLETED' ? 'success' : 'error');
         loadEnterpriseUsers();
         loadHistory();
       }

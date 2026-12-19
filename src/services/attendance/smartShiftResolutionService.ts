@@ -160,6 +160,32 @@ export const ELECTRA_EV_SHIFTS: Array<Partial<ShiftMaster> & { id: string; code:
   },
 ];
 
+// Jawin Technocrafts Morning (09:00 AM - 06:00 PM) & Night (09:00 PM - 06:00 AM) Shifts
+export const JAWIN_SHIFTS: Array<Partial<ShiftMaster> & { id: string; code: string; name: string; start_time: string; end_time: string; grace_entry_minutes: number; grace_exit_minutes: number; is_overnight: boolean; attendance_date_cutoff?: string }> = [
+  {
+    id: '62f03b20-afa7-445f-bf84-32c5644af98f',
+    code: 'GEN-01',
+    name: 'General Shift (09:00 AM - 06:00 PM)',
+    start_time: '09:00:00',
+    end_time: '18:00:00',
+    grace_entry_minutes: 15,
+    grace_exit_minutes: 15,
+    is_overnight: false,
+    attendance_date_cutoff: '06:00:00',
+  },
+  {
+    id: '08371761-d5b8-481c-b46c-91556fbd3499',
+    code: 'NGT-01',
+    name: 'Night Shift (09:00 PM - 06:00 AM)',
+    start_time: '21:00:00',
+    end_time: '06:00:00',
+    grace_entry_minutes: 15,
+    grace_exit_minutes: 15,
+    is_overnight: true,
+    attendance_date_cutoff: '09:00:00',
+  },
+];
+
 class SmartShiftResolutionService {
   private activeShiftsCache: Map<string, any[]> = new Map();
   private cacheTimestamp: number = 0;
@@ -187,6 +213,10 @@ class SmartShiftResolutionService {
         return data;
       }
     } catch (_) {}
+
+    if (organizationId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005') {
+      return JAWIN_SHIFTS;
+    }
 
     if (organizationId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || organizationId === 'electra-ev') {
       return ELECTRA_EV_SHIFTS;
@@ -496,8 +526,8 @@ class SmartShiftResolutionService {
       );
     }
 
-    // 2. Strict Night Shift (NS-01) is locked
-    if (assignedShift && assignedShift.is_overnight) {
+    // 2. Strict Night Shift lock (only in FIXED/HYBRID mode; ADAPTIVE_SHIFT scores actual punch time)
+    if (mode !== 'ADAPTIVE_SHIFT' && assignedShift && assignedShift.is_overnight) {
       return this.buildResult(
         assignedShift,
         'APPROVED_EMPLOYEE_ASSIGNMENT',

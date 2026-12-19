@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { FileSpreadsheet, CheckCircle2, Copy, Sparkles } from 'lucide-react';
 import { cn } from '../../../lib/utils';
+import { VendorInvoicePrintService } from '../../../services/vendor/vendorInvoicePrintService';
 
 export interface ExcelBreakupProps {
   contractWages?: number;
@@ -20,6 +21,7 @@ export interface ExcelBreakupProps {
   canteenDeduction?: number;
   periodText?: string;
   clientName?: string;
+  agencyName?: string;
   className?: string;
 }
 
@@ -29,12 +31,13 @@ export const ExcelBreakupView: React.FC<ExcelBreakupProps> = ({
   esiWagesBase,
   pfEmployerRate = 13.0,
   esiEmployerRate = 3.25,
-  serviceChargeRate = 6.0,
+  serviceChargeRate = 8.5,
   roomAllowanceAmount = 0,
   transportAllowanceAmount = 0,
   canteenDeduction = 0,
-  periodText = '26.08.2026 TO 25.09.2026',
-  clientName = 'Watertec India Private Limited - Unit - Ill',
+  periodText = '21.11.2026 TO 20.12.2026',
+  clientName = 'Electra EV (Coimbatore Assembly Plant)',
+  agencyName = 'Joy Corporate Solutions Private Limited',
   className,
 }) => {
   const [displayMode, setDisplayMode] = useState<'ROUNDED' | 'DECIMAL'>('ROUNDED');
@@ -52,34 +55,38 @@ export const ExcelBreakupView: React.FC<ExcelBreakupProps> = ({
   // 5 & 6. Room & Transport Allowances
   const totalAllowanceExact = roomAllowanceAmount + transportAllowanceAmount;
 
-  // Subtotal = 101,505.58 (rounded = 101,506)
-  const subtotalExact = contractWages + pfAmountExact + esiAmountExact + scAmountExact + totalAllowanceExact; // 101505.58
-  // CGST @ 9% on Billing Amount = 9,135.50 (rounded = 9,136)
-  const cgstExact = Math.round(subtotalExact * 0.09 * 100) / 100; // 9135.50
-  // SGST @ 9% on Billing Amount = 9,135.50 (rounded = 9,136)
-  const sgstExact = Math.round(subtotalExact * 0.09 * 100) / 100; // 9135.50
-  // Grand Total = 119,776.58 (rounded = 119,777)
-  const grandTotalExact = Math.round((subtotalExact + cgstExact + sgstExact) * 100) / 100; // 119776.58
+  // Subtotal
+  const subtotalExact = contractWages + pfAmountExact + esiAmountExact + scAmountExact + totalAllowanceExact;
+  // CGST @ 9% on Billing Amount
+  const cgstExact = Math.round(subtotalExact * 0.09 * 100) / 100;
+  // SGST @ 9% on Billing Amount
+  const sgstExact = Math.round(subtotalExact * 0.09 * 100) / 100;
+  // Grand Total
+  const grandTotalExact = Math.round((subtotalExact + cgstExact + sgstExact) * 100) / 100;
 
   const fmt = (exact: number) => {
     if (displayMode === 'ROUNDED') {
-      return Math.round(exact).toString();
+      return Math.round(exact).toLocaleString('en-IN');
     }
-    return exact.toFixed(2);
+    return exact.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
+
+  const grandTotalWords = grandTotalExact > 0
+    ? VendorInvoicePrintService.numberToWords(Math.round(grandTotalExact))
+    : 'Zero Only';
 
   const handleCopy = () => {
     const text = `S.NO.\tPARTICULARS\tAMOUNT
 1\tBeing the Contract Services for supply of manpower your Factory permises from ${periodText}\t${fmt(contractWages)}
-2\tP.F.Employer Contribution @ ${pfEmployerRate}% Rs. ${regularWagesBase}\t${fmt(pfAmountExact)}
-3\tE.S.I Employer Contribution @ ${esiEmployerRate}% Rs. ${regularWagesBase}\t${fmt(esiAmountExact)}
+2\tP.F.Employer Contribution @ ${pfEmployerRate}% Rs. ${regularWagesBase.toLocaleString('en-IN')}\t${fmt(pfAmountExact)}
+3\tE.S.I Employer Contribution @ ${esiEmployerRate}% Rs. ${effectiveEsiBase.toLocaleString('en-IN')}\t${fmt(esiAmountExact)}
 4\tService Charges @ ${serviceChargeRate}% on Gross\t${fmt(scAmountExact)}
-5\tADD Room Allowance @ 50 & Transport Allowance @ 30\t${fmt(totalAllowanceExact)}
+5\tADD Room Allowance & Transport Allowance\t${fmt(totalAllowanceExact)}
 TOTAL\t\t${fmt(subtotalExact)}
 7\tCGST @ 9% on Billing Amount\t${fmt(cgstExact)}
 8\tSGST @ 9% on Billing Amount\t${fmt(sgstExact)}
 GRAND TOTAL\t\t${fmt(grandTotalExact)}
-Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
+${grandTotalWords}`;
 
     navigator.clipboard.writeText(text);
     setCopied(true);
@@ -119,7 +126,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
                   : "text-gray-600 hover:text-gray-900"
               )}
             >
-              Excel Clean (79215 / 119777)
+              Rounded (₹{Math.round(subtotalExact).toLocaleString('en-IN')})
             </button>
             <button
               onClick={() => setDisplayMode('DECIMAL')}
@@ -130,7 +137,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
                   : "text-gray-600 hover:text-gray-900"
               )}
             >
-              Exact Decimals (.70 / .58)
+              Exact Decimals
             </button>
           </div>
 
@@ -154,7 +161,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
         <div className="text-[10px] text-gray-700 mt-1 flex justify-between px-2 font-semibold">
           <span>Client: <strong>{clientName}</strong></span>
           <span>Period: <strong className="font-mono">{periodText}</strong></span>
-          <span>Agency: <strong>JOY MANPOWER SERVICE</strong></span>
+          <span>Agency: <strong>{agencyName}</strong></span>
         </div>
       </div>
 
@@ -176,9 +183,9 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
               </td>
               <td className="border-r-2 border-black py-3 px-4 font-bold text-gray-900 leading-snug">
                 <div>Being the Contract Services for supply of manpower</div>
-                <div>your Factory permises from {periodText}</div>
+                <div>your Factory premises from {periodText}</div>
                 <div className="text-[10px] font-normal text-gray-500 font-mono mt-0.5">
-                  Source: Workings!K27 (Regular ₹52,390 + OT ₹26,825)
+                  Source: Authoritative Biometric Muster &amp; Verified Attendance ({clientName})
                 </div>
               </td>
               <td className="py-3 px-4 text-right font-black font-mono text-base align-middle">
@@ -194,8 +201,8 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
               <td className="border-r-2 border-black py-2 px-0 font-bold">
                 <div className="flex items-center justify-between">
                   <span className="px-4">P.F.Employer Contribution @ {pfEmployerRate}% Rs.</span>
-                  <span className="border-l-2 border-black px-4 py-2 font-mono font-bold text-right w-28 bg-gray-50/50">
-                    {regularWagesBase}
+                  <span className="border-l-2 border-black px-4 py-2 font-mono font-bold text-right w-32 bg-gray-50/50">
+                    {regularWagesBase.toLocaleString('en-IN')}
                   </span>
                 </div>
               </td>
@@ -212,8 +219,8 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
               <td className="border-r-2 border-black py-2 px-0 font-bold">
                 <div className="flex items-center justify-between">
                   <span className="px-4">E.S.I Employer Contribution @ {esiEmployerRate}% Rs.</span>
-                  <span className="border-l-2 border-black px-4 py-2 font-mono font-bold text-right w-28 bg-gray-50/50">
-                    {regularWagesBase}
+                  <span className="border-l-2 border-black px-4 py-2 font-mono font-bold text-right w-32 bg-gray-50/50">
+                    {effectiveEsiBase.toLocaleString('en-IN')}
                   </span>
                 </div>
               </td>
@@ -230,7 +237,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
               <td className="border-r-2 border-black py-2.5 px-4 font-bold">
                 Service Charges @ {serviceChargeRate}% on Gross
                 <span className="text-[10px] font-normal text-gray-500 font-mono block">
-                  Breakup!E9 = ₹{contractWages} × 8%
+                  Contract Basis: ₹{fmt(contractWages)} × {serviceChargeRate}%
                 </span>
               </td>
               <td className="py-2.5 px-4 text-right font-black font-mono text-base">
@@ -238,25 +245,25 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
               </td>
             </tr>
 
-            {/* ROW 5 & 6: Allowances (Merged in Excel Cell E10 = 7440) */}
+            {/* ROW 5 & 6: Allowances */}
             <tr className="border-b border-black">
               <td className="border-r-2 border-black py-2 px-3 text-center font-bold align-top">
                 5
               </td>
               <td className="border-r-2 border-black py-2 px-0 font-bold">
                 <div className="flex items-center justify-between border-b border-black py-1.5 px-4">
-                  <span>ADD Room Allowance @ 50</span>
+                  <span>ADD Room Allowance</span>
                   <span className="text-[10px] text-gray-500 font-mono font-normal">
-                    (93 W Days × 50 = ₹{fmt(roomAllowanceAmount)})
+                    (Authorized Site Room Subsidy: ₹{fmt(roomAllowanceAmount)})
                   </span>
                 </div>
                 <div className="flex items-center justify-between py-1.5 px-4">
                   <span className="flex items-center gap-2">
                     <span className="text-gray-400 font-mono text-[10px]">6.</span>
-                    <span>ADD Transport Allowance @ 30</span>
+                    <span>ADD Transport Allowance</span>
                   </span>
                   <span className="text-[10px] text-gray-500 font-mono font-normal">
-                    (93 W Days × 30 = ₹{fmt(transportAllowanceAmount)})
+                    (Authorized Site Transport: ₹{fmt(transportAllowanceAmount)})
                   </span>
                 </div>
               </td>
@@ -269,7 +276,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
             <tr className="border-b-2 border-black font-black text-sm">
               <td className="border-r-2 border-black py-2.5 px-3 text-center"></td>
               <td className="border-r-2 border-black py-2.5 px-4 text-center uppercase tracking-wider">
-                TOTAL
+                TOTAL TAXABLE VALUE
               </td>
               <td className="py-2.5 px-4 text-right font-black font-mono text-base bg-gray-50">
                 {fmt(subtotalExact)}
@@ -316,7 +323,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
             {/* RUPEES IN WORDS ROW */}
             <tr>
               <td colSpan={3} className="py-3 px-4 text-left font-bold text-xs bg-gray-50 border-t border-black">
-                Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-
+                Rupees : {grandTotalWords} /-
               </td>
             </tr>
           </tbody>
@@ -326,7 +333,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
       {/* Official Print Signatures & Statutory Note — Only visible in print */}
       <div className="hidden print:block pt-3 space-y-4">
         <div className="text-[8.5px] text-gray-700 leading-normal border border-dashed border-gray-400 p-2 rounded bg-gray-50/50">
-          <strong>Statutory Compliance Certification:</strong> We hereby certify that the employer contributions towards Provident Fund (₹6,810.70) and Employee State Insurance (₹1,702.68) listed above will be remitted to the respective statutory authorities under Challan/TRRN by the 15th of the succeeding month, and electronic receipts will be uploaded to the Joy PeopleHR Statutory Vault.
+          <strong>Statutory Compliance Certification:</strong> We hereby certify that the employer contributions towards Provident Fund (₹{fmt(pfAmountExact)}) and Employee State Insurance (₹{fmt(esiAmountExact)}) listed above will be remitted to the respective statutory authorities under Challan/TRRN by the 15th of the succeeding month, and electronic receipts will be uploaded to the Joy PeopleHR Statutory Vault.
         </div>
 
         <div className="flex justify-between items-end pt-6 px-4 text-center text-[10px]">
@@ -339,7 +346,7 @@ Rupees : One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only /-`;
             <div className="text-gray-600 text-[9px]">Client HR / Accounts</div>
           </div>
           <div className="border-t border-black pt-1 w-44">
-            <div className="font-bold">For JOY MANPOWER SERVICE</div>
+            <div className="font-bold">For {agencyName}</div>
             <div className="text-gray-600 text-[9px]">Authorized Signatory &amp; Stamp</div>
           </div>
         </div>

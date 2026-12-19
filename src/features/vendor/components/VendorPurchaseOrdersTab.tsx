@@ -71,13 +71,13 @@ export const VendorPurchaseOrdersTab: React.FC<Props> = ({
   const [changeCategory, setChangeCategory] = useState('PRICING_QUANTITY');
 
   // Create PO Form State
-  const [newVendorId, setNewVendorId] = useState(vendorId || 'JOY MANPOWER SERVICE');
+  const [newVendorId, setNewVendorId] = useState(vendorId || 'Joy Corporate Solutions');
   const [newPoNumber, setNewPoNumber] = useState(
     `PO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
   );
-  const [newContractRef, setNewContractRef] = useState('CON-ARJUNA-MANPOWER-2026');
+  const [newContractRef, setNewContractRef] = useState('CON-EEV-JCS-2026-01');
   const [newServicePeriod, setNewServicePeriod] = useState(new Date().toISOString().substring(0, 7));
-  const [newDeliveryLocation, setNewDeliveryLocation] = useState('Arjuna Natural Plant Site - Unit 2');
+  const [newDeliveryLocation, setNewDeliveryLocation] = useState('Electra EV Coimbatore Assembly Plant');
   const [newDepartment, setNewDepartment] = useState('Manpower & Operations');
   const [newCostCenter, setNewCostCenter] = useState('CC-OPS-MFG');
   const [newNotes, setNewNotes] = useState('Authorized Manpower Deployment PO as per master service agreement.');
@@ -105,7 +105,7 @@ export const VendorPurchaseOrdersTab: React.FC<Props> = ({
     setError(null);
     const res = await PurchaseOrderService.getPurchaseOrders({
       organizationId: viewMode === 'COMPANY' ? effectiveOrgId : undefined,
-      vendorId: viewMode === 'VENDOR' ? (vendorId || 'JOY MANPOWER SERVICE') : undefined,
+      vendorId: viewMode === 'VENDOR' ? (vendorId || 'Joy Corporate Solutions') : undefined,
     });
 
     if (res.success) {
@@ -358,7 +358,7 @@ export const VendorPurchaseOrdersTab: React.FC<Props> = ({
                       <FileText className="w-4 h-4 text-[#047857]" />
                       <span className="font-mono">{po.poNumber}</span>
                     </td>
-                    <td className="px-4 py-3.5 font-medium text-gray-800">{po.vendorName || 'JOY MANPOWER SERVICE'}</td>
+                    <td className="px-4 py-3.5 font-medium text-gray-800">{po.vendorName || 'Joy Corporate Solutions'}</td>
                     <td className="px-4 py-3.5 font-mono text-gray-600">{po.servicePeriod}</td>
                     <td className="px-4 py-3.5 text-gray-500">{po.poDate}</td>
                     <td className="px-4 py-3.5 text-right font-bold text-gray-900 font-mono text-sm">
@@ -687,8 +687,7 @@ export const VendorPurchaseOrdersTab: React.FC<Props> = ({
                   onChange={(e) => setNewVendorId(e.target.value)}
                   className="w-full p-2 border border-gray-200 rounded-xl bg-gray-50 font-bold text-gray-900"
                 >
-                  <option value="JOY MANPOWER SERVICE">JOY MANPOWER SERVICE (VND-JOY-01)</option>
-                  <option value="VND-ARJUNA-01">Arjuna Facility Services</option>
+                  <option value="Joy Corporate Solutions">Joy Corporate Solutions (VND-JMS-EEV)</option>
                 </select>
               </div>
 

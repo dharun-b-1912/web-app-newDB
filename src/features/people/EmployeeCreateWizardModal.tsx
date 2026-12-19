@@ -15,7 +15,7 @@ import {
   WorkMode,
   EmployeeStatus,
 } from '../../types';
-import { api, isValidUUID } from '../../services/api';
+import { api, isValidUUID, getActiveOrgId } from '../../services/api';
 import { onboardingService } from '../../services/onboardingService';
 import { hrEventBus } from '../../services/hrEventBus';
 import { payrollApi, fetchStatutoryConfigFromDb } from '../../services/payrollApi';
@@ -152,6 +152,8 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
 
     // Compensation & CTC
     compensation_basis: 'CTC_INCLUSIVE' as 'CTC_INCLUSIVE' | 'GROSS_BASED',
+    pay_basis: 'MONTHLY_FIXED' as 'MONTHLY_FIXED' | 'DAILY_RATE',
+    daily_rate: 0,
     salary_structure_code: 'CORP_STD_01',
     salary_structure_name: 'Corporate Standard CTC Structure',
     annual_ctc: 0,
@@ -163,7 +165,7 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
     pf_applicable: true,
     esi_applicable: false,
     pt_applicable: true,
-    tds_applicable: true,
+    tds_applicable: getActiveOrgId() !== '0c621892-e938-4707-9957-13534ea32c19',
     lwf_applicable: false,
 
     // Step 4: Organization & Reporting
@@ -284,6 +286,8 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
 
       // Compensation & CTC
       compensation_basis: ((e as any).compensation_basis || (emp as any).compensation_basis || 'CTC_INCLUSIVE') as 'CTC_INCLUSIVE' | 'GROSS_BASED',
+      pay_basis: ((emp as any).salary_assignment?.pay_basis || (e as any).pay_basis || 'MONTHLY_FIXED') as 'MONTHLY_FIXED' | 'DAILY_RATE',
+      daily_rate: Number((emp as any).salary_assignment?.daily_rate || (e as any).daily_rate || 0),
       salary_structure_code: (e as any).salary_structure_code || (emp as any).salary_structure_code || (emp as any).salary_structure_id || 'CORP_STD_01',
       salary_structure_name: (e as any).salary_structure_name || (emp as any).salary_structure_name || 'Corporate Standard CTC Structure',
       annual_ctc: Number(
@@ -327,7 +331,9 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
         ? Boolean((emp as any).statutory.tds_applicable)
         : ((emp as any).statutory?.is_tds_eligible !== undefined
           ? Boolean((emp as any).statutory.is_tds_eligible)
-          : ((e as any).tds_applicable !== false)),
+          : ((e as any).tds_applicable !== undefined
+            ? Boolean((e as any).tds_applicable)
+            : (getActiveOrgId() !== '0c621892-e938-4707-9957-13534ea32c19'))),
       lwf_applicable: (emp as any).statutory?.lwf_applicable !== undefined
         ? Boolean((emp as any).statutory.lwf_applicable)
         : ((emp as any).statutory?.is_lwf_eligible !== undefined
@@ -882,6 +888,8 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
           annual_ctc: formData.annual_ctc || 0,
           monthly_ctc: formData.monthly_ctc || (formData.annual_ctc ? Math.round(formData.annual_ctc / 12) : 0),
           compensation_basis: formData.compensation_basis || 'CTC_INCLUSIVE',
+          pay_basis: formData.pay_basis || 'MONTHLY_FIXED',
+          daily_rate: formData.daily_rate || 0,
           currency: formData.currency || 'INR',
           pay_frequency: formData.pay_frequency || 'MONTHLY',
           payroll_group_id: formData.payroll_group_id || 'pg-monthly-main',
@@ -1120,6 +1128,10 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
             pan_number: formData.pan || '',
             pf_uan: formData.uan || '',
             esic_number: formData.esi_number || '',
+            pf_applicable: formData.pf_applicable !== false,
+            esi_applicable: formData.esi_applicable === true,
+            pt_applicable: formData.pt_applicable !== false,
+            tds_applicable: formData.tds_applicable !== false,
             effective_from: formData.salary_effective_from || formData.doj || '2026-04-01',
             status: 'Active',
             updated_at: new Date().toISOString(),
@@ -1294,6 +1306,10 @@ export const EmployeeCreateWizardModal: React.FC<Props> = ({
           pan_number: formData.pan || '',
           pf_uan: formData.uan || '',
           esic_number: formData.esi_number || '',
+          pf_applicable: formData.pf_applicable !== false,
+          esi_applicable: formData.esi_applicable === true,
+          pt_applicable: formData.pt_applicable !== false,
+          tds_applicable: formData.tds_applicable !== false,
           effective_from: formData.salary_effective_from || formData.doj || '2026-04-01',
           status: 'Active',
           updated_at: new Date().toISOString(),

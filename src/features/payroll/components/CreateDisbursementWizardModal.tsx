@@ -90,10 +90,30 @@ export const CreateDisbursementWizardModal: React.FC<CreateDisbursementWizardMod
     return templates.find(t => t.id === selectedTemplateId) || templates[0];
   }, [templates, selectedTemplateId]);
 
-  // Load employee salary records for the selected payroll run
+  // Load employee salary + actual payroll run records for the selected payroll run
   const employeeSalaryAssignments = useMemo(() => {
-    return payrollApi.getSalaryAssignments();
-  }, [selectedRunId]);
+    const salaries = payrollApi.getSalaryAssignments();
+    const runRecs = selectedRunItem?.run?.employee_records?.length
+      ? selectedRunItem.run.employee_records
+      : (selectedRunId ? (payrollApi.getPayrollRuns().find(r => r.id === selectedRunId)?.employee_records || []) : []);
+
+    const recByEmpId = new Map<string, any>(runRecs.map((r: any) => [String(r.employee_id || '').toLowerCase(), r]));
+    const recByCode = new Map<string, any>(runRecs.map((r: any) => [String(r.employee_code || '').toLowerCase(), r]));
+
+    return salaries.map(s => {
+      const rec = recByEmpId.get(String(s.employee_id || '').toLowerCase()) ||
+                  recByCode.get(String(s.employee_code || '').toLowerCase());
+      const assignedGross = Math.round(s.gross_monthly || rec?.gross_fixed || s.net_monthly_estimate || 0);
+      const actualNet = rec ? Math.max(0, Math.round(rec.net_pay ?? rec.total_earnings ?? assignedGross)) : Math.round(s.net_monthly_estimate || assignedGross);
+      return {
+        ...s,
+        assigned_gross: assignedGross,
+        payable_days: rec?.payable_days ?? 30,
+        lop_days: rec?.lop_days ?? 0,
+        actual_net_pay: actualNet,
+      };
+    });
+  }, [selectedRunId, selectedRunItem]);
 
   const filteredEmployees = useMemo(() => {
     if (!searchEmployeeQuery.trim()) return employeeSalaryAssignments;
@@ -106,7 +126,7 @@ export const CreateDisbursementWizardModal: React.FC<CreateDisbursementWizardMod
   }, [employeeSalaryAssignments, searchEmployeeQuery]);
 
   const totalAmount = useMemo(() => {
-    return employeeSalaryAssignments.reduce((acc, curr) => acc + (curr.net_monthly_estimate || 28450), 0);
+    return employeeSalaryAssignments.reduce((acc, curr: any) => acc + (curr.actual_net_pay ?? curr.net_monthly_estimate ?? 0), 0);
   }, [employeeSalaryAssignments]);
 
   // From Bank -> To Bank Dynamic Routing Analysis
@@ -126,7 +146,7 @@ export const CreateDisbursementWizardModal: React.FC<CreateDisbursementWizardMod
     employeeSalaryAssignments.forEach(e => {
       const ifsc = (e.ifsc_code || '').toUpperCase();
       const ifscPrefix = ifsc.slice(0, 4);
-      const amt = e.net_monthly_estimate || 28450;
+      const amt = (e as any).actual_net_pay ?? e.net_monthly_estimate ?? 0;
       const bankName = e.bank_name || (ifscPrefix === 'HDFC' ? 'HDFC Bank' : ifscPrefix === 'ICIC' ? 'ICICI Bank' : ifscPrefix === 'SBIN' ? 'State Bank of India' : ifscPrefix === 'UTIB' ? 'Axis Bank' : ifscPrefix === 'KKBK' ? 'Kotak Mahindra Bank' : ifscPrefix === 'KVBL' ? 'Karur Vysya Bank' : 'Nationalized Bank');
 
       const isIntra = ifscPrefix === sourcePrefix && ifscPrefix.length === 4;
@@ -384,9 +404,29 @@ export const CreateDisbursementWizardModal: React.FC<CreateDisbursementWizardMod
                             ₹{(r.total_net_payout || totalAmount).toLocaleString('en-IN')}
                           </span>
                           {!item.isEligible && (
-                            <span className="text-[11px] text-amber-700 font-semibold block mt-0.5">
-                              {item.ineligibilityReason}
-                            </span>
+                            <div className="mt-1 space-y-1">
+                              <span className="text-[11px] text-amber-700 font-semibold block">
+                                {item.ineligibilityReason}
+                              </span>
+                              {item.ineligibilityReason === 'Disbursement batch already initiated for this payroll cycle' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const activeBatches = payrollApi
+                                      .getDisbursementBatches()
+                                      .filter(b => b.payroll_run_id === r.id && b.status !== 'Cancelled');
+                                    activeBatches.forEach(b => payrollApi.deleteDisbursementBatch(b.id));
+                                    setEligibleRuns(payrollApi.getEligiblePayrollRunsForDisbursement());
+                                    setSelectedRunId(r.id);
+                                    showToast(`Cleared previous batch for ${r.pay_period}. Ready to create a new batch.`);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#07563D] hover:bg-[#064e37] text-white text-[11px] font-bold cursor-pointer transition-colors"
+                                >
+                                  Replace & Create New Batch
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -428,6 +468,8 @@ export const CreateDisbursementWizardModal: React.FC<CreateDisbursementWizardMod
                       <th className="px-3 py-2.5">Bank Name</th>
                       <th className="px-3 py-2.5">Masked Account</th>
                       <th className="px-3 py-2.5">IFSC Code</th>
+                      <th className="px-3 py-2.5 text-right">Assigned Gross</th>
+                      <th className="px-3 py-2.5 text-center">Payable / LOP</th>
                       <th className="px-3 py-2.5 text-right">Net Payable</th>
                       <th className="px-4 py-2.5 text-right">Status</th>
                     </tr>
@@ -452,8 +494,17 @@ export const CreateDisbursementWizardModal: React.FC<CreateDisbursementWizardMod
                           <td className="px-3 py-2.5 font-mono text-gray-700">
                             {s.ifsc_code || <span className="text-rose-600 font-bold">MISSING</span>}
                           </td>
+                          <td className="px-3 py-2.5 text-right font-mono text-gray-600">
+                            ₹{((s as any).assigned_gross ?? s.gross_monthly ?? 0).toLocaleString('en-IN')}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono">
+                            <span className="text-gray-900 font-semibold">{(s as any).payable_days ?? 30}d</span>
+                            {Number((s as any).lop_days || 0) > 0 && (
+                              <span className="text-[10px] text-rose-600 font-bold ml-1">({(s as any).lop_days}d LOP)</span>
+                            )}
+                          </td>
                           <td className="px-3 py-2.5 text-right font-mono font-bold text-[#07563D]">
-                            ₹{(s.net_monthly_estimate || 28450).toLocaleString('en-IN')}
+                            ₹{((s as any).actual_net_pay ?? s.net_monthly_estimate ?? 0).toLocaleString('en-IN')}
                           </td>
                           <td className="px-4 py-2.5 text-right">
                             <span className={cn(

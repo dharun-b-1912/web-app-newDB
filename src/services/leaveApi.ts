@@ -16,7 +16,7 @@ import {
   AccrualExecutionLog,
   LeaveException,
 } from '../types/leave';
-import { supabase, isSupabaseEnabled } from '../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled } from '../lib/supabase';
 import { hrEventBus } from './hrEventBus';
 import { attendanceRosterService } from './attendance/attendanceRosterService';
 import { notificationService } from './notification/notificationService';
@@ -1676,21 +1676,27 @@ export const leaveApi = {
     return newReq;
   },
 
-  approveLeaveRequest: async (requestId: string, approverName: string, comments?: string): Promise<LeaveRequest> => {
+  approveLeaveRequest: async (requestId: string, approverName: string, comments?: string, organizationId?: string): Promise<LeaveRequest> => {
     const now = new Date().toISOString();
+    const targetOrgId = organizationId || getActiveOrgId();
 
     // 1. Authoritative Database Mutation
     if (isSupabaseEnabled) {
-      const { data: updatedRow, error: updErr } = await supabase
+      const db = supabaseAdmin || supabase;
+      let updQuery = db
         .from('leave_requests')
         .update({
           status: 'APPROVED',
           approved_at: now,
           updated_at: now,
         })
-        .eq('id', requestId)
-        .select()
-        .single();
+        .eq('id', requestId);
+
+      if (targetOrgId && isValidUUID(targetOrgId)) {
+        updQuery = updQuery.eq('organization_id', targetOrgId);
+      }
+
+      const { error: updErr } = await updQuery.select().single();
 
       if (updErr) {
         console.error('[Supabase Leave] update to APPROVED failed:', updErr);
@@ -1698,8 +1704,8 @@ export const leaveApi = {
       }
     }
 
-    _leaveRequestsCache.clear();
-    const requests = await leaveApi.getLeaveRequestsAsync();
+    _leaveRequestsCache.delete(targetOrgId);
+    const requests = await leaveApi.getLeaveRequestsAsync(targetOrgId);
     const idx = requests.findIndex(r => r.id === requestId);
     const req = idx >= 0 ? requests[idx] : {
       id: requestId,
@@ -1708,6 +1714,7 @@ export const leaveApi = {
       approved_by_name: approverName,
       employee_id: '',
       leave_days_deducted: 1,
+      company_id: targetOrgId,
     } as any;
 
     if (idx >= 0) {
@@ -1716,7 +1723,7 @@ export const leaveApi = {
       req.approved_by_name = approverName;
       req.current_approver_name = 'Completed';
       req.comments = comments;
-      setStored(STORAGE_KEYS.REQUESTS, requests);
+      setStored(STORAGE_KEYS.REQUESTS, requests, targetOrgId);
     }
 
     // 2. Authoritative Attendance Synchronization:
@@ -1804,20 +1811,26 @@ export const leaveApi = {
     return req;
   },
 
-  rejectLeaveRequest: async (requestId: string, rejectorName: string, reason: string): Promise<LeaveRequest> => {
+  rejectLeaveRequest: async (requestId: string, rejectorName: string, reason: string, organizationId?: string): Promise<LeaveRequest> => {
     const now = new Date().toISOString();
+    const orgId = organizationId || getActiveOrgId();
 
     // 1. Authoritative Database Mutation
     if (isSupabaseEnabled) {
-      const { data: updatedRow, error: updErr } = await supabase
+      const db = supabaseAdmin || supabase;
+      let updQuery = db
         .from('leave_requests')
         .update({
           status: 'REJECTED',
           updated_at: now,
         })
-        .eq('id', requestId)
-        .select()
-        .single();
+        .eq('id', requestId);
+
+      if (orgId && isValidUUID(orgId)) {
+        updQuery = updQuery.eq('organization_id', orgId);
+      }
+
+      const { error: updErr } = await updQuery.select().single();
 
       if (updErr) {
         console.error('[Supabase Leave] update to REJECTED failed:', updErr);
@@ -1825,21 +1838,22 @@ export const leaveApi = {
       }
     }
 
-    _leaveRequestsCache.clear();
-    const requests = await leaveApi.getLeaveRequestsAsync();
+    _leaveRequestsCache.delete(orgId);
+    const requests = await leaveApi.getLeaveRequestsAsync(orgId);
     const idx = requests.findIndex(r => r.id === requestId);
     const req = idx >= 0 ? requests[idx] : {
       id: requestId,
       status: 'Rejected',
       rejection_reason: reason,
       employee_id: '',
+      company_id: orgId,
     } as any;
 
     if (idx >= 0) {
       req.status = 'Rejected';
       req.rejection_reason = reason;
       req.current_approver_name = 'Completed';
-      setStored(STORAGE_KEYS.REQUESTS, requests);
+      setStored(STORAGE_KEYS.REQUESTS, requests, orgId);
     }
 
     // If request was previously approved, revert attendance records back from ON_LEAVE

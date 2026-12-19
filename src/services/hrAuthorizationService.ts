@@ -233,13 +233,19 @@ class HrAuthorizationService {
     }
   }
 
-  async syncFromSupabase(): Promise<EmployeeHrAuthorization[]> {
+  async syncFromSupabase(targetOrgId?: string): Promise<EmployeeHrAuthorization[]> {
     if (isSupabaseEnabled && supabase) {
       try {
-        const { data, error } = await supabase
+        let query = supabase
           .from('hr_authorizations')
           .select('*')
           .order('created_at', { ascending: false });
+
+        if (targetOrgId) {
+          query = query.eq('organization_id', targetOrgId);
+        }
+
+        const { data, error } = await query;
 
         if (!error && data) {
           const mapped: EmployeeHrAuthorization[] = data.map((row: any) => ({
@@ -280,10 +286,13 @@ class HrAuthorizationService {
       return [...this.inMemoryCache];
     }
     return this.inMemoryCache.filter(a => {
-      if (companyId && a.company_id && a.company_id === companyId) return true;
-      if (organizationId && a.tenant_id && a.tenant_id === organizationId) return true;
-      // If neither explicitly matches or records have no company set, return if tenant matches
-      return !companyId && !organizationId;
+      if (organizationId && (a.tenant_id === organizationId || a.organization_id === organizationId)) {
+        return true;
+      }
+      if (companyId && a.company_id === companyId) {
+        return true;
+      }
+      return false;
     });
   }
 

@@ -120,6 +120,13 @@ export class PayrollCalculationEngine {
       stateJurisdiction?: string;
       statutoryConfig?: Partial<StatutoryConfig>;
       payrollMonth?: number;
+      otPolicy?: {
+        multiplier: number;
+        workingHoursPerDay: number;
+        workingDaysDivisor: number;
+        salaryBasis?: string;
+        roundingMode?: string;
+      };
     } = {}
   ): DetailedEmployeePayrollResult {
     const divisorType = options.prorationDivisor || 'CALENDAR_DAYS';
@@ -134,14 +141,18 @@ export class PayrollCalculationEngine {
     const payableDays = Math.min(snapshot.payable_days, totalDays);
     const lopDays = Math.max(0, snapshot.lop_days || 0);
     const otHours = Math.max(0, snapshot.approved_ot_hours || 0);
+    const isDailyRate = snapshot.pay_basis === 'DAILY_RATE' && Number(snapshot.daily_rate) > 0;
+    const dailyRate = isDailyRate ? Number(snapshot.daily_rate) : 0;
 
     // ── 1. Determine Effective Gross & Proration (New Joiner / Partial Month) ──
     let baseMonthlyGross = snapshot.monthly_gross_fixed;
     let basicFixed = snapshot.basic_fixed;
+    let daFixed = (snapshot as any).da_fixed || 0;
     let hraFixed = snapshot.hra_fixed;
     let specialFixed = snapshot.special_allowance_fixed;
     let conveyanceFixed = snapshot.conveyance_fixed;
     let medicalFixed = snapshot.medical_fixed;
+    let otherAllowancesFixed = snapshot.other_allowances_fixed || 0;
 
     // Proration for New Joiners
     let isProrated = false;
@@ -162,16 +173,25 @@ export class PayrollCalculationEngine {
       const prorationFactor = payableDays / usedDivisor;
       baseMonthlyGross = Math.round(baseMonthlyGross * prorationFactor);
       basicFixed = Math.round(basicFixed * prorationFactor);
+      daFixed = Math.round(daFixed * prorationFactor);
       hraFixed = Math.round(hraFixed * prorationFactor);
       specialFixed = Math.round(specialFixed * prorationFactor);
       conveyanceFixed = Math.round(conveyanceFixed * prorationFactor);
       medicalFixed = Math.round(medicalFixed * prorationFactor);
+      otherAllowancesFixed = Math.round(otherAllowancesFixed * prorationFactor);
     }
 
     // ── 2. Calculate LOP Deduction (Attendance/Leave Integrated) ───────────────
     let lopDeduction = 0;
     let lopFormula = '0 LOP days';
-    if (lopDays > 0 && !isProrated) {
+    if (isDailyRate && !isProrated) {
+      // Per-Day Wage Mode: Earned = Paid Days * Daily Rate; LOP = MonthGross - Earned
+      const monthGrossForPeriod = Math.round(dailyRate * totalDays);
+      const earnedForPeriod = Math.round(dailyRate * payableDays);
+      baseMonthlyGross = monthGrossForPeriod;
+      lopDeduction = Math.max(0, monthGrossForPeriod - earnedForPeriod);
+      lopFormula = `Daily Rate: ₹${dailyRate}/day × ${payableDays} paid days = ₹${earnedForPeriod} (LOP ${lopDays}d = ₹${lopDeduction})`;
+    } else if (lopDays > 0 && !isProrated) {
       const lopEval = StatutoryRuleEngine.evaluateLOP(snapshot.monthly_gross_fixed, lopDays, totalDays, divisorType);
       lopDeduction = lopEval.lopDeduction;
       lopFormula = lopEval.formula;
@@ -183,26 +203,60 @@ export class PayrollCalculationEngine {
     const isOvertimeSuppressed = (snapshot as any).unauthorized_checkout === true || (snapshot as any).overtime_eligible === false;
 
     if (otHours > 0 && !isOvertimeSuppressed) {
-      const otEval = StatutoryRuleEngine.evaluateOvertime(snapshot.monthly_gross_fixed, otHours, 1.5, 8, totalDays);
-      otEarnings = otEval.otAmount;
-      otFormula = otEval.formula;
+      if (isDailyRate) {
+        const otMult = options.otPolicy?.multiplier ?? 1.0;
+        const otHoursPerDay = options.otPolicy?.workingHoursPerDay ?? 8;
+        const hourlyRate = dailyRate / otHoursPerDay;
+        otEarnings = Math.round(otHours * hourlyRate * otMult);
+        otFormula = `Daily Rate OT: ₹${dailyRate}/${otHoursPerDay}h × ${otMult}x × ${otHours}h = ₹${otEarnings}`;
+      } else {
+        const otMult = options.otPolicy?.multiplier ?? 1.5;
+        const otHoursPerDay = options.otPolicy?.workingHoursPerDay ?? 8;
+        const otDivisorDays = options.otPolicy?.workingDaysDivisor || totalDays;
+        const otBasis = options.otPolicy?.salaryBasis || 'MONTHLY_GROSS';
+        const otWageBase =
+          otBasis === 'BASIC_ONLY'
+            ? snapshot.basic_fixed
+            : otBasis === 'BASIC_PLUS_DA'
+              ? snapshot.basic_fixed + ((snapshot as any).da_fixed || 0)
+              : snapshot.monthly_gross_fixed;
+        const otEval = StatutoryRuleEngine.evaluateOvertime(otWageBase, otHours, otMult, otHoursPerDay, otDivisorDays);
+        otEarnings = otEval.otAmount;
+        otFormula = otEval.formula;
+      }
     } else if (isOvertimeSuppressed) {
       otEarnings = 0;
       otFormula = '0 OT hours (Suppressed: Recorded outside assigned work location)';
     }
+
+    // ── 3B. Sunday Extra Duty Wages (26 Working Days Basis, Excluded from PF/ESI) ─
+    const sundayDaysWorked = Math.max(0, Number(snapshot.sunday_days_worked || 0));
+    const sundayExtraPay =
+      typeof snapshot.sunday_extra_pay === 'number'
+        ? Math.max(0, Math.round(snapshot.sunday_extra_pay))
+        : sundayDaysWorked > 0
+          ? Math.round((isDailyRate ? dailyRate : (snapshot.monthly_gross_fixed / 26)) * sundayDaysWorked)
+          : 0;
 
     // ── 4. Total Gross Earnings Calculation ────────────────────────────────────
     const claims = snapshot.approved_claims_total || 0;
     const bonus = snapshot.bonus_amount || 0;
     const incentives = snapshot.incentives_amount || 0;
 
-    const actualGrossEarnings = Math.max(0, baseMonthlyGross + otEarnings + bonus + incentives + claims - lopDeduction);
+    const actualGrossEarnings = Math.max(0, baseMonthlyGross + otEarnings + sundayExtraPay + bonus + incentives + claims - lopDeduction);
 
     // ── 5. Statutory Wage Classifications ──────────────────────────────────────
-    const esiCoverageWage = Math.max(0, baseMonthlyGross - lopDeduction);
-    const esiOvertimeWage = otEarnings;
+    const grossExclOt = Math.max(0, baseMonthlyGross - lopDeduction);
     const earnedBasic = isProrated ? basicFixed : Math.max(0, Math.round(basicFixed * (payableDays / totalDays)));
-    const pfWage = earnedBasic;
+    const earnedDa = isProrated ? daFixed : Math.max(0, Math.round(daFixed * (payableDays / totalDays)));
+    const resolvedStatWageBase = statutoryConfig?.pf_esi_wage_base_mode
+      ? StatutoryRuleEngine.resolvePfEsiWageBase(grossExclOt, earnedBasic, earnedDa, statutoryConfig)
+      : earnedBasic;
+    const esiCoverageWage = statutoryConfig?.pf_esi_wage_base_mode && statutoryConfig.pf_esi_wage_base_mode !== 'BASIC_ONLY'
+      ? resolvedStatWageBase
+      : grossExclOt;
+    const esiOvertimeWage = otEarnings;
+    const pfWage = statutoryConfig?.pf_esi_wage_base_mode ? resolvedStatWageBase : earnedBasic;
     const gratuityWage = earnedBasic;
     const taxableWage = actualGrossEarnings;
 
@@ -228,6 +282,14 @@ export class PayrollCalculationEngine {
       statutoryConfig,
       isEsiActive
     );
+    if (
+      (statutoryConfig?.pf_esi_wage_base_mode === 'MAX_BASIC_DA_OR_50_PERCENT_GROSS' ||
+        statutoryConfig?.pf_esi_wage_base_mode === 'BASIC_PLUS_DA') &&
+      esiAssessment.is_covered
+    ) {
+      esiAssessment.employee_contribution = Math.ceil(esiAssessment.employee_contribution);
+      esiAssessment.employer_contribution = Math.ceil(esiAssessment.employer_contribution);
+    }
 
     // B. PF Assessment
     const isPfActive = snapshot.pf_eligible !== false && (snapshot as any).pf_applicable !== false;
@@ -362,6 +424,42 @@ export class PayrollCalculationEngine {
       is_taxable: true,
     });
 
+    if (daFixed > 0) {
+      calculationLines.push({
+        component_code: 'DA',
+        component_name: 'Dearness Allowance',
+        category: 'DA',
+        type: 'EARNING',
+        basis: 'FIXED_DA',
+        basis_amount: daFixed,
+        rate: 1,
+        formula: isProrated ? `Prorated for ${payableDays}/${usedDivisor} days` : 'Fixed Dearness Allowance',
+        amount: daFixed,
+        source: 'Salary Structure',
+        rule_version: 'COMP-STD-2026',
+        is_employer_cost: false,
+        is_taxable: true,
+      });
+    }
+
+    if (otherAllowancesFixed > 0) {
+      calculationLines.push({
+        component_code: 'OTHER_ALLOWANCE',
+        component_name: 'Other Allowances',
+        category: 'Allowance',
+        type: 'EARNING',
+        basis: 'BALANCE_GROSS',
+        basis_amount: otherAllowancesFixed,
+        rate: 1,
+        formula: isProrated ? `Prorated for ${payableDays}/${usedDivisor} days` : 'Fixed Other Allowance',
+        amount: otherAllowancesFixed,
+        source: 'Salary Structure',
+        rule_version: 'COMP-STD-2026',
+        is_employer_cost: false,
+        is_taxable: true,
+      });
+    }
+
     if (specialFixed > 0) {
       calculationLines.push({
         component_code: 'SPECIAL',
@@ -430,6 +528,25 @@ export class PayrollCalculationEngine {
         amount: otEarnings,
         source: 'Attendance Overtime Engine',
         rule_version: 'OT-RULE-1.5X-V1',
+        is_employer_cost: false,
+        is_taxable: true,
+      });
+    }
+
+    if (sundayExtraPay > 0) {
+      calculationLines.push({
+        component_code: 'SUNDAY_EXTRA_PAY',
+        component_name: sundayDaysWorked > 0 ? `Sunday Extra Duty Pay (${sundayDaysWorked}d)` : 'Sunday Extra Duty Pay',
+        category: 'Incentive',
+        type: 'EARNING',
+        basis: 'WORKING_26_PER_DAY',
+        basis_amount: snapshot.monthly_gross_fixed,
+        rate: Math.round(snapshot.monthly_gross_fixed / 26),
+        quantity: sundayDaysWorked,
+        formula: `${sundayDaysWorked} Sunday(s) × (₹${snapshot.monthly_gross_fixed.toLocaleString('en-IN')} / 26)`,
+        amount: sundayExtraPay,
+        source: 'Sunday Attendance Engine',
+        rule_version: 'JAWIN-SUN-26D',
         is_employer_cost: false,
         is_taxable: true,
       });
@@ -804,8 +921,10 @@ export class PayrollCalculationEngine {
     const totalPfErFactor = isPfActive ? (pfEmployerRate + pfAdminRate) : 0;
     const pfWageCeiling = statutoryConfig?.pf_wage_ceiling || 15000;
 
-    const esiEmployeeRate = (statutoryConfig?.esi_employee_percent !== undefined ? statutoryConfig.esi_employee_percent : 0.75) / 100;
-    const esiEmployerRate = (statutoryConfig?.esi_employer_percent !== undefined ? statutoryConfig.esi_employer_percent : 3.25) / 100;
+    const rawEsiEe = statutoryConfig?.esi_employee_percent;
+    const rawEsiEr = statutoryConfig?.esi_employer_percent;
+    const esiEmployeeRate = rawEsiEe !== undefined ? (rawEsiEe > 0 && rawEsiEe < 0.05 ? rawEsiEe : rawEsiEe / 100) : 0.0075;
+    const esiEmployerRate = rawEsiEr !== undefined ? (rawEsiEr > 0 && rawEsiEr < 0.05 ? rawEsiEr : rawEsiEr / 100) : 0.0325;
     const totalEsiErFactor = isEsiActive ? esiEmployerRate : 0;
     const esiWageCeiling = statutoryConfig?.esi_wage_ceiling || 21000;
 
@@ -853,10 +972,12 @@ export class PayrollCalculationEngine {
     }
     const specialAllowance = Math.max(0, grossMonthly - basic - hra - conveyance - medical);
 
+    const pfEsiBase = StatutoryRuleEngine.resolvePfEsiWageBase(grossMonthly, basic, 0, statutoryConfig);
+
     const pfEval = isPfActive
       ? StatutoryRuleEngine.evaluatePF(
-          basic,
-          true,
+          pfEsiBase,
+          statutoryConfig?.pf_apply_wage_ceiling !== false,
           true,
           statutoryConfig
         )
@@ -876,7 +997,7 @@ export class PayrollCalculationEngine {
 
     const esiEval = isEsiActive
       ? StatutoryRuleEngine.evaluateESI(
-          grossMonthly,
+          pfEsiBase,
           0,
           'NEW_COVERAGE',
           statutoryConfig,

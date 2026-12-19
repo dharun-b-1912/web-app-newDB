@@ -5,7 +5,7 @@
 // Manual Immediate Dispatch, and Particular Scheduled Time Automation
 // ============================================================================
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Mail,
   X,
@@ -204,8 +204,9 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
 }) => {
   const { showToast } = useToast();
   const activeComp = typeof api !== 'undefined' && api.getActiveCompany ? api.getActiveCompany() : null;
-  const companyName = propCompanyName && propCompanyName !== 'Joy Corporate Solutions' ? propCompanyName : (activeComp?.legal_name || activeComp?.trade_name || 'Electra EV');
-  const effectiveOrgId = organizationId || activeComp?.organization_id || (activeComp?.id !== '0c621892-e938-4707-9957-13534ea32c19' ? activeComp?.id : 'c5ab6b03-adde-47cc-a033-064f4c39b21e');
+  const currentOrg = typeof api !== 'undefined' && (api as any).getOrganizationSync ? (api as any).getOrganizationSync() : null;
+  const companyName = propCompanyName || activeComp?.trade_name || activeComp?.legal_name || currentOrg?.name || 'Company Attendance';
+  const effectiveOrgId = organizationId || activeComp?.organization_id || currentOrg?.id || activeComp?.id || '';
 
   // Active Tab: 'DISPATCH' (Manual Send) | 'SCHEDULE' (Automated Time Dispatch) | 'RECIPIENTS' (Access Control) | 'PREVIEW'
   const [activeTab, setActiveTab] = useState<'DISPATCH' | 'SCHEDULE' | 'RECIPIENTS' | 'PREVIEW'>('DISPATCH');
@@ -302,6 +303,55 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
   const [monthlyLedger, setMonthlyLedger] = useState<EmployeePeriodSummary[]>([]);
   const [isLoadingPeriodicData, setIsLoadingPeriodicData] = useState(false);
 
+  // Month & Weekly Range Selectors (supports current & previous months/weeks)
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => (reportDate || new Date().toISOString().slice(0, 10)).slice(0, 7));
+
+  useEffect(() => {
+    if (!reportDate) return;
+    const monthPart = reportDate.slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(monthPart)) {
+      setSelectedMonth(monthPart);
+    }
+    const endD = new Date(`${reportDate}T00:00:00Z`);
+    if (!isNaN(endD.getTime())) {
+      const startD = new Date(endD);
+      startD.setUTCDate(startD.getUTCDate() - 6);
+      setWeeklyStartDate(startD.toISOString().split('T')[0]);
+      setWeeklyEndDate(reportDate);
+    }
+  }, [reportDate]);
+  const [weeklyEndDate, setWeeklyEndDate] = useState<string>(() => reportDate || new Date().toISOString().slice(0, 10));
+  const [weeklyStartDate, setWeeklyStartDate] = useState<string>(() => {
+    const base = new Date(`${(reportDate || new Date().toISOString().slice(0, 10))}T00:00:00Z`);
+    base.setUTCDate(base.getUTCDate() - 6);
+    return base.toISOString().split('T')[0];
+  });
+
+  const getMonthBounds = useCallback((ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const start = `${ym}-01`;
+    const end = `${ym}-${String(lastDay).padStart(2, '0')}`;
+    const label = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    return { start, end, label, totalDays: lastDay };
+  }, []);
+
+  const monthOptions = useMemo(() => {
+    const opts: Array<{ value: string; label: string }> = [];
+    const now = new Date();
+    for (let i = 0; i < 12; i++) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const val = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const lbl = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+      opts.push({ value: val, label: lbl });
+    }
+    return opts;
+  }, []);
+
   const getSubjectForFormat = (
     period: 'DAILY' | 'SHIFT_WISE' | 'WEEKLY' | 'MONTHLY',
     slot?: 'MORNING_CHECKIN' | 'EVENING_FINAL',
@@ -336,7 +386,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
     if (period === 'WEEKLY') {
       return `[Joy PeopleHR] Weekly HR Intelligence & Turnout Trend MIS Report — ${activeReportDate} (${companyName})`;
     }
-    return `[Joy PeopleHR] Monthly Workforce Governance & Statutory Payroll Reconciliation MIS Report — ${payrollCycle?.name || 'October 2026'} (${companyName})`;
+    return `[Joy PeopleHR] Monthly Workforce Governance & Statutory Payroll Reconciliation MIS Report — ${payrollCycle?.name || selectedMonth} (${companyName})`;
   };
 
   const getNoteForFormat = (
@@ -384,6 +434,9 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
     setReportPeriod(period);
     setSubject(getSubjectForFormat(period, dailySlot));
     setCustomNote(getNoteForFormat(period, dailySlot));
+    if ((period === 'WEEKLY' || period === 'MONTHLY') && (monthlyLedger.length === 0 || weeklyLedger.length === 0)) {
+      loadPeriodicData();
+    }
   };
 
   const handleSelectDailySlot = (slot: 'MORNING_CHECKIN' | 'EVENING_FINAL') => {
@@ -465,21 +518,208 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
   const [isScheduleInputFocused, setIsScheduleInputFocused] = useState(false);
   const [isScheduleDirectoryExpanded, setIsScheduleDirectoryExpanded] = useState(true);
 
-  // Initialize Contacts on open without pre-filling recipients
-  useEffect(() => {
-    if (isOpen) {
-      // 1. Refresh contacts from Supabase DB scoped to effective organization
-      attendanceReportContactService.refreshContactsFromDb(effectiveOrgId).then((allContacts) => {
-        setContacts(allContacts);
+  // 4. Load authentic Company Payroll Period & Attendance Ledgers from DB (Zero mocks) - Lazy-loaded only on demand
+  const loadPeriodicData = useCallback(async () => {
+    try {
+      setIsLoadingPeriodicData(true);
+      const orgId = effectiveOrgId;
+      
+      const bounds = getMonthBounds(selectedMonth);
+      // Query payroll billing cycle matching selectedMonth if available, else full calendar month
+      const { data: periodRow } = await supabase
+        .from('payroll_periods')
+        .select('*')
+        .eq('organization_id', orgId)
+        .gte('start_date', bounds.start)
+        .lte('start_date', bounds.end)
+        .order('start_date', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const pStart = periodRow?.start_date || bounds.start;
+      const pEnd = periodRow?.end_date || bounds.end;
+      const pName = periodRow?.period_name || bounds.label;
+
+      // Query monthly attendance daily records across full selected month
+      const { data: monthRecs } = await supabase
+        .from('attendance_daily')
+        .select('*')
+        .eq('organization_id', orgId)
+        .gte('attendance_date', pStart)
+        .lte('attendance_date', pEnd);
+
+      // Query weekly attendance daily records across selected weeklyStartDate..weeklyEndDate
+      const weeklyDates: string[] = [];
+      const startD = new Date(`${weeklyStartDate}T00:00:00Z`);
+      const endD = new Date(`${weeklyEndDate}T00:00:00Z`);
+      if (!isNaN(startD.getTime()) && !isNaN(endD.getTime()) && startD <= endD) {
+        const cur = new Date(startD);
+        while (cur <= endD && weeklyDates.length < 31) {
+          weeklyDates.push(cur.toISOString().split('T')[0]);
+          cur.setUTCDate(cur.getUTCDate() + 1);
+        }
+      }
+      const wStart = weeklyDates[0] || weeklyStartDate;
+      const wEnd = weeklyDates[weeklyDates.length - 1] || weeklyEndDate;
+
+      const { data: weekRecs } = await supabase
+        .from('attendance_daily')
+        .select('*')
+        .eq('organization_id', orgId)
+        .gte('attendance_date', wStart)
+        .lte('attendance_date', wEnd);
+
+      const distinctWorkDays = Array.from(new Set((monthRecs || []).map((r: any) => r.attendance_date))).length || bounds.totalDays;
+      setPayrollCycle({
+        name: pName,
+        startDate: pStart,
+        endDate: pEnd,
+        totalDays: bounds.totalDays,
+        workingDays: distinctWorkDays,
       });
 
-      // Do NOT prefill recipients or CC in manual tab - start completely clean
+      // Aggregate monthly master ledger per employee from database
+      const empMonthMap = new Map<string, any>();
+      (monthRecs || []).forEach((r: any) => {
+        const key = r.employee_id || r.employee_code;
+        if (!key) return;
+        const cur = empMonthMap.get(key) || {
+          present: 0,
+          half: 0,
+          absent: 0,
+          late: 0,
+          workMins: 0,
+          otMins: 0,
+          ngtCount: 0,
+        };
+        const isPres = r.status === 'PRESENT' || r.status === 'Present' || !!r.first_check_in;
+        if (r.status === 'HALF_DAY') cur.half++;
+        if (isPres) cur.present++;
+        else if (r.status === 'ABSENT') cur.absent++;
+        if (((r.late_entry_minutes ?? r.late_minutes) || 0) > 0) cur.late++;
+        if (r.shift_id === '08371761-d5b8-481c-b46c-91556fbd3499') cur.ngtCount++;
+        cur.workMins += (r.total_work_minutes || r.net_working_minutes || r.net_payable_minutes || 0);
+        cur.otMins += (r.overtime_minutes || 0);
+        empMonthMap.set(key, cur);
+      });
+
+      const mRows: EmployeePeriodSummary[] = effectiveAllRows.map((r) => {
+        const emp = r.emp;
+        const s = empMonthMap.get(emp.id) || empMonthMap.get(emp.employee_code) || {
+          present: 0,
+          half: 0,
+          absent: 0,
+          late: 0,
+          workMins: 0,
+          otMins: 0,
+          ngtCount: 0,
+        };
+        const attPct = distinctWorkDays > 0 ? Math.round((s.present / distinctWorkDays) * 100) : 0;
+        const resolvedShift = s.ngtCount > 0 ? 'NGT-01' : ((r.shift as any)?.code || r.shift?.shift_code || 'GEN-01');
+        return {
+          employeeId: emp.id,
+          employeeCode: emp.employee_code || '',
+          employeeName: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.display_name || emp.name,
+          department: emp.department_name || emp.department || 'General',
+          designation: emp.designation_title || emp.designation || 'Staff',
+          shift: resolvedShift,
+          scheduledDays: distinctWorkDays,
+          presentDays: s.present,
+          halfDays: s.half,
+          absentDays: Math.max(0, distinctWorkDays - s.present),
+          lateDays: s.late,
+          totalWorkMinutes: s.workMins,
+          totalOtMinutes: s.otMins,
+          attendancePct: attPct,
+        };
+      }).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true }));
+      setMonthlyLedger(mRows);
+
+      // Aggregate weekly master ledger per employee from database
+      const empWeekMap = new Map<string, any>();
+      (weekRecs || []).forEach((r: any) => {
+        const key = r.employee_id || r.employee_code;
+        if (!key) return;
+        const cur = empWeekMap.get(key) || {
+          present: 0,
+          half: 0,
+          late: 0,
+          workMins: 0,
+          otMins: 0,
+          ngtCount: 0,
+          dayWiseOt: [0, 0, 0, 0, 0, 0, 0],
+        };
+        const isPres = r.status === 'PRESENT' || r.status === 'Present' || !!r.first_check_in;
+        if (r.status === 'HALF_DAY') cur.half++;
+        if (isPres) cur.present++;
+        if (((r.late_entry_minutes ?? r.late_minutes) || 0) > 0) cur.late++;
+        if (r.shift_id === '08371761-d5b8-481c-b46c-91556fbd3499') cur.ngtCount++;
+        cur.workMins += (r.total_work_minutes || r.net_working_minutes || r.net_payable_minutes || 0);
+        cur.otMins += (r.overtime_minutes || 0);
+        const dIdx = weeklyDates.indexOf(r.attendance_date);
+        if (dIdx >= 0 && dIdx < 7) {
+          cur.dayWiseOt[dIdx] = Math.round(((r.overtime_minutes || 0) / 60) * 10) / 10;
+        }
+        empWeekMap.set(key, cur);
+      });
+
+      const scheduledDaysCount = Math.max(1, weeklyDates.length || 7);
+      const wRows: EmployeePeriodSummary[] = effectiveAllRows.map((r) => {
+        const emp = r.emp;
+        const s = empWeekMap.get(emp.id) || empWeekMap.get(emp.employee_code) || {
+          present: 0,
+          half: 0,
+          late: 0,
+          workMins: 0,
+          otMins: 0,
+          ngtCount: 0,
+          dayWiseOt: [0, 0, 0, 0, 0, 0, 0],
+        };
+        const attPct = Math.round((s.present / scheduledDaysCount) * 100);
+        const resolvedShift = s.ngtCount > 0 ? 'NGT-01' : ((r.shift as any)?.code || r.shift?.shift_code || 'GEN-01');
+        return {
+          employeeId: emp.id,
+          employeeCode: emp.employee_code || '',
+          employeeName: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.display_name || emp.name,
+          department: emp.department_name || emp.department || 'General',
+          designation: emp.designation_title || emp.designation || 'Staff',
+          shift: resolvedShift,
+          scheduledDays: scheduledDaysCount,
+          presentDays: s.present,
+          halfDays: s.half,
+          absentDays: Math.max(0, scheduledDaysCount - s.present),
+          lateDays: s.late,
+          totalWorkMinutes: s.workMins,
+          totalOtMinutes: s.otMins,
+          attendancePct: attPct,
+          dayWiseOt: s.dayWiseOt,
+        };
+      }).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode, undefined, { numeric: true }));
+      setWeeklyLedger(wRows);
+    } catch (err) {
+      console.warn('Could not load periodic ledger data from Supabase:', err);
+    } finally {
+      setIsLoadingPeriodicData(false);
+    }
+  }, [effectiveOrgId, effectiveAllRows, selectedMonth, weeklyStartDate, weeklyEndDate, getMonthBounds]);
+
+  // Lazy-load periodic ledger data whenever Weekly or Monthly period/range changes
+  useEffect(() => {
+    if (isOpen && (reportPeriod === 'WEEKLY' || reportPeriod === 'MONTHLY')) {
+      loadPeriodicData();
+    }
+  }, [isOpen, reportPeriod, loadPeriodicData]);
+
+  // Initialize Contacts on open: lightweight and non-blocking for instantaneous 60fps opening
+  useEffect(() => {
+    if (isOpen) {
+      // 1. Reset manual dispatch form state
       setRecipients([]);
       setCcEmail('');
 
-      // 2. Load schedule configuration & logs from Supabase DB scoped to effective organization
-      attendanceReportSchedulerService.loadScheduleConfigAsync(effectiveOrgId).then((sched) => {
-        setScheduleConfig(sched);
+      // 2. Refresh contacts from Supabase DB scoped to effective organization
+      attendanceReportContactService.refreshContactsFromDb(effectiveOrgId).then((allContacts) => {
+        setContacts(allContacts);
       });
 
       // 3. Load authoritative WhatsApp recipients from mis_report_recipients table scoped to effective organization
@@ -496,185 +736,22 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
           setWhatsAppRecipientList(activeWa);
         });
       });
-      attendanceReportSchedulerService.getRunLogsAsync(effectiveOrgId).then((logs) => {
-        setRunLogs(logs);
-      });
 
-      // 4. Load authentic Company Payroll Period & Attendance Ledgers from DB (Zero mocks)
-      const loadPeriodicData = async () => {
-        try {
-          setIsLoadingPeriodicData(true);
-          const orgId = effectiveOrgId;
-          
-          // Query active payroll billing cycle
-          const { data: periodRow } = await supabase
-            .from('payroll_periods')
-            .select('*')
-            .eq('organization_id', orgId)
-            .order('start_date', { ascending: false })
-            .limit(1)
-            .maybeSingle();
+      // 4. Stagger secondary non-critical background jobs to completely eliminate open lag/freeze
+      const timer = setTimeout(() => {
+        attendanceReportSchedulerService.loadScheduleConfigAsync(effectiveOrgId).then((sched) => {
+          setScheduleConfig(sched);
+        });
+        attendanceReportSchedulerService.getRunLogsAsync(effectiveOrgId).then((logs) => {
+          setRunLogs(logs);
+        });
+        shiftReportScheduleService.loadScheduleAsync(effectiveOrgId).then((cfg) => {
+          setShiftScheduleConfig(cfg);
+        }).catch(() => {});
+        attendanceReportSchedulerService.initScheduler();
+      }, 100);
 
-          const pStart = periodRow?.start_date || `${reportDate.slice(0, 7)}-01`;
-          const pEnd = periodRow?.end_date || reportDate;
-          const pName = periodRow?.period_name || 'October 2026';
-
-          // Query monthly attendance daily records
-          const { data: monthRecs } = await supabase
-            .from('attendance_daily')
-            .select('*')
-            .eq('organization_id', orgId)
-            .gte('attendance_date', pStart)
-            .lte('attendance_date', reportDate);
-
-          // Query 7-day weekly attendance daily records
-          const weeklyDates: string[] = [];
-          const [curY, curM, curD] = reportDate.split('-').map(Number);
-          for (let i = 6; i >= 0; i--) {
-            const d = new Date(Date.UTC(curY, curM - 1, curD));
-            d.setUTCDate(d.getUTCDate() - i);
-            weeklyDates.push(d.toISOString().split('T')[0]);
-          }
-          const wStart = weeklyDates[0];
-
-          const { data: weekRecs } = await supabase
-            .from('attendance_daily')
-            .select('*')
-            .eq('organization_id', orgId)
-            .gte('attendance_date', wStart)
-            .lte('attendance_date', reportDate);
-
-          const distinctWorkDays = Array.from(new Set((monthRecs || []).map((r: any) => r.attendance_date))).length || 23;
-          setPayrollCycle({
-            name: pName,
-            startDate: pStart,
-            endDate: pEnd,
-            totalDays: 31,
-            workingDays: distinctWorkDays,
-          });
-
-          // Aggregate monthly master ledger per employee from database
-          const empMonthMap = new Map<string, any>();
-          (monthRecs || []).forEach((r: any) => {
-            const key = r.employee_id || r.employee_code;
-            if (!key) return;
-            const cur = empMonthMap.get(key) || {
-              present: 0,
-              half: 0,
-              absent: 0,
-              late: 0,
-              workMins: 0,
-              otMins: 0,
-            };
-            const isPres = r.status === 'PRESENT' || r.status === 'Present' || !!r.first_check_in;
-            if (r.status === 'HALF_DAY') cur.half++;
-            if (isPres) cur.present++;
-            else if (r.status === 'ABSENT') cur.absent++;
-            if ((r.late_minutes || 0) > 0) cur.late++;
-            cur.workMins += (r.total_work_minutes || r.net_working_minutes || 0);
-            cur.otMins += (r.overtime_minutes || 0);
-            empMonthMap.set(key, cur);
-          });
-
-          const mRows: EmployeePeriodSummary[] = allRows.map((r) => {
-            const emp = r.emp;
-            const s = empMonthMap.get(emp.id) || empMonthMap.get(emp.employee_code) || {
-              present: 0,
-              half: 0,
-              absent: 0,
-              late: 0,
-              workMins: 0,
-              otMins: 0,
-            };
-            const attPct = distinctWorkDays > 0 ? Math.round((s.present / distinctWorkDays) * 100) : 0;
-            return {
-              employeeId: emp.id,
-              employeeCode: emp.employee_code || '',
-              employeeName: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.display_name || emp.name,
-              department: emp.department_name || emp.department || 'General',
-              designation: emp.designation_title || emp.designation || 'Staff',
-              shift: r.shift?.shift_code || 'GEN-09',
-              scheduledDays: distinctWorkDays,
-              presentDays: s.present,
-              halfDays: s.half,
-              absentDays: Math.max(0, distinctWorkDays - s.present),
-              lateDays: s.late,
-              totalWorkMinutes: s.workMins,
-              totalOtMinutes: s.otMins,
-              attendancePct: attPct,
-            };
-          });
-          setMonthlyLedger(mRows);
-
-          // Aggregate weekly master ledger per employee from database
-          const empWeekMap = new Map<string, any>();
-          (weekRecs || []).forEach((r: any) => {
-            const key = r.employee_id || r.employee_code;
-            if (!key) return;
-            const cur = empWeekMap.get(key) || {
-              present: 0,
-              late: 0,
-              workMins: 0,
-              otMins: 0,
-              dayWiseOt: [0, 0, 0, 0, 0, 0, 0],
-            };
-            const isPres = r.status === 'PRESENT' || r.status === 'Present' || !!r.first_check_in;
-            if (isPres) cur.present++;
-            if ((r.late_minutes || 0) > 0) cur.late++;
-            cur.workMins += (r.total_work_minutes || r.net_working_minutes || 0);
-            cur.otMins += (r.overtime_minutes || 0);
-            const dIdx = weeklyDates.indexOf(r.attendance_date);
-            if (dIdx >= 0 && dIdx < 7) {
-              cur.dayWiseOt[dIdx] = Math.round(((r.overtime_minutes || 0) / 60) * 10) / 10;
-            }
-            empWeekMap.set(key, cur);
-          });
-
-          const wRows: EmployeePeriodSummary[] = allRows.map((r) => {
-            const emp = r.emp;
-            const s = empWeekMap.get(emp.id) || empWeekMap.get(emp.employee_code) || {
-              present: 0,
-              late: 0,
-              workMins: 0,
-              otMins: 0,
-              dayWiseOt: [0, 0, 0, 0, 0, 0, 0],
-            };
-            const attPct = Math.round((s.present / 7) * 100);
-            return {
-              employeeId: emp.id,
-              employeeCode: emp.employee_code || '',
-              employeeName: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.display_name || emp.name,
-              department: emp.department_name || emp.department || 'General',
-              designation: emp.designation_title || emp.designation || 'Staff',
-              shift: r.shift?.shift_code || 'GEN-09',
-              scheduledDays: 7,
-              presentDays: s.present,
-              halfDays: 0,
-              absentDays: Math.max(0, 7 - s.present),
-              lateDays: s.late,
-              totalWorkMinutes: s.workMins,
-              totalOtMinutes: s.otMins,
-              attendancePct: attPct,
-              dayWiseOt: s.dayWiseOt,
-            };
-          });
-          setWeeklyLedger(wRows);
-        } catch (err) {
-          console.warn('Could not load periodic ledger data from Supabase:', err);
-        } finally {
-          setIsLoadingPeriodicData(false);
-        }
-      };
-
-      loadPeriodicData();
-
-      // Load shift-wise timed report schedule config
-      shiftReportScheduleService.loadScheduleAsync(effectiveOrgId).then((cfg) => {
-        setShiftScheduleConfig(cfg);
-      }).catch(() => {});
-
-      // Start scheduler daemon in background
-      attendanceReportSchedulerService.initScheduler();
+      return () => clearTimeout(timer);
     }
   }, [isOpen, effectiveOrgId]);
 
@@ -1042,15 +1119,43 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
   const handleDownloadCsv = () => {
     try {
       const { activeFmt } = getResolvedExportParams();
-      const csvStr = attendanceReportExportService.generateCsvContent(targetRows, activeFmt as any);
       const safeComp = companyName.replace(/[^a-zA-Z0-9]/g, '_');
+
+      if ((reportPeriod === 'MONTHLY' && monthlyLedger.length > 0) || (reportPeriod === 'WEEKLY' && weeklyLedger.length > 0)) {
+        const ledger = reportPeriod === 'MONTHLY' ? monthlyLedger : weeklyLedger;
+        const headers = ['Employee ID', 'Employee Name', 'Department', 'Shift', 'Scheduled Days', 'Present Days', 'Half Days', 'Absent Days', 'Late Days', 'Total Work Hours', 'Total OT Hours', 'Attendance %'];
+        const csvLines = [
+          headers.join(','),
+          ...ledger.map((r) => [
+            `"${r.employeeCode}"`,
+            `"${(r.employeeName || '').replace(/"/g, '""')}"`,
+            `"${(r.department || '').replace(/"/g, '""')}"`,
+            `"${r.shift}"`,
+            r.scheduledDays,
+            r.presentDays,
+            r.halfDays,
+            r.absentDays,
+            r.lateDays,
+            `"${formatMinutesToHoursStr(r.totalWorkMinutes)}"`,
+            `"${formatMinutesToHoursStr(r.totalOtMinutes)}"`,
+            `${r.attendancePct}%`,
+          ].join(',')),
+        ];
+        const periodTag = reportPeriod === 'MONTHLY' ? selectedMonth : `${weeklyStartDate}_to_${weeklyEndDate}`;
+        const filename = `${safeComp}_${reportPeriod === 'MONTHLY' ? 'Monthly' : 'Weekly'}_Attendance_${periodTag}.csv`;
+        attendanceReportExportService.downloadFile(csvLines.join('\n'), filename, 'text/csv;charset=utf-8;');
+        showToast(`✓ Downloaded ${filename}`, 'success');
+        return;
+      }
+
+      const csvStr = attendanceReportExportService.generateCsvContent(targetRows, activeFmt as any);
       const filename =
         reportPeriod === 'SHIFT_WISE'
           ? `${safeComp}_${selectedShiftCode}_${shiftPhase}_${activeReportDate}.csv`
           : reportPeriod === 'WEEKLY'
-          ? `${safeComp}_Weekly_Attendance_${activeReportDate}.csv`
+          ? `${safeComp}_Weekly_Attendance_${weeklyStartDate}_to_${weeklyEndDate}.csv`
           : reportPeriod === 'MONTHLY'
-          ? `${safeComp}_Monthly_Attendance_${activeReportDate}.csv`
+          ? `${safeComp}_Monthly_Attendance_${selectedMonth}.csv`
           : dailySlot === 'MORNING_CHECKIN'
           ? `${safeComp}_Morning_CheckIn_${activeReportDate}.csv`
           : `${safeComp}_Daily_Attendance_${activeReportDate}.csv`;
@@ -1484,6 +1589,65 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            {/* Realtime Scope Toggle: Filtered Active View vs Entire Organization Workforce */}
+            <div className="flex items-center bg-white border border-gray-200/90 rounded-lg p-0.5 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setScope('FILTERED')}
+                title="Use current filtered view rows from the attendance table"
+                className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
+                  scope === 'FILTERED'
+                    ? 'bg-[#064E3B] text-white shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`}
+              >
+                <span>Filtered View</span>
+                <span className={`px-1.5 py-0.2 rounded text-[10px] font-extrabold ${
+                  scope === 'FILTERED' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {effectiveFilteredRows.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScope('ALL')}
+                title="Include entire company workforce across all shifts & departments"
+                className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
+                  scope === 'ALL'
+                    ? 'bg-[#064E3B] text-white shadow-2xs'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`}
+              >
+                <span>All Workforce</span>
+                <span className={`px-1.5 py-0.2 rounded text-[10px] font-extrabold ${
+                  scope === 'ALL' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {effectiveAllRows.length}
+                </span>
+              </button>
+
+              {hasSelected && (
+                <button
+                  type="button"
+                  onClick={() => setScope('SELECTED')}
+                  title="Include only checked employees from the table"
+                  className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
+                    scope === 'SELECTED'
+                      ? 'bg-[#064E3B] text-white shadow-2xs'
+                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                  }`}
+                >
+                  <span>Selected</span>
+                  <span className={`px-1.5 py-0.2 rounded text-[10px] font-extrabold ${
+                    scope === 'SELECTED' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                  }`}>
+                    {selectedIds.size}
+                  </span>
+                </button>
+              )}
+            </div>
+
             {/* Interactive Report Date Picker (works for any past or present date) */}
             <div className="flex items-center gap-2 bg-white border border-emerald-200/90 rounded-lg px-2.5 py-1.5 shadow-2xs">
               <Calendar className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1825,6 +1989,124 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                     </div>
                   </div>
                 </div>
+
+                {/* Weekly Date Range Selector (Supports Previous Weeks & Custom Range) */}
+                {reportPeriod === 'WEEKLY' && (
+                  <div className="bg-white border border-teal-200 rounded-xl p-3.5 space-y-2.5 shadow-2xs animate-in fade-in duration-150">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-teal-950">Select Weekly Range:</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[
+                          { label: 'Last 7 Days', offsetDays: 0 },
+                          { label: 'Previous Week', offsetDays: 7 },
+                          { label: '2 Weeks Ago', offsetDays: 14 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              const today = new Date();
+                              const end = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() - preset.offsetDays));
+                              const start = new Date(end);
+                              start.setUTCDate(start.getUTCDate() - 6);
+                              const sStr = start.toISOString().split('T')[0];
+                              const eStr = end.toISOString().split('T')[0];
+                              setWeeklyStartDate(sStr);
+                              setWeeklyEndDate(eStr);
+                              setActiveReportDate(eStr);
+                            }}
+                            className="text-[10px] font-bold px-2.5 py-1 rounded-md bg-teal-50 text-teal-900 border border-teal-200 hover:bg-teal-100 transition-colors"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs items-end">
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Week Start Date</label>
+                        <input
+                          type="date"
+                          value={weeklyStartDate}
+                          onChange={(e) => setWeeklyStartDate(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-bold text-gray-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Week End Date</label>
+                        <input
+                          type="date"
+                          value={weeklyEndDate}
+                          onChange={(e) => {
+                            setWeeklyEndDate(e.target.value);
+                            setActiveReportDate(e.target.value);
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-bold text-gray-800"
+                        />
+                      </div>
+                      <div className="text-[11px] font-bold text-teal-800 bg-teal-50/70 px-3 py-2 rounded-lg border border-teal-100">
+                        Range: {weeklyStartDate} → {weeklyEndDate}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Monthly Period Selector (Supports Previous Months e.g. Nov 2026) */}
+                {reportPeriod === 'MONTHLY' && (
+                  <div className="bg-white border border-emerald-200 rounded-xl p-3.5 space-y-2.5 shadow-2xs animate-in fade-in duration-150">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-emerald-950">Select Target Month:</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {monthOptions.slice(0, 3).map((mOpt) => (
+                          <button
+                            key={mOpt.value}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMonth(mOpt.value);
+                              const b = getMonthBounds(mOpt.value);
+                              const todayIso = new Date().toISOString().slice(0, 10);
+                              const targetEnd = b.end > todayIso && mOpt.value === todayIso.slice(0, 7) ? todayIso : b.end;
+                              setActiveReportDate(targetEnd);
+                            }}
+                            className={`text-[10px] font-bold px-2.5 py-1 rounded-md border transition-colors ${
+                              selectedMonth === mOpt.value
+                                ? 'bg-[#07563D] text-white border-[#07563D]'
+                                : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {mOpt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs items-end">
+                      <div>
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Month &amp; Year</label>
+                        <select
+                          value={selectedMonth}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSelectedMonth(val);
+                            const b = getMonthBounds(val);
+                            const todayIso = new Date().toISOString().slice(0, 10);
+                            const targetEnd = b.end > todayIso && val === todayIso.slice(0, 7) ? todayIso : b.end;
+                            setActiveReportDate(targetEnd);
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-bold text-gray-800 focus:outline-emerald-600"
+                        >
+                          {monthOptions.map((mOpt) => (
+                            <option key={mOpt.value} value={mOpt.value}>
+                              {mOpt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="text-[11px] font-bold text-emerald-900 bg-emerald-50/70 px-3 py-2 rounded-lg border border-emerald-100">
+                        Cycle: {payrollCycle ? `${payrollCycle.startDate} to ${payrollCycle.endDate}` : `${selectedMonth}-01`} ({isLoadingPeriodicData ? 'Loading...' : `${monthlyLedger.length} Staff`})
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Shift-Wise & Department-Wise Interactive Selector & Live Preview */}
                 {reportPeriod === 'SHIFT_WISE' && (
@@ -3533,7 +3815,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                   <button
                     type="button"
                     onClick={() => handleSelectPeriod('DAILY')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                       reportPeriod === 'DAILY'
                         ? 'bg-[#07563D] text-white shadow-2xs'
                         : 'text-gray-600 hover:bg-gray-100'
@@ -3543,8 +3825,19 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleSelectPeriod('SHIFT_WISE')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                      reportPeriod === 'SHIFT_WISE'
+                        ? 'bg-[#07563D] text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    Shift-Wise (+30m)
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleSelectPeriod('WEEKLY')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                       reportPeriod === 'WEEKLY'
                         ? 'bg-[#07563D] text-white shadow-2xs'
                         : 'text-gray-600 hover:bg-gray-100'
@@ -3555,7 +3848,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                   <button
                     type="button"
                     onClick={() => handleSelectPeriod('MONTHLY')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
                       reportPeriod === 'MONTHLY'
                         ? 'bg-[#07563D] text-white shadow-2xs'
                         : 'text-gray-600 hover:bg-gray-100'
@@ -3712,7 +4005,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                         📊 Monthly Workforce Governance Master Ledger ({monthlyLedger.length || targetRows.length} Staff)
                       </span>
                       <span className="text-[10px] text-emerald-800 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        Payroll Cycle Oct 01 - Oct 31
+                        {payrollCycle ? `${payrollCycle.startDate} to ${payrollCycle.endDate}` : `${selectedMonth}-01`}
                       </span>
                     </div>
                     <div className="max-h-[260px] overflow-y-auto">
@@ -3819,7 +4112,11 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                     <div className="bg-gray-100 px-3 py-2 text-[11px] font-bold text-gray-700 flex justify-between items-center">
                       <div className="flex items-center gap-2">
                         <span className="font-extrabold text-gray-900">
-                          {dailySlot === 'MORNING_CHECKIN' ? '🌅 Morning Check-In Turnout Preview' : '🌆 Full Attendance Ledger Preview'} ({targetRows.length} Rows)
+                          {reportPeriod === 'SHIFT_WISE'
+                            ? `⏱️ Shift ${selectedShiftCode} (${shiftPhase === 'CHECK_IN' ? 'Check-In Turnout' : 'Check-Out & OT'}) Preview`
+                            : dailySlot === 'MORNING_CHECKIN'
+                            ? '🌅 Morning Check-In Turnout Preview'
+                            : '🌆 Full Attendance Ledger Preview'} ({targetRows.length} Rows)
                         </span>
                         <button
                           type="button"
@@ -4061,7 +4358,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                     {reportPeriod === 'WEEKLY'
                       ? 'Weekly HR Intelligence MIS (7-Day Trend)'
                       : reportPeriod === 'MONTHLY'
-                      ? `Monthly Workforce Governance MIS (${payrollCycle?.name || 'October 2026'})`
+                      ? `Monthly Workforce Governance MIS (${payrollCycle?.name || selectedMonth})`
                       : dailySlot === 'MORNING_CHECKIN'
                       ? 'Morning Check-In Turnout'
                       : 'Evening Final Reconciliation'}

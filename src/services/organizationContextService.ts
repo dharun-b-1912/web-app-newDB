@@ -499,6 +499,13 @@ export class OrganizationContextService {
       if (typeof localStorage !== 'undefined') {
         if (activeOrg?.id) {
           localStorage.setItem(STORAGE_KEYS.ACTIVE_ORG_ID, activeOrg.id);
+          localStorage.setItem('joy_active_tenant_id', activeOrg.id);
+          localStorage.setItem('workforce_active_org', JSON.stringify(activeOrg));
+          localStorage.setItem('workforce_active_organization', JSON.stringify(activeOrg));
+          localStorage.setItem('workforce_organization', JSON.stringify(activeOrg));
+          if (activeOrg.plan) {
+            localStorage.setItem(`workforce_tenant_plan_${activeOrg.id}`, String(activeOrg.plan));
+          }
         }
         if (activeLegalEntity?.id) {
           localStorage.setItem(STORAGE_KEYS.ACTIVE_LEGAL_ENTITY_ID, activeLegalEntity.id);

@@ -44,7 +44,7 @@ export class WorkforceReportEngine {
       period_to: cfg.period_to || cfg.to_date || '2026-09-25',
       company_name: isGenericCompany ? 'Joy Corporate Solutions Pvt Ltd' : cfg.company_name!,
       site_name: isGenericSite ? 'Unit II' : cfg.site_name!,
-      vendor_name: isGenericVendor ? 'Joy Manpower Services Private Limited' : cfg.vendor_name!,
+      vendor_name: isGenericVendor ? 'Joy Corporate Solutions Private Limited' : cfg.vendor_name!,
       contract_po: cfg.contract_po || 'JOY-PO-2026-MP08',
       report_status: cfg.report_status || 'COMPANY VERIFIED',
       template_version: cfg.template_version || 'v2.4 Enterprise Production',

@@ -17,11 +17,12 @@
   Asset,
   Vendor,
 } from '../types';
-import { supabase, supabaseAdmin, isSupabaseEnabled, ensureSupabaseSession, isSupabaseCircuitOpen } from '../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled, ensureSupabaseSession, isSupabaseCircuitOpen, getAuthHeaders } from '../lib/supabase';
 const dbClient = (supabaseAdmin || supabase);
 import { hrEventBus } from './hrEventBus';
 import { logger } from './diagnostics/loggerService';
 import { CorrelationService } from './diagnostics/correlationService';
+export { getActiveOrgId } from './attendance/biometricCommandService';
 import { getActiveOrgId } from './attendance/biometricCommandService';
 import { safeStorage } from '../utils/storageQuotaManager';
 import { sanitizeAuthorizedEntities } from '../utils/entitySanitizer';
@@ -440,8 +441,48 @@ const _nodeApiFallback = new Map<string, string>();
   } catch (_) {}
 })();
 
+const SESSION_PERSISTED_KEYS = new Set<string>([
+  KEYS.CURRENT_USER,
+  KEYS.ACTIVE_COMPANY,
+  KEYS.ORG,
+]);
+
+// Purge legacy domain data from browser localStorage so all HR/Org data comes from memory + Supabase backend
+if (typeof window !== 'undefined' && typeof localStorage !== 'undefined' && isSupabaseEnabled) {
+  try {
+    const legacyPrefixes = [
+      'workforce_employees',
+      'workforce_departments',
+      'workforceos_departments',
+      'workforce_designations',
+      'workforce_branches',
+      'workforce_locations',
+      'workforce_companies',
+      'workforce_vendors',
+      'workforce_approvals',
+      'workforce_activities',
+      'workforce_metrics',
+      'workforceos_attendance_',
+      'joy_payroll_',
+      'workforce_payroll_',
+    ];
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && legacyPrefixes.some((p) => k.startsWith(p))) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // ignore storage cleanup errors
+  }
+}
+
 function getStorage<T>(key: string, defaultValue: T): T {
   try {
+    if (isSupabaseEnabled && !SESSION_PERSISTED_KEYS.has(key)) {
+      const data = _nodeApiFallback.get(key);
+      return data ? JSON.parse(data) : defaultValue;
+    }
     if (typeof localStorage !== 'undefined') {
       return safeStorage.getObject<T>(key, defaultValue);
     } else {
@@ -455,6 +496,10 @@ function getStorage<T>(key: string, defaultValue: T): T {
 
 function setStorage<T>(key: string, value: T): void {
   try {
+    if (isSupabaseEnabled && !SESSION_PERSISTED_KEYS.has(key)) {
+      _nodeApiFallback.set(key, JSON.stringify(value));
+      return;
+    }
     if (typeof localStorage !== 'undefined') {
       safeStorage.setObject<T>(key, value);
     } else {
@@ -634,6 +679,19 @@ export const api = {
     const cached = getStorage<Organization | null>(KEYS.ORG, null);
     if (cached) return cached;
     const activeOrgId = typeof window !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null;
+
+    if (typeof window !== 'undefined') {
+      try {
+        const rawOrg = localStorage.getItem('workforce_active_organization') || localStorage.getItem('joy_organization');
+        if (rawOrg) {
+          const parsed = JSON.parse(rawOrg);
+          if (parsed?.id && (!activeOrgId || parsed.id === activeOrgId)) {
+            return parsed;
+          }
+        }
+      } catch (_) {}
+    }
+
     if (activeOrgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e') {
       return {
         id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
@@ -645,6 +703,19 @@ export const api = {
         timezone: 'Asia/Kolkata',
         created_at: '2024-01-01T00:00:00Z',
         updated_at: '2024-01-01T00:00:00Z',
+      };
+    }
+    if (activeOrgId && isValidUUID(activeOrgId) && activeOrgId !== '0c621892-e938-4707-9957-13534ea32c19') {
+      return {
+        id: activeOrgId,
+        name: 'Active Enterprise Tenant',
+        slug: `tenant-${activeOrgId.slice(0, 8)}`,
+        status: 'Active',
+        plan: 'Enterprise',
+        default_currency: 'INR',
+        timezone: 'Asia/Kolkata',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       };
     }
     return {
@@ -1134,21 +1205,30 @@ export const api = {
   // Department API
   // ==========================================
   async getDepartments(companyId?: string): Promise<Department[]> {
+    const activeOrgId = getActiveOrgId();
+    const storageKey = activeOrgId && isValidUUID(activeOrgId) ? `${KEYS.DEPARTMENTS}_${activeOrgId}` : KEYS.DEPARTMENTS;
     if (isSupabaseEnabled) {
       try {
         let q = supabase.from('departments').select('*').order('name', { ascending: true });
+        if (activeOrgId && isValidUUID(activeOrgId)) {
+          q = q.eq('organization_id', activeOrgId);
+        }
         if (companyId && companyId !== 'all' && isValidUUID(companyId)) {
           q = q.eq('company_id', companyId);
         }
         const { data, error } = await q;
         if (!error && data && data.length > 0) {
-          setStorage(KEYS.DEPARTMENTS, data);
+          setStorage(storageKey, data);
           return data;
         } else if (companyId) {
-          // If company filter returned empty, fetch all active organization departments
-          const { data: allDepts } = await supabase.from('departments').select('*').order('name', { ascending: true });
+          // If company filter returned empty, fetch all active departments within the same organization
+          let fallbackQ = supabase.from('departments').select('*').order('name', { ascending: true });
+          if (activeOrgId && isValidUUID(activeOrgId)) {
+            fallbackQ = fallbackQ.eq('organization_id', activeOrgId);
+          }
+          const { data: allDepts } = await fallbackQ;
           if (allDepts && allDepts.length > 0) {
-            setStorage(KEYS.DEPARTMENTS, allDepts);
+            setStorage(storageKey, allDepts);
             return allDepts;
           }
         }
@@ -1163,9 +1243,9 @@ export const api = {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       } catch (_) {}
     }
-    const list = getStorage<Department[]>(KEYS.DEPARTMENTS, DEFAULT_DEPARTMENTS);
+    const list = getStorage<Department[]>(storageKey, DEFAULT_DEPARTMENTS);
     if (!list || list.length === 0) {
-      setStorage(KEYS.DEPARTMENTS, DEFAULT_DEPARTMENTS);
+      setStorage(storageKey, DEFAULT_DEPARTMENTS);
       return DEFAULT_DEPARTMENTS;
     }
     return list;
@@ -1220,10 +1300,15 @@ export const api = {
   // Designation API
   // ==========================================
   async getDesignations(companyId?: string): Promise<Designation[]> {
+    const activeOrgId = getActiveOrgId();
+    const storageKey = activeOrgId && isValidUUID(activeOrgId) ? `${KEYS.DESIGNATIONS}_${activeOrgId}` : KEYS.DESIGNATIONS;
     let resultList: Designation[] = [];
     if (isSupabaseEnabled) {
       try {
         let q = supabase.from('designations').select('*').order('title', { ascending: true });
+        if (activeOrgId && isValidUUID(activeOrgId)) {
+          q = q.eq('organization_id', activeOrgId);
+        }
         if (companyId && isValidUUID(companyId)) {
           q = q.eq('company_id', companyId);
         }
@@ -1232,8 +1317,12 @@ export const api = {
         if (!error && data && data.length > 0) {
           resultList = data;
         } else {
-          // Fallback to all designations in organization if company-level filter has no entries
-          const { data: allDesigs } = await supabase.from('designations').select('*').order('title', { ascending: true });
+          // Fallback to all designations in the same organization if company-level filter has no entries
+          let fallbackQ = supabase.from('designations').select('*').order('title', { ascending: true });
+          if (activeOrgId && isValidUUID(activeOrgId)) {
+            fallbackQ = fallbackQ.eq('organization_id', activeOrgId);
+          }
+          const { data: allDesigs } = await fallbackQ;
           if (allDesigs && allDesigs.length > 0) {
             resultList = allDesigs;
           }
@@ -1243,7 +1332,7 @@ export const api = {
       }
     }
 
-    const cachedList = getStorage<Designation[]>(KEYS.DESIGNATIONS, DEFAULT_DESIGNATIONS);
+    const cachedList = getStorage<Designation[]>(storageKey, DEFAULT_DESIGNATIONS);
     const combinedMap = new Map<string, Designation>();
     (resultList.length > 0 ? resultList : cachedList).forEach((d) => combinedMap.set(d.id, d));
     cachedList.forEach((d) => {
@@ -1251,7 +1340,7 @@ export const api = {
     });
 
     const merged = Array.from(combinedMap.values()).sort((a, b) => a.title.localeCompare(b.title));
-    setStorage(KEYS.DESIGNATIONS, merged);
+    setStorage(storageKey, merged);
     return companyId && isValidUUID(companyId) ? merged.filter((d) => d.company_id === companyId) : merged;
   },
 
@@ -1568,9 +1657,9 @@ export const api = {
     const now = Date.now();
     const cacheKey = `${targetOrg}_${typeof params === 'string' ? `comp:${params}` : JSON.stringify(params || {})}`;
 
-    // Serve from fresh 3-second memory cache to protect browser socket limit
+    // Serve from fresh 45-second memory cache to protect browser socket limit across rapid view switches
     const existingCache = this._empCacheMap.get(cacheKey);
-    if (existingCache && now - existingCache.timestamp < 3000) {
+    if (existingCache && now - existingCache.timestamp < 45000) {
       return existingCache.data;
     }
 
@@ -1582,7 +1671,7 @@ export const api = {
       if (isSupabaseEnabled && !isSupabaseCircuitOpen()) {
         try {
           await ensureSupabaseSession();
-          let q = (supabaseAdmin || supabase).from('employees').select('*');
+          let q = (supabaseAdmin || supabase).from('employees').select('*').is('deleted_at', null);
           if (targetOrg && targetOrg !== 'platform-root') {
             q = q.eq('organization_id', targetOrg);
           }
@@ -1621,12 +1710,42 @@ export const api = {
             // Concurrently fetch real Bank Accounts, Statutory, Departments, Designations and Managers
             const empIds = data.map((e: any) => e.id);
             if (empIds.length > 0 && !skipEnrichment) {
+              const enrichAbort = new AbortController();
+              const enrichTimer = setTimeout(() => enrichAbort.abort(), 15000);
               try {
-                const enrichAbort = new AbortController();
-                const enrichTimer = setTimeout(() => enrichAbort.abort(), 25000);
                 const mgrIds = [...new Set(data.map((e: any) => e.reporting_manager_id).filter((id: any) => Boolean(id) && isValidUUID(id)))];
 
+                // Chunk .in() filters to <= 100 UUIDs per request in parallel to prevent HTTP 414 URI Too Long on large orgs
+                const fetchInChunks = async (table: string, cols: string, inCol: string, ids: string[]): Promise<{ data: any[] }> => {
+                  if (!ids.length) return { data: [] };
+                  const CHUNK = 100;
+                  if (ids.length <= CHUNK) {
+                    return Promise.resolve(dbClient.from(table).select(cols).in(inCol, ids).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any));
+                  }
+                  const slices: string[][] = [];
+                  for (let i = 0; i < ids.length; i += CHUNK) {
+                    slices.push(ids.slice(i, i + CHUNK));
+                  }
+                  const results = await Promise.all(
+                    slices.map((slice) =>
+                      Promise.resolve(dbClient.from(table).select(cols).in(inCol, slice).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any))
+                    )
+                  );
+                  const combined: any[] = [];
+                  for (const res of results) {
+                    if (Array.isArray(res?.data)) combined.push(...res.data);
+                  }
+                  return { data: combined };
+                };
+
                 const isTargetOrgValid = targetOrg && targetOrg !== 'platform-root';
+                const fetchByOrgOrChunks = (table: string, cols: string, inCol: string, ids: string[]): Promise<{ data: any[] }> => {
+                  if (isTargetOrgValid) {
+                    return Promise.resolve(dbClient.from(table).select(cols).eq('organization_id', targetOrg).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any));
+                  }
+                  return fetchInChunks(table, cols, inCol, ids);
+                };
+
                 const [
                   bRes,
                   sRes,
@@ -1640,25 +1759,33 @@ export const api = {
                   branchesRes,
                   workLocRes,
                   locAssignRes,
+                  companiesRes,
                 ] = await Promise.all([
-                  Promise.resolve(dbClient.from('employee_bank_details').select('*').in('employee_id', empIds).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
-                  Promise.resolve(dbClient.from('employee_statutory_details').select('*').in('employee_id', empIds).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
+                  fetchByOrgOrChunks('employee_bank_details', '*', 'employee_id', empIds),
+                  fetchByOrgOrChunks('employee_statutory_details', '*', 'employee_id', empIds),
                   Promise.resolve((isTargetOrgValid ? dbClient.from('departments').select('id, name, code, head_employee_id').eq('organization_id', targetOrg) : dbClient.from('departments').select('id, name, code, head_employee_id')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
                   Promise.resolve((isTargetOrgValid ? dbClient.from('designations').select('id, title, code').eq('organization_id', targetOrg) : dbClient.from('designations').select('id, title, code')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
-                  mgrIds.length > 0
-                    ? Promise.resolve(dbClient.from('employees').select('id, first_name, last_name, display_name, employee_code').in('id', mgrIds).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any))
-                    : Promise.resolve({ data: [] } as any),
-                  Promise.resolve(dbClient.from('employee_shift_assignments').select('*').in('employee_id', empIds).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
+                  fetchInChunks('employees', 'id, first_name, last_name, display_name, employee_code', 'id', mgrIds),
+                  fetchByOrgOrChunks('employee_shift_assignments', '*', 'employee_id', empIds),
                   Promise.resolve((isTargetOrgValid ? dbClient.from('shifts').select('*').eq('organization_id', targetOrg) : dbClient.from('shifts').select('*')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
-                  Promise.resolve(dbClient.from('employee_salary_assignments').select('*').in('employee_id', empIds).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
+                  fetchByOrgOrChunks('employee_salary_assignments', '*', 'employee_id', empIds),
                   Promise.resolve((isTargetOrgValid ? dbClient.from('salary_structures').select('*').eq('organization_id', targetOrg) : dbClient.from('salary_structures').select('*')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
                   Promise.resolve((isTargetOrgValid ? dbClient.from('branches').select('id, name, branch_code').eq('organization_id', targetOrg) : dbClient.from('branches').select('id, name, branch_code')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
                   Promise.resolve((isTargetOrgValid ? dbClient.from('work_locations').select('id, name, branch_id').eq('organization_id', targetOrg) : dbClient.from('work_locations').select('id, name, branch_id')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
-                  Promise.resolve(dbClient.from('employee_work_location_assignments').select('employee_id, work_location_id, is_primary').in('employee_id', empIds).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
+                  fetchByOrgOrChunks('employee_work_location_assignments', 'employee_id, work_location_id, is_primary', 'employee_id', empIds),
+                  Promise.resolve((isTargetOrgValid ? dbClient.from('companies').select('id, legal_name, trade_name').eq('organization_id', targetOrg) : dbClient.from('companies').select('id, legal_name, trade_name')).abortSignal(enrichAbort.signal)).catch(() => ({ data: [] } as any)),
                 ]);
                 clearTimeout(enrichTimer);
 
                 const isJoyCorp = targetOrg === '0c621892-e938-4707-9957-13534ea32c19';
+                const companyMap = new Map<string, string>();
+                (companiesRes?.data || []).forEach((c: any) => {
+                  const cname = String(c.legal_name || c.trade_name || '').trim();
+                  if (c?.id && cname) companyMap.set(String(c.id).toLowerCase().trim(), cname);
+                });
+                const primaryCompanyName =
+                  (companiesRes?.data?.[0]?.legal_name || companiesRes?.data?.[0]?.trade_name || '').toString().trim() ||
+                  (this.getActiveCompany()?.legal_name || '').toString().trim();
                 const branchMap = new Map<string, string>();
                 if (isJoyCorp) {
                   DEFAULT_BRANCHES.forEach((b) => {
@@ -1974,7 +2101,9 @@ export const api = {
                     e.employment.work_location_name = e.work_location;
                   }
                   const isElectraWorker = (e.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || activeCompanyId === 'c0bbfb28-1500-4ebb-aba8-453b3681f342' || (e.employee_code && e.employee_code.startsWith('EEV')));
-                  e.company_name = e.company_name || (isElectraWorker ? 'Electra EV' : 'Joy Corporate Solutions Pvt Ltd');
+                  const rawCompanyId = String(e.company_id || '').toLowerCase().trim();
+                  const resolvedCompName = (rawCompanyId && companyMap.get(rawCompanyId)) || primaryCompanyName;
+                  e.company_name = e.company_name || resolvedCompName || (isElectraWorker ? 'Electra EV' : isJoyCorp ? 'Joy Corporate Solutions Pvt Ltd' : 'Authorized Organization');
 
                   // Shift & Attendance Policy resolution (preserve cached client assignments \u0026 Supabase DB assignments)
                   const sa = shiftAssignMap.get(e.id);
@@ -2024,16 +2153,16 @@ export const api = {
                   if (!e.statutory && cachedEmp?.statutory) e.statutory = cachedEmp.statutory;
 
                   // Sourcing Channel: default to 'DIRECT' unless explicitly set to vendor/contract
-                  // For Electra EV, all plant workforce are contract resources deployed from Joy Manpower Services
+                  // For Electra EV, all plant workforce are contract resources deployed from Joy Corporate Solutions
                   const isElectra = e.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
                   const resolvedSource = isElectra ? 'VENDOR' : (ext.employment_source || cachedEmp?.employment_source || (e.employment_type === 'CONTRACT' ? 'CONTRACT' : 'DIRECT'));
                   e.employment_source = resolvedSource;
                   if (isElectra) {
                     e.vendor_id = 'efa06c62-4197-4c85-93eb-6d490dfd4302';
-                    e.vendor_name = 'Joy Manpower Services Private Limited';
+                    e.vendor_name = 'Joy Corporate Solutions Private Limited';
                     if (e.employment) {
                       e.employment.vendor_id = 'efa06c62-4197-4c85-93eb-6d490dfd4302';
-                      e.employment.vendor_name = 'Joy Manpower Services Private Limited';
+                      e.employment.vendor_name = 'Joy Corporate Solutions Private Limited';
                       e.employment.employment_source = 'VENDOR';
                     }
                   }
@@ -2074,7 +2203,7 @@ export const api = {
 
                   if (isElectra || (ext.vendor_id && resolvedSource === 'VENDOR')) {
                     e.vendor_id = isElectra ? (ext.vendor_id || 'efa06c62-4197-4c85-93eb-6d490dfd4302') : ext.vendor_id;
-                    e.vendor_name = isElectra ? (ext.vendor_name || 'Joy Manpower Services') : ext.vendor_name;
+                    e.vendor_name = isElectra ? (ext.vendor_name || 'Joy Corporate Solutions') : ext.vendor_name;
                     e.vendor_employee_code = ext.vendor_employee_code || e.employee_code;
                   } else {
                     e.vendor_id = null;
@@ -2170,7 +2299,7 @@ export const api = {
             try {
               const syncOrigin = typeof window !== 'undefined' && window.location.hostname === 'localhost' ? 'https://app.joypeoplehr.com' : '';
               const syncOrgParam = targetOrg && isValidUUID(targetOrg) && targetOrg !== 'platform-root' ? `?organizationId=${encodeURIComponent(targetOrg)}` : '';
-              const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { signal: AbortSignal.timeout(4000) });
+              const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { headers: await getAuthHeaders(), signal: AbortSignal.timeout(4000) });
               if (syncRes.ok) {
                 const syncData = await syncRes.json();
                 if (syncData.success && Array.isArray(syncData.employees) && syncData.employees.length > 0) {
@@ -2217,7 +2346,7 @@ export const api = {
           try {
             const syncOrigin = typeof window !== 'undefined' && window.location.hostname === 'localhost' ? 'https://app.joypeoplehr.com' : '';
             const syncOrgParam = targetOrg && isValidUUID(targetOrg) && targetOrg !== 'platform-root' ? `?organizationId=${encodeURIComponent(targetOrg)}` : '';
-            const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { signal: AbortSignal.timeout(4000) });
+            const syncRes = await fetch(`${syncOrigin}/api/workforce/sync${syncOrgParam}`, { headers: await getAuthHeaders(), signal: AbortSignal.timeout(4000) });
             if (syncRes.ok) {
               const syncData = await syncRes.json();
               if (syncData.success && Array.isArray(syncData.employees) && syncData.employees.length > 0) {
@@ -2309,7 +2438,7 @@ export const api = {
 
         if (empRow) {
           const resolvedUuid = empRow.id;
-          const [bankRes, statRes, emgRes, salRes, docRes, profRes, addrRes, shiftRes] = await Promise.all([
+          const [bankRes, statRes, emgRes, salRes, docRes, profRes, addrRes, shiftRes, compRes] = await Promise.all([
             dbClient.from('employee_bank_details').select('*').eq('employee_id', resolvedUuid).maybeSingle(),
             dbClient.from('employee_statutory_details').select('*').eq('employee_id', resolvedUuid).maybeSingle(),
             dbClient.from('employee_emergency_contacts').select('*').eq('employee_id', resolvedUuid).order('is_primary', { ascending: false }),
@@ -2318,6 +2447,9 @@ export const api = {
             Promise.resolve(dbClient.from('employee_profiles').select('*').eq('employee_id', resolvedUuid).maybeSingle()).catch(() => ({ data: null })),
             Promise.resolve(dbClient.from('employee_addresses').select('*').eq('employee_id', resolvedUuid)).catch(() => ({ data: null })),
             Promise.resolve(dbClient.from('employee_shift_assignments').select('*').eq('employee_id', resolvedUuid).maybeSingle()).catch(() => ({ data: null })),
+            empRow.company_id
+              ? Promise.resolve(dbClient.from('companies').select('legal_name, trade_name').eq('id', empRow.company_id).maybeSingle()).catch(() => ({ data: null }))
+              : Promise.resolve({ data: null }),
           ]);
 
           const empRes = { data: empRow, error: null };
@@ -2335,6 +2467,10 @@ export const api = {
               ...(empRes.data.employment || {}),
             },
           };
+
+          if (compRes?.data) {
+            emp.company_name = compRes.data.legal_name || compRes.data.trade_name || emp.company_name;
+          }
 
           // Authoritative Supabase Database fields strictly override any local cache or fallbacks
           if (empRes.data.phone) {
@@ -3538,6 +3674,7 @@ export const api = {
           is_esi_eligible: isEsi,
           pt_applicable: isPt,
           is_pt_eligible: isPt,
+          tds_applicable: s.tds_applicable !== undefined ? Boolean(s.tds_applicable) : true,
           tax_regime: s.tax_regime || 'NEW',
         };
       })(),
@@ -3635,13 +3772,14 @@ export const api = {
             }
           }
 
-          // If not resolved by ID, match by Name (case-insensitive)
+          // If not resolved by ID, match by Name (case-insensitive) within same organization
           if (!validDeptId && finalDeptName) {
-            const { data: matchedByName } = await supabase
+            let deptNameQ = supabase
               .from('departments')
               .select('id, name')
-              .ilike('name', finalDeptName)
-              .maybeSingle();
+              .ilike('name', finalDeptName);
+            if (isValidUUID(validOrgId)) deptNameQ = deptNameQ.eq('organization_id', validOrgId);
+            const { data: matchedByName } = await deptNameQ.maybeSingle();
 
             if (matchedByName) {
               validDeptId = matchedByName.id;
@@ -3672,13 +3810,13 @@ export const api = {
             }
           }
 
-          // Fallback if no department was entered at all
+          // Fallback if no department was entered at all (scoped to same organization)
           if (!validDeptId) {
-            const { data: firstDept } = await supabase
+            let firstDeptQ = supabase
               .from('departments')
-              .select('id, name')
-              .limit(1)
-              .maybeSingle();
+              .select('id, name');
+            if (isValidUUID(validOrgId)) firstDeptQ = firstDeptQ.eq('organization_id', validOrgId);
+            const { data: firstDept } = await firstDeptQ.limit(1).maybeSingle();
             if (firstDept) {
               validDeptId = firstDept.id;
               finalDeptName = finalDeptName || firstDept.name;
@@ -3707,11 +3845,12 @@ export const api = {
           }
 
           if (!validDesigId && finalDesigTitle) {
-            const { data: matchedByName } = await supabase
+            let desigNameQ = supabase
               .from('designations')
               .select('id, title')
-              .ilike('title', finalDesigTitle)
-              .maybeSingle();
+              .ilike('title', finalDesigTitle);
+            if (isValidUUID(validOrgId)) desigNameQ = desigNameQ.eq('organization_id', validOrgId);
+            const { data: matchedByName } = await desigNameQ.maybeSingle();
 
             if (matchedByName) {
               validDesigId = matchedByName.id;
@@ -3744,11 +3883,11 @@ export const api = {
           }
 
           if (!validDesigId) {
-            const { data: firstDesig } = await supabase
+            let firstDesigQ = supabase
               .from('designations')
-              .select('id, title')
-              .limit(1)
-              .maybeSingle();
+              .select('id, title');
+            if (isValidUUID(validOrgId)) firstDesigQ = firstDesigQ.eq('organization_id', validOrgId);
+            const { data: firstDesig } = await firstDesigQ.limit(1).maybeSingle();
             if (firstDesig) {
               validDesigId = firstDesig.id;
               finalDesigTitle = finalDesigTitle || firstDesig.title;
@@ -3880,9 +4019,15 @@ export const api = {
               uan_number: cleanUan,
               pf_number: cleanPf,
               esi_number: cleanEsi,
-              is_pf_eligible: s.is_pf_eligible !== undefined ? Boolean(s.is_pf_eligible) : Boolean(cleanPf || cleanUan),
-              is_esi_eligible: s.is_esi_eligible !== undefined ? Boolean(s.is_esi_eligible) : Boolean(cleanEsi),
-              is_pt_eligible: s.is_pt_eligible !== undefined ? Boolean(s.is_pt_eligible) : true,
+              is_pf_eligible: s.pf_applicable !== undefined
+                ? Boolean(s.pf_applicable)
+                : (s.is_pf_eligible !== undefined ? Boolean(s.is_pf_eligible) : Boolean(cleanPf || cleanUan)),
+              is_esi_eligible: s.esi_applicable !== undefined
+                ? Boolean(s.esi_applicable)
+                : (s.is_esi_eligible !== undefined ? Boolean(s.is_esi_eligible) : Boolean(cleanEsi)),
+              is_pt_eligible: s.pt_applicable !== undefined
+                ? Boolean(s.pt_applicable)
+                : (s.is_pt_eligible !== undefined ? Boolean(s.is_pt_eligible) : true),
               updated_at: new Date().toISOString(),
             }, { onConflict: 'employee_id' });
           } catch (e) {
@@ -4531,15 +4676,29 @@ export const api = {
                 .maybeSingle();
 
               const sOrgId = isValidUUID(canonicalRecord?.organization_id || existing.organization_id) ? (canonicalRecord?.organization_id || existing.organization_id) : '0c621892-e938-4707-9957-13534ea32c19';
+              const statPatch: Record<string, any> = {
+                updated_at: new Date().toISOString(),
+              };
+              if (candidatePf !== undefined) statPatch.is_pf_eligible = Boolean(candidatePf);
+              if (candidateEsi !== undefined) statPatch.is_esi_eligible = Boolean(candidateEsi);
+              if (candidatePt !== undefined) statPatch.is_pt_eligible = Boolean(candidatePt);
+              if (data.statutory?.uan !== undefined || (data.statutory as any)?.uan_number !== undefined) {
+                statPatch.uan_number = String(data.statutory?.uan ?? (data.statutory as any)?.uan_number ?? '').trim() || null;
+              }
+              if (data.statutory?.pf_number !== undefined) {
+                statPatch.pf_number = String(data.statutory.pf_number || '').trim() || null;
+              }
+              if (data.statutory?.esi_number !== undefined || (data.statutory as any)?.esic_number !== undefined) {
+                statPatch.esi_number = String(data.statutory?.esi_number ?? (data.statutory as any)?.esic_number ?? '').trim() || null;
+              }
+              if (data.statutory?.pan !== undefined || (data.statutory as any)?.pan_number !== undefined) {
+                statPatch.pan_number = String(data.statutory?.pan ?? (data.statutory as any)?.pan_number ?? '').trim() || null;
+              }
+
               if (existingStat?.id) {
                 await dbClient
                   .from('employee_statutory_details')
-                  .update({
-                    is_pf_eligible: candidatePf !== false,
-                    is_esi_eligible: candidateEsi === true,
-                    is_pt_eligible: candidatePt !== false,
-                    updated_at: new Date().toISOString(),
-                  })
+                  .update(statPatch)
                   .eq('id', existingStat.id);
               } else {
                 await dbClient
@@ -4547,9 +4706,13 @@ export const api = {
                   .insert({
                     organization_id: sOrgId,
                     employee_id: id,
-                    is_pf_eligible: candidatePf !== false,
-                    is_esi_eligible: candidateEsi === true,
-                    is_pt_eligible: candidatePt !== false,
+                    is_pf_eligible: candidatePf !== undefined ? Boolean(candidatePf) : true,
+                    is_esi_eligible: candidateEsi !== undefined ? Boolean(candidateEsi) : false,
+                    is_pt_eligible: candidatePt !== undefined ? Boolean(candidatePt) : true,
+                    uan_number: statPatch.uan_number ?? null,
+                    pf_number: statPatch.pf_number ?? null,
+                    esi_number: statPatch.esi_number ?? null,
+                    pan_number: statPatch.pan_number ?? null,
                   });
               }
             } catch (statErr) {
@@ -5273,9 +5436,39 @@ export const api = {
   // Active Company Session
   // ==========================================
   getActiveCompany(): Company {
+    const activeOrgId = typeof window !== 'undefined'
+      ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id'))
+      : null;
     const comp = getStorage<Company | null>(KEYS.ACTIVE_COMPANY, null);
-    if (comp) return comp;
+    if (comp && (!activeOrgId || comp.organization_id === activeOrgId || comp.id === activeOrgId)) {
+      return comp;
+    }
     const list = getStorage<Company[]>(KEYS.COMPANIES, DEFAULT_COMPANIES);
+    if (activeOrgId) {
+      const match = list.find((c) => c.organization_id === activeOrgId || c.id === activeOrgId);
+      if (match) {
+        setStorage(KEYS.ACTIVE_COMPANY, match);
+        return match;
+      }
+      if (activeOrgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e') {
+        const electraComp: Company = {
+          id: 'c0bbfb28-1500-4ebb-aba8-453b3681f342',
+          organization_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+          name: 'Electra EV',
+          legal_name: 'Electra EV',
+          trade_name: 'Electra EV',
+          country: 'India',
+          city: 'Coimbatore',
+          state: 'Tamil Nadu',
+          postal_code: '641014',
+          tax_id: 'BBBEV5678G',
+          statutory_registration_no: 'U34100TN2024PTC054321',
+          created_at: '2026-11-14T10:38:25Z',
+        };
+        setStorage(KEYS.ACTIVE_COMPANY, electraComp);
+        return electraComp;
+      }
+    }
     const active = list[0] || DEFAULT_COMPANIES[0];
     setStorage(KEYS.ACTIVE_COMPANY, active);
     return active;

@@ -35,7 +35,7 @@ interface Props {
 }
 
 export const VendorLeaderboardTab: React.FC<Props> = ({
-  vendorId,
+  vendorId = 'efa06c62-4197-4c85-93eb-6d490dfd4302',
   siteId,
 }) => {
   const [loading, setLoading] = useState(false);

@@ -404,6 +404,59 @@ export const StatutoryView: React.FC<StatutoryViewProps> = ({ initialSubTab }) =
             </div>
           </div>
 
+          {/* Universal PF & ESI Wage Base + Exclude OT Policy Bar */}
+          <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+            <div className="md:col-span-2">
+              <label className="block text-[10px] font-bold text-emerald-900 uppercase mb-1">
+                Universal PF &amp; ESI Wage Base Formula
+              </label>
+              <select
+                value={config.pf_esi_wage_base_mode || 'BASIC_ONLY'}
+                onChange={e => setConfig(prev => ({ ...prev, pf_esi_wage_base_mode: e.target.value as any }))}
+                className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl font-semibold text-gray-900 text-xs"
+              >
+                <option value="BASIC_ONLY">Basic Wages Only (Standard)</option>
+                <option value="BASIC_PLUS_DA">Basic + Dearness Allowance (DA)</option>
+                <option value="MAX_BASIC_DA_OR_50_PERCENT_GROSS">MAX(Basic + DA, 50% of Gross Salary) — Govt Min</option>
+                <option value="FULL_GROSS">Full Monthly Gross Salary</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white border border-emerald-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.esi_exclude_ot === true}
+                onChange={e => setConfig(prev => ({ ...prev, pf_exclude_ot: e.target.checked, esi_exclude_ot: e.target.checked }))}
+                className="w-4 h-4 accent-[#07563D]"
+              />
+              <div>
+                <div className="font-bold text-gray-900">Exclude OT from PF &amp; ESI</div>
+                <div className="text-[10px] text-gray-500">Calculate on Salary Gross only</div>
+              </div>
+            </label>
+
+            <div className="flex flex-col justify-center gap-1.5 p-2 rounded-xl bg-white border border-emerald-200">
+              <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-gray-800">
+                <input
+                  type="checkbox"
+                  checked={config.pf_apply_wage_ceiling !== false}
+                  onChange={e => setConfig(prev => ({ ...prev, pf_apply_wage_ceiling: e.target.checked }))}
+                  className="w-3.5 h-3.5 accent-[#07563D]"
+                />
+                <span>Cap PF at ₹{(config.pf_wage_ceiling || 15000).toLocaleString('en-IN')}</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-gray-800">
+                <input
+                  type="checkbox"
+                  checked={config.esi_apply_wage_ceiling !== false}
+                  onChange={e => setConfig(prev => ({ ...prev, esi_apply_wage_ceiling: e.target.checked }))}
+                  className="w-3.5 h-3.5 accent-[#07563D]"
+                />
+                <span>Cap ESI at ₹{(config.esi_wage_ceiling || 21000).toLocaleString('en-IN')}</span>
+              </label>
+            </div>
+          </div>
+
           {/* Editable EPF Inputs Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             {/* 1. Employee Contribution % */}

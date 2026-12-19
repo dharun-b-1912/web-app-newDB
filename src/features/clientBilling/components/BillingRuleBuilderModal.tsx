@@ -50,8 +50,8 @@ export const BillingRuleBuilderModal: React.FC<BillingRuleBuilderModalProps> = (
   const [isTaxable, setIsTaxable] = useState(true);
   const [effectiveFrom, setEffectiveFrom] = useState('2026-07-01');
 
-  // Simulation Model: 'ARJUNA_ACTUALS' (Gross ₹79,215, Wages ₹52,390, Allowance Days 93) vs 'GENERAL'
-  const [simulationModel, setSimulationModel] = useState<'ARJUNA_ACTUALS' | 'GENERAL'>('ARJUNA_ACTUALS');
+  // Simulation Model: 'ELECTRA_ACTUALS' (Gross ₹18,50,000, 226 Associates) vs 'GENERAL'
+  const [simulationModel, setSimulationModel] = useState<'ELECTRA_ACTUALS' | 'GENERAL'>('ELECTRA_ACTUALS');
 
   useEffect(() => {
     if (isOpen) {
@@ -90,31 +90,29 @@ export const BillingRuleBuilderModal: React.FC<BillingRuleBuilderModalProps> = (
   let computedPreview = 0;
   let formulaText = '';
 
-  if (simulationModel === 'ARJUNA_ACTUALS') {
-    const arjunaGross = 79215; // Total Gross Wages
-    const arjunaWagesBase = 52390; // Regular Wages Base for PF/ESI
-    const arjunaAllowanceDays = 93; // Working Days for Allowance
-    const arjunaPayDays = 84.5;
-    const arjunaStaff = 23;
-    const arjunaOtHours = 346;
+  if (simulationModel === 'ELECTRA_ACTUALS') {
+    const eevGross = 1850000; // Total Gross Wages
+    const eevWagesBase = 1850000; // Regular Wages Base for PF/ESI
+    const eevStaff = 226;
+    const eevOtHours = 1346;
 
     if (calcMethod === 'PERCENTAGE_OF_GROSS') {
-      const exact = (arjunaGross * rateValue) / 100;
+      const exact = (eevGross * rateValue) / 100;
       computedPreview = Math.round(exact * 100) / 100;
-      formulaText = `Total Gross Earnings (₹${arjunaGross.toLocaleString('en-IN')}) × ${rateValue}% = ₹${computedPreview.toFixed(2)} (₹${Math.round(computedPreview).toLocaleString('en-IN')} rounded)`;
+      formulaText = `Total Gross Earnings (₹${eevGross.toLocaleString('en-IN')}) × ${rateValue}% = ₹${computedPreview.toFixed(2)} (₹${Math.round(computedPreview).toLocaleString('en-IN')} rounded)`;
     } else if (calcMethod === 'PERCENTAGE_OF_BILLABLE_WAGES') {
-      const exact = (arjunaWagesBase * rateValue) / 100;
+      const exact = (eevWagesBase * rateValue) / 100;
       computedPreview = Math.round(exact * 100) / 100;
-      formulaText = `Regular Wages Base (₹${arjunaWagesBase.toLocaleString('en-IN')}) × ${rateValue}% = ₹${computedPreview.toFixed(2)} (₹${Math.round(computedPreview).toLocaleString('en-IN')} rounded)`;
+      formulaText = `Regular Wages Base (₹${eevWagesBase.toLocaleString('en-IN')}) × ${rateValue}% = ₹${computedPreview.toFixed(2)} (₹${Math.round(computedPreview).toLocaleString('en-IN')} rounded)`;
     } else if (calcMethod === 'PER_DAY') {
-      computedPreview = arjunaAllowanceDays * rateValue;
-      formulaText = `${arjunaAllowanceDays} Allowance Working Days × ₹${rateValue} = ₹${computedPreview.toLocaleString('en-IN')}`;
+      computedPreview = 5380 * rateValue;
+      formulaText = `5,380 Present Days × ₹${rateValue} = ₹${computedPreview.toLocaleString('en-IN')}`;
     } else if (calcMethod === 'PER_EMPLOYEE') {
-      computedPreview = arjunaStaff * rateValue;
-      formulaText = `${arjunaStaff} Active Associates × ₹${rateValue} = ₹${computedPreview.toLocaleString('en-IN')}`;
+      computedPreview = eevStaff * rateValue;
+      formulaText = `${eevStaff} Active Associates × ₹${rateValue} = ₹${computedPreview.toLocaleString('en-IN')}`;
     } else if (calcMethod === 'PER_OT_HOUR') {
-      computedPreview = arjunaOtHours * rateValue;
-      formulaText = `${arjunaOtHours} Overtime Hours × ₹${rateValue} = ₹${computedPreview.toLocaleString('en-IN')}`;
+      computedPreview = eevOtHours * rateValue;
+      formulaText = `${eevOtHours} Overtime Hours × ₹${rateValue} = ₹${computedPreview.toLocaleString('en-IN')}`;
     } else if (calcMethod === 'FIXED_AMOUNT') {
       computedPreview = rateValue;
       formulaText = `Fixed Monthly Lump Sum = ₹${rateValue.toLocaleString('en-IN')}`;
@@ -150,9 +148,9 @@ export const BillingRuleBuilderModal: React.FC<BillingRuleBuilderModalProps> = (
   const handleSave = () => {
     const newRule: BillingRule = {
       id: `rule-${Date.now()}`,
-      tenant_id: targetContract?.tenant_id || 'org-arjuna-natural',
-      contract_id: targetContract?.id || 'cnt-arjuna-2026-07',
-      client_id: targetContract?.client_id || 'comp-arjuna-01',
+      tenant_id: targetContract?.tenant_id || 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      contract_id: targetContract?.id || 'cnt-eev-2026-11',
+      client_id: targetContract?.client_id || 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
       rule_code: `RULE-${chargeCategory.slice(0, 3)}-${Date.now().toString().slice(-4)}`,
       rule_name: ruleName,
       charge_category: chargeCategory,
@@ -226,7 +224,7 @@ export const BillingRuleBuilderModal: React.FC<BillingRuleBuilderModalProps> = (
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-gray-600 mb-2">
               <Zap className="w-3.5 h-3.5 text-amber-600" />
-              <span>1-Click Presets (ARJUNA NATURALS JULY'26 INVOICE):</span>
+              <span>1-Click Presets (Electra EV Commercial Contract Terms):</span>
             </div>
             <div className="flex flex-wrap gap-2 text-[11px]">
               <button
@@ -442,13 +440,13 @@ export const BillingRuleBuilderModal: React.FC<BillingRuleBuilderModalProps> = (
               <div className="flex bg-gray-800 border border-gray-700 rounded-lg p-0.5 text-[10px]">
                 <button
                   type="button"
-                  onClick={() => setSimulationModel('ARJUNA_ACTUALS')}
+                  onClick={() => setSimulationModel('ELECTRA_ACTUALS')}
                   className={cn(
                     "px-2 py-0.5 rounded font-bold transition-all cursor-pointer",
-                    simulationModel === 'ARJUNA_ACTUALS' ? "bg-emerald-600 text-white" : "text-gray-400 hover:text-white"
+                    simulationModel === 'ELECTRA_ACTUALS' ? "bg-emerald-600 text-white" : "text-gray-400 hover:text-white"
                   )}
                 >
-                  Arjuna July'26 Actuals
+                  Electra EV 226 Actuals
                 </button>
                 <button
                   type="button"

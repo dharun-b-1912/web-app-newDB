@@ -1,0 +1,31 @@
+name: joy_facepoint
+description: "JOY FacePoint — Offline-Capable Smart Face Attendance Terminal for JOY PeopleHR"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  sqflite: ^2.4.1
+  path: ^1.9.1
+  crypto: ^3.0.6
+  uuid: ^4.5.1
+  shared_preferences: ^2.3.3
+  connectivity_plus: ^6.1.1
+  camera: ^0.11.0+2
+  zxing2: ^0.2.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/welcome.webp

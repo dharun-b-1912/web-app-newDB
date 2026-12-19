@@ -29,7 +29,7 @@ export const PermissionManagementView: React.FC = () => {
           </h2>
           <p className="text-xs text-gray-500 mt-0.5">Configure module.resource.action rules, salary field masking, confidential case overrides, and real-time permission evaluation simulation</p>
         </div>
-        <Badge variant="emerald">Supabase RLS Enforced</Badge>
+        <Badge variant="emerald">Enterprise Access Guarded</Badge>
       </div>
 
       {/* RBAC Permission Simulator Tool */}

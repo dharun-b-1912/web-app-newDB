@@ -1,0 +1,39 @@
+import 'package:flutter/material.dart';
+
+import '../core/services/terminal_controller.dart';
+import 'theme.dart';
+import 'tools_screen.dart';
+
+/// Route `/verify-device`: an already provisioned terminal enters its key here.
+class VerifyDeviceScreen extends StatelessWidget {
+  final TerminalController ctrl;
+  final bool preview;
+  const VerifyDeviceScreen({super.key, required this.ctrl, required this.preview});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Verify Device')),
+        body: ListenableBuilder(
+          listenable: ctrl,
+          builder: (context, _) => ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              const Text('Enter the terminal key printed when this device was provisioned.'),
+              const SizedBox(height: 16),
+              if (preview)
+                const Text('Preview: no key is checked or saved.', style: TextStyle(color: FacePointColors.lightSecondaryText))
+              else
+                KeyEntry(ctrl: ctrl),
+              if (!preview && !ctrl.needsKey) ...[
+                Text(ctrl.rosterProblem ?? 'Terminal key accepted.'),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  child: const Text('Continue'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+}

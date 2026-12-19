@@ -92,7 +92,7 @@ export const RegisterAssetModal: React.FC<RegisterAssetModalProps> = ({
       setPurchaseCost('1500');
       setDescription('');
     } catch (err: any) {
-      showToast(err.message || 'Failed to register asset in Supabase.', 'error');
+      showToast(err.message || 'Failed to register asset.', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -319,7 +319,7 @@ export const RegisterAssetModal: React.FC<RegisterAssetModalProps> = ({
             disabled={isSubmitting}
             className="bg-[#07563D] hover:bg-[#064e37] text-white font-bold"
           >
-            {isSubmitting ? 'Registering...' : 'Register Asset in Supabase'}
+            {isSubmitting ? 'Registering...' : 'Register Asset'}
           </Button>
         </div>
       </form>

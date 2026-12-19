@@ -313,12 +313,17 @@ class BiometricHubService {
     };
   }
 
-  public async getDevicesAsync(): Promise<BiometricDevice[]> {
+  public async getDevicesAsync(organizationId?: string): Promise<BiometricDevice[]> {
     try {
-      const { data, error } = await supabase
+      const activeOrgId = organizationId || (typeof window !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null);
+      let q = supabase
         .from('biometric_devices')
         .select('*')
         .order('created_at', { ascending: false });
+      if (activeOrgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrgId)) {
+        q = q.eq('organization_id', activeOrgId);
+      }
+      const { data, error } = await q;
 
       if (error) {
         console.warn('Supabase biometric_devices query notice:', error.message);
@@ -449,13 +454,18 @@ class BiometricHubService {
   // REAL EMPLOYEE BIOMETRIC PIN MAPPINGS (FROM SUPABASE `employees`)
   // ==========================================================================
 
-  public async getEmployeeMappingsAsync(): Promise<BiometricEmployeeMapping[]> {
+  public async getEmployeeMappingsAsync(organizationId?: string): Promise<BiometricEmployeeMapping[]> {
     try {
-      const { data, error } = await supabase
+      const activeOrgId = organizationId || (typeof window !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null);
+      let q = supabase
         .from('employees')
-        .select('id, employee_code, first_name, last_name, display_name, department_id')
+        .select('id, employee_code, first_name, last_name, display_name, department_id, organization_id')
         .eq('employment_status', 'ACTIVE')
         .order('employee_code', { ascending: true });
+      if (activeOrgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrgId)) {
+        q = q.eq('organization_id', activeOrgId);
+      }
+      const { data, error } = await q;
 
       if (error || !data) return [];
 

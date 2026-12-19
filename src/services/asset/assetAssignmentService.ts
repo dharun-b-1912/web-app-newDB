@@ -43,7 +43,7 @@ class AssetAssignmentService {
 
     const fetchPromise = (async () => {
       try {
-        const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+        const client = supabase;
         const query = client
           .from('asset_assignments')
           .select('*')
@@ -157,7 +157,7 @@ class AssetAssignmentService {
     purpose?: string;
     notes?: string;
   }): Promise<AssetAssignment> {
-    const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+    const client = supabase;
     const now = new Date().toISOString();
     const assignedDate = params.assignedDate || now.split('T')[0];
 
@@ -243,7 +243,7 @@ class AssetAssignmentService {
     deductionCharged?: number;
     remarks?: string;
   }): Promise<void> {
-    const client = isSupabaseEnabled ? supabaseAdmin : supabase;
+    const client = supabase;
     const returnDate = params.returnDate || new Date().toISOString().split('T')[0];
     const activeComp = typeof api !== 'undefined' && api.getActiveCompany ? api.getActiveCompany() : null;
     const orgId = resolveTargetOrg(params.organizationId || activeComp?.organization_id);

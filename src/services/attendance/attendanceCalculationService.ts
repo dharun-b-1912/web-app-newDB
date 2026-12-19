@@ -349,10 +349,11 @@ class AttendanceCalculationService {
       const hasRealPunch = Boolean(rawFirstIn || rawLastOut);
 
       // Real punches ALWAYS override weekly off (an employee who came in on weekend worked!)
+      const isJoyCorpOrg = (employee?.organization_id || period?.organization_id) === '0c621892-e938-4707-9957-13534ea32c19';
       const isWeeklyOff = !hasRealPunch && (
         roster?.is_weekly_off !== undefined
           ? roster.is_weekly_off
-          : (rawRec?.status === 'Weekly Off' || rawRec?.status === 'WEEKLY_OFF') || isSunday || (isSaturday && (rawRec?.status === 'Weekly Off' || !roster))
+          : (rawRec?.status === 'Weekly Off' || rawRec?.status === 'WEEKLY_OFF') || isSunday || (!isJoyCorpOrg && isSaturday && (rawRec?.status === 'Weekly Off' || !roster))
       );
 
       // ======================================================================

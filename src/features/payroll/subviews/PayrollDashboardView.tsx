@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { payrollApi } from '../../../services/payrollApi';
+import { payrollApi, isValidUUID } from '../../../services/payrollApi';
 import { PayrollRun, EmployeeSalaryAssignment } from '../../../types/payroll';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
@@ -43,7 +43,7 @@ import { AutoPayrollAndReportsModal } from '../components/AutoPayrollAndReportsM
 import { PayrollStatusBadge, PayrollStatusType } from '../components/PayrollStatusBadge';
 import { PayrollNextActionCard } from '../components/PayrollNextActionCard';
 
-import { api } from '../../../services/api';
+import { api, getActiveOrgId } from '../../../services/api';
 import { PayrollEligibilityService, PayrollReadinessReport } from '../../../services/payroll/payrollEligibilityService';
 import { payrollPeriodService } from '../../../services/payroll/payrollPeriodService';
 import { useToast } from '../../../components/ui/Toast';
@@ -77,15 +77,22 @@ export const PayrollDashboardView: React.FC<PayrollDashboardViewProps> = ({
   const loadData = async () => {
     setIsLoading(true);
     try {
+      const orgId = getActiveOrgId();
       const activeCompany = api.getActiveCompany();
-      const realEmployees = await api.getEmployees(activeCompany?.id);
-      const salList = await payrollApi.getEmployeeSalaries();
-      const runList = await payrollApi.getPayrollRunsAsync();
-      const structures = payrollApi.getSalaryStructures();
-      const periods = await payrollPeriodService.getPayrollPeriods();
+      let realEmployees = await api.getEmployees({
+        organizationId: orgId,
+        companyId: activeCompany?.organization_id === orgId && isValidUUID(activeCompany?.id) ? activeCompany.id : undefined,
+      });
+      if (!realEmployees || realEmployees.length === 0) {
+        realEmployees = await api.getEmployees({ organizationId: orgId });
+      }
+      const salList = await payrollApi.getEmployeeSalaries(orgId);
+      const runList = await payrollApi.getPayrollRunsAsync(orgId);
+      const structures = await payrollApi.getSalaryStructuresAsync(orgId);
+      const periods = await payrollPeriodService.getPayrollPeriods(orgId);
       setPayrollPeriods(periods);
 
-      const effectivePeriod = propActivePeriod || activePeriod || 'October 2026';
+      const effectivePeriod = propActivePeriod || activePeriod || periods[0]?.period_name || 'December Cycle (21 Nov – 20 Dec)';
       const curPeriod = periods.find((p: any) => p.period_name === effectivePeriod) || periods[0];
 
       const report = PayrollEligibilityService.evaluateReadiness(
@@ -93,8 +100,8 @@ export const PayrollDashboardView: React.FC<PayrollDashboardViewProps> = ({
         salList,
         structures,
         curPeriod?.period_name || effectivePeriod,
-        curPeriod?.start_date || '2026-10-01',
-        curPeriod?.end_date || '2026-10-31'
+        curPeriod?.start_date || '2026-11-21',
+        curPeriod?.end_date || '2026-12-20'
       );
 
       setRuns(runList);
@@ -109,7 +116,7 @@ export const PayrollDashboardView: React.FC<PayrollDashboardViewProps> = ({
 
   const handleSyncSupabase = async () => {
     await loadData();
-    showToast(`✓ Re-synchronized with Supabase database: ${salaries.length} verified employees active in payroll.`, 'success');
+    showToast(`✓ Re-synchronized payroll ledger: ${salaries.length} verified employees active in payroll.`, 'success');
   };
 
   useEffect(() => {
@@ -134,12 +141,15 @@ export const PayrollDashboardView: React.FC<PayrollDashboardViewProps> = ({
     (r) =>
       (r.pay_period === activePeriod ||
         r.period_id === activePeriod ||
-        (r as any).period_name === activePeriod) &&
+        (r as any).period_name === activePeriod ||
+        (activePeriod?.toLowerCase().includes('december') && (r.pay_period?.toLowerCase().includes('december') || (r as any).month === 12)) ||
+        (activePeriod?.toLowerCase().includes('november') && (r.pay_period?.toLowerCase().includes('november') || (r as any).month === 11))) &&
       (r.status === 'Completed' ||
         r.status === 'Locked' ||
         r.status === 'Paid' ||
         r.status === 'Calculated' ||
         r.status === 'Finalized' ||
+        r.status === 'Approved' ||
         r.status === 'PreviewReady')
   );
 
@@ -633,19 +643,19 @@ export const PayrollDashboardView: React.FC<PayrollDashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Live Supabase Sync Card */}
+          {/* Live Enterprise Sync Card */}
           <div className="rounded-2xl border border-gray-200 bg-emerald-50/40 p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-[#07563D]" />
-                <span>Live Supabase Payroll Ledger</span>
+                <span>Live Enterprise Payroll Ledger</span>
               </span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-[#07563D] font-mono">
                 {salaries.length} Verified Staff
               </span>
             </div>
             <p className="text-[11px] text-gray-500">
-              Synchronized with active employees, bank details, and statutory numbers in Supabase PostgreSQL.
+              Synchronized with active employees, bank details, and statutory records.
             </p>
             <Button
               size="sm"
@@ -654,7 +664,7 @@ export const PayrollDashboardView: React.FC<PayrollDashboardViewProps> = ({
               className="w-full bg-white hover:bg-emerald-50 border-emerald-200 text-[#07563D] font-bold text-xs py-2 shadow-2xs cursor-pointer flex items-center justify-center gap-2"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#07563D]" />
-              <span>Sync Live Supabase Records</span>
+              <span>Sync Payroll Master Records</span>
             </Button>
           </div>
         </div>

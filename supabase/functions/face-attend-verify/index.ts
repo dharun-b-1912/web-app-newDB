@@ -233,23 +233,18 @@ async function fetchAssignedLocations(
 }
 
 export default {
-  fetch: withSupabase({ auth: ['user', 'publishable'], cors: 'default' }, async (req, ctx) => {
+  fetch: withSupabase({ auth: ['user'], cors: 'default' }, async (req, ctx) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || 'verify_and_commit');
 
-    let authUserId = ctx.userClaims?.id || ctx.jwtClaims?.sub;
-    let caller = authUserId ? await resolveCallerEmployee(ctx.supabaseAdmin, authUserId) : null;
-
-    if (!caller && (body.employee_id || body.user_id || body.email)) {
-      caller = await resolveEmployeeFromParams(ctx.supabaseAdmin, {
-        employeeId: body.employee_id,
-        userId: body.user_id,
-        email: body.email,
-      });
-      if (caller && !authUserId) {
-        authUserId = caller.employeeId;
-      }
+    const authUserId = ctx.userClaims?.id || ctx.jwtClaims?.sub;
+    if (!authUserId) {
+      return Response.json(
+        { error: 'Unauthorized: Valid user session required.' },
+        { status: 401 }
+      );
     }
+    const caller = await resolveCallerEmployee(ctx.supabaseAdmin, authUserId);
 
     if (action === 'engine_status') {
       let isPlatformAdmin = false;

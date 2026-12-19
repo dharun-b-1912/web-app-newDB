@@ -9,6 +9,7 @@
 import { supabase, isSupabaseEnabled } from '../../lib/supabase';
 import { getActiveOrgId } from './biometricCommandService';
 import { hrEventBus } from '../hrEventBus';
+import { JAWIN_ORG_ID, JAWIN_BREAK_MINUTES } from './jawinStaffRules';
 
 export interface TenantOvertimePolicyConfig {
   organizationId: string;
@@ -53,19 +54,26 @@ export function isElectraOrgId(orgId?: string): boolean {
   );
 }
 
+export function isJawinOrgId(orgId?: string): boolean {
+  return orgId === JAWIN_ORG_ID;
+}
+
 export function getDefaultTenantOvertimePolicy(orgId: string): TenantOvertimePolicyConfig {
   const isElectra = isElectraOrgId(orgId);
+  const isJawin = isJawinOrgId(orgId);
   return {
     organizationId: orgId,
     policyName: isElectra
       ? 'Electra EV Manufacturing Shift & OT Policy'
-      : 'Standard Enterprise Overtime Policy',
+      : isJawin
+        ? 'Jawin Technocrafts Staff & Shift OT Policy'
+        : 'Standard Enterprise Overtime Policy',
     dailyWorkThresholdMinutes: 480,
     minOtThresholdMinutes: 30,
     maxOtMinutesPerDay: 480,
-    gracePeriodMinutes: 15,
+    gracePeriodMinutes: isJawin ? 30 : 15,
     monthlyStatutoryOtCapHours: 20,
-    dayShiftBreakMinutes: isElectra ? 30 : 0,
+    dayShiftBreakMinutes: isElectra ? 30 : isJawin ? JAWIN_BREAK_MINUTES : 0,
     nightShiftBreakMinutes: 0,
     dayShiftHalfDayThresholdMinutes: 240,
     nightShiftHalfDayThresholdMinutes: isElectra ? 210 : 240,

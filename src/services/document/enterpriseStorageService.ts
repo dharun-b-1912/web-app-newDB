@@ -127,6 +127,48 @@ class EnterpriseStorageService {
       const recordId = `sdoc-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
       const now = new Date().toISOString();
 
+      // 0a. Per-file size limit matching Supabase bucket configuration
+      const maxFileBytes =
+        payload.fileCategory === 'PROFILE_PHOTO'
+          ? 5 * 1024 * 1024
+          : payload.fileCategory === 'PAYSLIP'
+            ? 10 * 1024 * 1024
+            : 20 * 1024 * 1024;
+      if (fileSize > maxFileBytes) {
+        const maxMb = Math.round(maxFileBytes / (1024 * 1024));
+        return {
+          success: false,
+          error: `File exceeds maximum allowed size of ${maxMb} MB for this document category.`,
+        };
+      }
+
+      // 0b. Realtime Storage Quota Enforcement per Organization (excludes deleted files)
+      if (isSupabaseEnabled && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) {
+        try {
+          const [{ data: orgRow }, { data: docSizes }] = await Promise.all([
+            supabase.from('organizations').select('storage_quota_gb').eq('id', orgId).maybeSingle(),
+            supabase
+              .from('storage_documents')
+              .select('file_size_bytes')
+              .eq('organization_id', orgId)
+              .neq('status', 'DELETED')
+              .is('deleted_at', null),
+          ]);
+          const quotaGb = Number((orgRow as any)?.storage_quota_gb) || 50;
+          const quotaBytes = quotaGb * 1024 * 1024 * 1024;
+          const usedBytes = Array.isArray(docSizes)
+            ? docSizes.reduce((acc: number, r: any) => acc + (Number(r.file_size_bytes) || 0), 0)
+            : 0;
+          if (usedBytes + fileSize > quotaBytes) {
+            const usedGb = (usedBytes / (1024 * 1024 * 1024)).toFixed(2);
+            return {
+              success: false,
+              error: `Document storage quota reached (${usedGb} GB / ${quotaGb} GB). Please contact your administrator to expand storage.`,
+            };
+          }
+        } catch (_) {}
+      }
+
       // 1. Upload to Supabase Storage Bucket
       if (isSupabaseEnabled) {
         try {
@@ -385,6 +427,16 @@ class EnterpriseStorageService {
 
     if (isSupabaseEnabled) {
       try {
+        const { data: docRow } = await supabase
+          .from('storage_documents')
+          .select('bucket_id, object_path')
+          .eq('id', documentId)
+          .maybeSingle();
+
+        if (docRow?.bucket_id && docRow?.object_path) {
+          await supabase.storage.from(docRow.bucket_id).remove([docRow.object_path]);
+        }
+
         await supabase
           .from('storage_documents')
           .update({

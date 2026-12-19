@@ -19,7 +19,7 @@ import { JOY_SEP_ALLOWANCES_MAP } from './attendanceMasterService';
 
 export async function exportCompanySalaryStatementXLSX(
   run: WageRunRecord,
-  companyName: string = 'JOY MANPOWER SERVICES',
+  companyName: string = 'JOY CORPORATE SOLUTIONS',
   siteLocation: string = 'Unit II — Coimbatore',
   customTemplate?: PayrollTemplate
 ): Promise<void> {
@@ -197,7 +197,7 @@ export async function exportCompanySalaryStatementXLSX(
         case 'emp_id': return emp.employee_code;
         case 'emp_name': return emp.employee_name + (isEligible ? '' : ' (ON LEAVE)');
         case 'department': return emp.department || 'Assembly';
-        case 'category': return 'JOY MANPOWER';
+        case 'category': return 'JOY CORPORATE SOLUTIONS';
         case 'daily_rate': return dailyWage;
         case 'working_days': return emp.payable_days;
         case 'nfh_days': return 0;

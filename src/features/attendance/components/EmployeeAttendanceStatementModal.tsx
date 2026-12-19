@@ -108,10 +108,12 @@ export const EmployeeAttendanceStatementModal: React.FC<EmployeeAttendanceStatem
   >('CURRENT_PAYROLL');
   const [customStartDate, setCustomStartDate] = useState(() => {
     const d = new Date();
-    d.setDate(1);
-    return d.toISOString().split('T')[0];
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
   });
-  const [customEndDate, setCustomEndDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [customEndDate, setCustomEndDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   const [selectedBonusPolicy, setSelectedBonusPolicy] = useState('GOLD_PERFECT');
   const [bonusApproved, setBonusApproved] = useState(false);
@@ -155,7 +157,8 @@ export const EmployeeAttendanceStatementModal: React.FC<EmployeeAttendanceStatem
       // 1. Match against initialDate if provided (e.g. '2026-09-10' -> September 2026)
       // 2. Match against initialPeriod if provided
       // 3. Fallback to period containing today's date
-      const targetDate = initialDate || new Date().toISOString().split('T')[0];
+      const nowLocal = new Date();
+      const targetDate = initialDate || `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
       let matchedPeriod: PayrollPeriod | null = null;
 
       if (initialPeriod) {
@@ -346,18 +349,19 @@ export const EmployeeAttendanceStatementModal: React.FC<EmployeeAttendanceStatem
     const curMonth = String(today.getMonth() + 1).padStart(2, '0');
     const monthName = today.toLocaleString('en-US', { month: 'long' });
     const lastDay = new Date(curYear, today.getMonth() + 1, 0).getDate();
-    const formatYMD = (d: Date) => d.toISOString().split('T')[0];
+    const formatYMD = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
     const basePayrollPeriod: PayrollPeriod = selectedPeriod || {
       id: `period-${curYear}-${curMonth}`,
-      tenant_id: '0c621892-e938-4707-9957-13534ea32c19',
-      organization_id: '0c621892-e938-4707-9957-13534ea32c19',
+      tenant_id: currentEmployee?.organization_id || '',
+      organization_id: currentEmployee?.organization_id || '',
       period_name: `${monthName} ${curYear}`,
       start_date: `${curYear}-${curMonth}-01`,
       end_date: `${curYear}-${curMonth}-${String(lastDay).padStart(2, '0')}`,
       pay_date: `${curYear}-${curMonth}-${String(lastDay).padStart(2, '0')}`,
       status: 'OPEN',
-      policy_version: 'Joy Enterprise Standard Policy (v3.2)',
+      policy_version: 'Enterprise Standard Attendance Policy',
       is_locked: false,
     };
 

@@ -13,8 +13,8 @@ import { PayrollValidationService } from './payrollValidationService';
 
 export async function exportMasterPayrollPackXLSX(
   run: WageRunRecord,
-  companyName: string = 'JOY MANPOWER SERVICES',
-  clientName: string = 'BULL MACHINES PVT LTD'
+  companyName: string = 'JOY CORPORATE SOLUTIONS',
+  clientName: string = 'ELECTRA EV'
 ): Promise<void> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Joy PeopleHR — Master Payroll Engine';

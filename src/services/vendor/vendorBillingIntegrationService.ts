@@ -64,11 +64,14 @@ export class VendorBillingIntegrationService {
   /**
    * Retrieves all published client contracts assigned to the vendor with transparent terms
    */
-  public static async getVendorContracts(vendorId: string): Promise<VendorContractTermsView[]> {
-    const clients = await ClientMasterService.getClientsAsync();
+  public static async getVendorContracts(vendorId: string, orgId?: string): Promise<VendorContractTermsView[]> {
+    const clients = await ClientMasterService.getClientsAsync(orgId);
     const result: VendorContractTermsView[] = [];
 
     for (const client of clients) {
+      if (orgId && client.tenant_id && client.tenant_id !== orgId && client.id !== orgId) {
+        continue;
+      }
       const contracts = await ClientMasterService.getContractsAsync(client.id);
       for (const contract of contracts) {
         const mappings = WageComponentMappingService.getContractMappings(client.id, contract.id);

@@ -16,9 +16,13 @@ import { cn } from '../../../lib/utils';
 import { realtimeChannelManager } from '../../../services/realtime/realtimeChannelManager';
 import { api } from '../../../services/api';
 import { supabase } from '../../../lib/supabase';
+import { useTenant } from '../../../hooks/useTenant';
 
 export const UserManagementView: React.FC = () => {
   const { showToast } = useToast();
+  const { organization, activeCompany } = useTenant();
+  const currentOrgId = organization?.id || activeCompany?.organization_id || api.getActiveCompany()?.organization_id;
+
   const [tab, setTab] = useState<'users' | 'invitations'>('users');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [invitations, setInvitations] = useState<UserInvitation[]>([]);
@@ -99,26 +103,25 @@ export const UserManagementView: React.FC = () => {
 
   const refreshData = async () => {
     try {
-      const liveUsers = await adminApi.getUsersAsync();
+      const liveUsers = await adminApi.getUsersAsync(currentOrgId);
       setUsers(liveUsers);
     } catch {
-      setUsers(adminApi.getUsers());
+      setUsers(adminApi.getUsers(currentOrgId));
     }
     try {
-      const liveInvs = await adminApi.getInvitationsAsync();
+      const liveInvs = await adminApi.getInvitationsAsync(currentOrgId);
       setInvitations(liveInvs);
     } catch {
       setInvitations(adminApi.getInvitations());
     }
 
     try {
-      const activeComp = api.getActiveCompany();
-      const currentOrgId = activeComp?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
-      const liveDepts = await api.getDepartments(activeComp?.id);
+      const targetCompId = activeCompany?.id || api.getActiveCompany()?.id;
+      const liveDepts = await api.getDepartments(targetCompId);
       if (liveDepts && liveDepts.length > 0) {
         setDepartments(liveDepts.map(d => ({ id: d.id, name: d.name, code: d.code })));
         if (!inviteDept) setInviteDept(liveDepts[0]?.name || 'Development');
-      } else {
+      } else if (currentOrgId) {
         const { data: dbDepts } = await supabase
           .from('departments')
           .select('id, name, code')
@@ -144,7 +147,7 @@ export const UserManagementView: React.FC = () => {
     } catch (err) {
       console.warn('[UserManagementView] Realtime subscription notice:', err);
     }
-  }, []);
+  }, [currentOrgId]);
 
   const handleCreateOrInviteUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,6 +165,8 @@ export const UserManagementView: React.FC = () => {
           roleName: inviteRole,
           department: inviteDept,
           phone: invitePhone.trim(),
+          organizationId: currentOrgId,
+          companyId: activeCompany?.id || api.getActiveCompany()?.id,
         });
 
         if (result.success) {
@@ -179,6 +184,8 @@ export const UserManagementView: React.FC = () => {
           email: inviteEmail.trim(),
           employee_name: inviteName.trim(),
           role_name: inviteRole,
+          organization_id: currentOrgId,
+          company_name: activeCompany?.legal_name || organization?.name,
         });
         showToast(`Invitation dispatched to ${inviteEmail}`, 'success');
         setInviteEmail('');
@@ -525,10 +532,10 @@ export const UserManagementView: React.FC = () => {
             <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200/80 text-[11px] text-[#07563D] space-y-1">
               <div className="font-bold flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-[#07563D]" />
-                Direct Supabase Auth Provisioning
+                Direct Enterprise User Provisioning
               </div>
               <p className="text-gray-700">
-                A real Supabase Auth user will be provisioned with temporary password <code className="font-mono font-bold text-emerald-800 bg-emerald-100/80 px-1 py-0.5 rounded">joypeoplehr</code>. The user can log in immediately and will be prompted to set a permanent password.
+                A secure user account will be provisioned with temporary password <code className="font-mono font-bold text-emerald-800 bg-emerald-100/80 px-1 py-0.5 rounded">joypeoplehr</code>. The user can log in immediately and will be prompted to set a permanent password.
               </p>
             </div>
           ) : (

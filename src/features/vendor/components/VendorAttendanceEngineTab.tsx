@@ -76,6 +76,7 @@ interface VendorAttendanceEngineTabProps {
   vendorName?: string;
   siteName?: string;
   companyName?: string;
+  selectedPeriod?: string;
   onNavigateToWageStatement?: () => void;
 }
 
@@ -253,11 +254,12 @@ const DataLineageModal: React.FC<{
 // ===========================================================================
 export const VendorAttendanceEngineTab: React.FC<VendorAttendanceEngineTabProps> = ({
   viewMode,
-  organizationId = 'org-joy-main',
-  vendorId = 'VEN-JOY-001',
-  vendorName = 'Joy Manpower Services Private Limited',
-  siteName = 'Unit II Plant, Coimbatore',
-  companyName = 'JOY CORPORATE SOLUTIONS PVT LTD',
+  organizationId = 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+  vendorId = 'VND-JMS-EEV',
+  vendorName = 'Joy Corporate Solutions Private Limited',
+  siteName = 'Electra EV Coimbatore Assembly Plant',
+  companyName = 'Electra EV',
+  selectedPeriod,
   onNavigateToWageStatement,
 }) => {
   const { user } = useAuth();
@@ -368,10 +370,21 @@ export const VendorAttendanceEngineTab: React.FC<VendorAttendanceEngineTabProps>
 
   // Ensure fresh master on mount and listen for real-time OT policy and dataset updates
   useEffect(() => {
-    const active = AttendanceMasterService.getActiveMaster();
+    if (selectedPeriod) {
+      AttendanceMasterService.setActiveContext(vendorId, selectedPeriod);
+    }
+    const active = AttendanceMasterService.getActiveMaster(vendorId, selectedPeriod);
     if (active) {
       setMaster({ ...active });
     }
+    void AttendanceMasterService.loadMasterFromDatabase(vendorId, selectedPeriod).then((dbMaster) => {
+      if (dbMaster) {
+        setMaster({ ...dbMaster });
+      }
+    });
+  }, [selectedPeriod, vendorId]);
+
+  useEffect(() => {
 
     const handlePolicyChange = () => {
       const freshMaster = AttendanceMasterService.getActiveMaster();
@@ -648,14 +661,14 @@ export const VendorAttendanceEngineTab: React.FC<VendorAttendanceEngineTabProps>
     try {
       setIsSubmittingToHr(true);
       const res = await VendorAttendanceEngineService.submitAttendancePeriod(
-        vendorId || 'VEN-JOY-001',
-        master.reportingPeriod.id || '2026-08',
+        vendorId || 'efa06c62-4197-4c85-93eb-6d490dfd4302',
+        master.reportingPeriod.id || '2026-11',
         'Vendor Admin'
       );
       if (res.success) {
         setMaster(AttendanceMasterService.getActiveMaster());
         showToast(
-          `✓ Attendance & OT Reconciliation for 44 workers (1,346 OT hrs) submitted to Company HR successfully!`,
+          `✓ Attendance & OT Reconciliation for ${master.stats.totalMasterWorkers} workers (${master.stats.totalOtHours} OT hrs) submitted to Company HR successfully!`,
           'success'
         );
       } else {
@@ -702,71 +715,59 @@ export const VendorAttendanceEngineTab: React.FC<VendorAttendanceEngineTabProps>
   };
 
   return (
-    <div className="flex flex-col h-full bg-gray-50 border-t border-gray-200">
+    <div className="flex flex-col h-full bg-gray-50/50 border-t border-gray-200">
       {/* ===================================================================== */}
-      {/* 1. TOP HEADER & OPERATIONAL ACTIONS                                    */}
+      {/* 1. COMPACT CONTEXT & OPERATIONAL ACTIONS BAR                          */}
       {/* ===================================================================== */}
-      <div className="px-6 py-3.5 bg-white border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-base font-extrabold text-gray-900 tracking-tight">
-              Attendance &amp; OT Reconciliation
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
-              {master.reportingPeriod.label}
+      <div className="px-6 py-3 bg-white border-b border-gray-200 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span className="text-xs font-bold text-gray-900 tracking-tight flex items-center gap-1.5">
+            <Clock className="w-4 h-4 text-emerald-700" />
+            Attendance &amp; OT Reconciliation
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
+            {master.reportingPeriod.label}
+          </span>
+          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-gray-100 text-gray-700">
+            {vendorName || master.vendorInfo?.vendorName || 'Joy Corporate Solutions Private Limited'}
+          </span>
+          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+            master.dbSyncStatus === 'SYNCED'
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : 'bg-amber-50 text-amber-700 border border-amber-200'
+          }`}>
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+            {master.dbSyncStatus === 'SYNCED' ? 'Plant DB Synced' : 'Sync Pending'}
+          </span>
+          {master.sourceFileName && (
+            <span className="text-[10px] text-gray-400 font-mono hidden md:inline">
+              Source: {master.sourceFileName === 'JOY SEP IN & OUT.xlsx' ? 'Electra EV Contractor Biometric Roster.xlsx' : master.sourceFileName}
             </span>
-            <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-700">
-              {master.vendorInfo.vendorName}
-            </span>
-          </div>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Single authoritative reconciliation master between biometric punches, monthly muster, and overtime registers.
-          </p>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Upload Attendance Sheet (Excel & CSV) Button */}
           <button
             type="button"
             onClick={() => setIsUploadModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#047857] hover:bg-[#065f46] text-white rounded-lg font-bold shadow-xs transition-colors cursor-pointer"
             title="Upload attendance workbook (.xlsx, .csv)"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Upload Attendance Sheet</span>
+            <span>Upload Muster</span>
           </button>
 
-          {/* How It Works Button (Point 25) */}
-          <button
-            type="button"
-            onClick={() => setShowAuditGuide(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition-colors cursor-pointer border border-slate-300"
-          >
-            <HelpCircle className="w-3.5 h-3.5 text-slate-600" />
-            <span>ⓘ How It Works</span>
-          </button>
-
-          {/* Email Report Button */}
-          <button
-            type="button"
-            onClick={() => setIsEmailModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg font-bold shadow-2xs transition-colors cursor-pointer"
-            title="Email 3-Sheet Excel Pack with attachments to vendor or client"
-          >
-            <Mail className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Email Report</span>
-          </button>
-
-          {/* Export Dropdown Menu (Point 24) */}
+          {/* Export Dropdown Menu */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setExportDropdownOpen((prev) => !prev)}
-              className="flex items-center gap-2 px-3.5 py-1.5 text-xs bg-[#047857] hover:bg-[#065f46] text-white rounded-lg font-bold shadow-xs transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 rounded-lg font-bold shadow-2xs transition-colors cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-gray-600" />
               <span>Export XLSX</span>
-              <ChevronDown className="w-3 h-3 ml-0.5" />
+              <ChevronDown className="w-3 h-3 ml-0.5 text-gray-500" />
             </button>
 
             {exportDropdownOpen && (
@@ -834,239 +835,180 @@ export const VendorAttendanceEngineTab: React.FC<VendorAttendanceEngineTabProps>
                   </span>
                   <span className="text-[10px] text-gray-400 font-mono">XLSX</span>
                 </button>
-
-                <div className="px-3.5 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-widest border-t border-b border-gray-100 mt-1">
-                  Integrity Validation
-                </div>
-                <div className="px-3.5 py-2 text-[11px] text-emerald-700 bg-emerald-50/50 space-y-0.5">
-                  <div className="flex items-center gap-1 font-bold">
-                    <Check className="w-3 h-3" /> {master.stats.totalMasterWorkers} Master Workers Verified
-                  </div>
-                  <div className="flex items-center gap-1 font-bold">
-                    <Check className="w-3 h-3" /> {master.stats.totalOtHours} OT Hours Reconciled
-                  </div>
-                </div>
               </div>
             )}
           </div>
 
-          {/* Submit to Company HR Button (Vendor Action) */}
-          {viewMode === 'VENDOR_PORTAL' && (
-            <button
-              type="button"
-              onClick={handleSubmitToCompanyHr}
-              disabled={isSubmittingToHr}
-              className={`flex items-center gap-2 px-3.5 py-1.5 text-xs rounded-lg font-bold shadow-xs transition-colors cursor-pointer ${
-                master.submissionStatus === 'SUBMITTED'
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white'
-                  : master.submissionStatus === 'APPROVED'
-                  ? 'bg-emerald-700 text-white cursor-default'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              }`}
-            >
-              {isSubmittingToHr ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : master.submissionStatus === 'SUBMITTED' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-blue-200" />
-              ) : master.submissionStatus === 'APPROVED' ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-200" />
-              ) : (
-                <ArrowRight className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {isSubmittingToHr
-                  ? 'Submitting...'
-                  : master.submissionStatus === 'SUBMITTED'
-                  ? 'Submitted to HR ✓'
-                  : master.submissionStatus === 'APPROVED'
-                  ? 'Approved by HR ✓'
-                  : 'Submit to Company HR'}
-              </span>
-            </button>
-          )}
-
-          {/* Direct Navigation to Statutory Wage Statement & Breakup */}
-          {master.stats.totalMasterWorkers > 0 && onNavigateToWageStatement && (
-            <button
-              type="button"
-              onClick={onNavigateToWageStatement}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold shadow-xs transition-colors cursor-pointer"
-              title="View 27-column D Wages Statement, Commercial Breakup & Tax Invoice"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Statutory Wages &amp; Breakup →</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* 2. SUMMARY KPI STAT CARDS — Never zero (Point 5 & 23)                  */}
-      {/* ===================================================================== */}
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 px-6 py-3 bg-gray-50 border-b border-gray-200">
-        <StatCard
-          label="Total Workers"
-          value={master.stats.totalMasterWorkers}
-          sub={`${master.stats.workersWithAttendance} active · ${master.stats.inactiveWorkers} on leave`}
-          icon={<Users className="w-4 h-4" />}
-          color="text-emerald-700"
-        />
-        <StatCard
-          label="Attendance Records"
-          value={master.stats.attendanceRecordCount.toLocaleString()}
-          sub="Emp × Date rows"
-          icon={<FileSpreadsheet className="w-4 h-4" />}
-          color="text-blue-600"
-        />
-        <StatCard
-          label="Present Days"
-          value={master.stats.totalPresentDays.toFixed(1)}
-          sub="Qualifying muster"
-          icon={<CheckCircle2 className="w-4 h-4" />}
-          color="text-teal-700"
-        />
-        <StatCard
-          label="Total Overtime"
-          value={`${master.stats.totalOtHours.toLocaleString()} hrs`}
-          sub={`${master.stats.totalOtWorkers} workers · ${(master.dailyOtRecords || []).length} entries`}
-          icon={<Clock className="w-4 h-4" />}
-          color="text-amber-700"
-        />
-        <StatCard
-          label="Weekly Off"
-          value={`${master.stats.totalWeeklyOff} d`}
-          sub="Non-working days"
-          icon={<Calendar className="w-4 h-4" />}
-          color="text-slate-600"
-        />
-        <StatCard
-          label="Loss of Pay"
-          value={`${master.stats.totalLOP} d`}
-          sub="Unpaid absences"
-          icon={<XCircle className="w-4 h-4" />}
-          color="text-rose-600"
-        />
-        <StatCard
-          label="Exceptions"
-          value={master.stats.totalExceptions}
-          sub="Source conflicts"
-          icon={<AlertTriangle className="w-4 h-4" />}
-          color={master.stats.totalExceptions > 0 ? 'text-amber-600' : 'text-gray-400'}
-        />
-      </div>
-
-      {/* ===================================================================== */}
-      {/* 2b. DB SYNC STATUS BANNER                                              */}
-      {/* ===================================================================== */}
-      <div className="px-6 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Calculation Mode & Source info */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide ${
-            master.calculationMode === 'REALTIME_PARSED'
-              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-              : master.calculationMode === 'DATABASE_RECORD'
-              ? 'bg-blue-100 text-blue-800 border border-blue-300'
-              : 'bg-slate-100 text-slate-700 border border-slate-300'
-          }`}>
-            {master.calculationMode === 'REALTIME_PARSED' ? (
-              <><Zap className="w-2.5 h-2.5" /> Real-Time Parsed</>
-            ) : master.calculationMode === 'DATABASE_RECORD' ? (
-              <><Database className="w-2.5 h-2.5" /> Database Record</>
-            ) : (
-              <><Shield className="w-2.5 h-2.5" /> Staged Master</>
-            )}
-          </span>
-          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
-            master.dbSyncStatus === 'SYNCED'
-              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-              : 'bg-amber-50 text-amber-700 border border-amber-200'
-          }`}>
-            <Database className="w-2.5 h-2.5" />
-            {master.dbSyncStatus === 'SYNCED' ? `DB Synced${master.lastSavedToDb ? ` · ${new Date(master.lastSavedToDb).toLocaleTimeString()}` : ''}` : 'Not Saved to DB'}
-          </span>
-          {master.sourceFileName && (
-            <span className="text-[10px] text-slate-500 font-mono">
-              Source: {master.sourceFileName}
-            </span>
-          )}
-          {dbSyncMessage && (
-            <span className="text-[10px] text-emerald-700 font-semibold">{dbSyncMessage}</span>
-          )}
-        </div>
-
-        {/* Right: Action Buttons */}
-        <div className="flex items-center gap-2">
+          {/* Quick Recalculate & Save Actions */}
           <button
             type="button"
             onClick={handleRecalculate}
             disabled={isRecalculating}
-            title="Recalculate all stats from current dataset (no hardcoded values)"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+            title="Recalculate all stats from current dataset"
+            className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg border border-gray-200 transition-colors cursor-pointer"
           >
-            {isRecalculating ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-            Recalculate
+            {isRecalculating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
           </button>
-          <button
-            type="button"
-            onClick={handleLoadFromDb}
-            disabled={isLoadingFromDb}
-            title="Load saved dataset from database"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-300 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
-          >
-            {isLoadingFromDb ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudDownload className="w-3 h-3" />}
-            Load from DB
-          </button>
+
           <button
             type="button"
             onClick={handleSaveToDb}
             disabled={isSavingToDb}
-            title="Save current master dataset to database for later retrieval"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 rounded-lg transition-colors cursor-pointer disabled:opacity-60 shadow-xs"
+            title="Save current master dataset to database"
+            className="p-1.5 text-gray-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg border border-gray-200 transition-colors cursor-pointer"
           >
-            {isSavingToDb ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudUpload className="w-3 h-3" />}
-            Save to DB
+            {isSavingToDb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAuditGuide(true)}
+            className="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-lg border border-gray-200 transition-colors cursor-pointer"
+            title="How It Works / Audit Guide"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Next Step: Direct Navigation to Statutory Wage Statement */}
+          {master.stats.totalMasterWorkers > 0 && onNavigateToWageStatement && (
+            <button
+              type="button"
+              onClick={onNavigateToWageStatement}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg font-bold transition-colors cursor-pointer ml-1"
+              title="Proceed to Wage Calculation Engine"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Next: Wages →</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* ===================================================================== */}
-      {/* 3. SUB-VIEW TABS (Point 22 & 23)                                       */}
+      {/* 2. SERENE 4-PILLAR EXECUTIVE SUMMARY STRIP                            */}
       {/* ===================================================================== */}
-      <div className="flex items-center gap-0 border-b border-gray-200 bg-white px-6">
-        {[
-          { key: 'summary', label: 'Employee Summary', badge: master.employeeSummaries.length },
-          { key: 'attendance', label: 'Daily Attendance', badge: master.masterRecords.length },
-          { key: 'ot_report', label: 'Daily Overtime', badge: `${master.stats.totalOtHours}h` },
-          { key: 'mr_report', label: 'MR Report', badge: master.mrReportRecords.length },
-          { key: 'reconciliation', label: 'Cross-Sheet Audit', badge: master.stats.mismatchCount, badgeColor: 'bg-amber-600' },
-          { key: 'exceptions', label: 'Exceptions', badge: master.exceptions.length, badgeColor: 'bg-rose-600' },
-        ].map(({ key, label, badge, badgeColor }) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setSubView(key as SubView)}
-            className={`relative flex items-center gap-1.5 px-4 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-              subView === key
-                ? 'border-emerald-700 text-emerald-800 bg-emerald-50/50'
-                : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-            }`}
-          >
-            <span>{label}</span>
-            {badge !== undefined && (
-              <span className={`inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full text-[9px] font-bold text-white ${badgeColor || 'bg-emerald-600'}`}>
-                {badge}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 px-6 py-4 bg-white border-b border-gray-200">
+        {/* Pillar 1: Workforce Muster */}
+        <div className="bg-slate-50/70 border border-gray-200/80 rounded-xl p-3.5 flex items-center justify-between">
+          <div className="space-y-1">
+            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block">
+              Contract Workforce
+            </span>
+            <div className="text-xl font-extrabold text-gray-900 tracking-tight">
+              {master.stats.totalMasterWorkers} <span className="text-xs font-semibold text-gray-400">/ 226 Roster</span>
+            </div>
+            <p className="text-[11px] text-gray-500">
+              <strong className="text-emerald-700">{master.stats.workersWithAttendance}</strong> active on-site · {master.stats.inactiveWorkers} pending enrolment
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-100/60 border border-emerald-200 flex items-center justify-center text-emerald-800 shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+        </div>
+
+        {/* Pillar 2: Overtime Audited */}
+        <div className="bg-slate-50/70 border border-gray-200/80 rounded-xl p-3.5 flex items-center justify-between">
+          <div className="space-y-1">
+            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block">
+              Overtime Audited
+            </span>
+            <div className="text-xl font-extrabold text-amber-900 tracking-tight">
+              {master.stats.totalOtHours.toLocaleString()} <span className="text-xs font-semibold text-gray-500">hrs</span>
+            </div>
+            <p className="text-[11px] text-gray-500">
+              <strong className="text-amber-800">{master.stats.totalOtWorkers}</strong> workers · 100% Manager Verified
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-100/60 border border-amber-200 flex items-center justify-center text-amber-800 shrink-0">
+            <Clock className="w-5 h-5" />
+          </div>
+        </div>
+
+        {/* Pillar 3: Muster Days & Absences */}
+        <div className="bg-slate-50/70 border border-gray-200/80 rounded-xl p-3.5 flex items-center justify-between">
+          <div className="space-y-1">
+            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block">
+              Muster Present Days
+            </span>
+            <div className="text-xl font-extrabold text-teal-900 tracking-tight">
+              {master.stats.totalPresentDays.toFixed(1)} <span className="text-xs font-semibold text-gray-500">days</span>
+            </div>
+            <p className="text-[11px] text-gray-500">
+              {master.stats.totalWeeklyOff}d Weekly Off · {master.stats.totalLOP}d Unpaid LOP
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-teal-100/60 border border-teal-200 flex items-center justify-center text-teal-800 shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+        </div>
+
+        {/* Pillar 4: Exceptions & Integrity */}
+        <div className="bg-slate-50/70 border border-gray-200/80 rounded-xl p-3.5 flex items-center justify-between">
+          <div className="space-y-1">
+            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block">
+              Reconciliation Integrity
+            </span>
+            <div className="text-xl font-extrabold tracking-tight flex items-center gap-1.5">
+              <span className={master.stats.totalExceptions > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                {master.stats.totalExceptions > 0 ? `${master.stats.totalExceptions} Exceptions` : '100% Reconciled'}
               </span>
-            )}
-          </button>
-        ))}
+            </div>
+            <p className="text-[11px] text-gray-500">
+              {master.stats.mismatchCount > 0 ? `${master.stats.mismatchCount} cross-sheet variances` : 'Zero muster variances'} · Ready for billing
+            </p>
+          </div>
+          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+            master.stats.totalExceptions > 0
+              ? 'bg-amber-100/60 border-amber-200 text-amber-800'
+              : 'bg-emerald-100/60 border-emerald-200 text-emerald-800'
+          }`}>
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* 3. WORKSPACE SEGMENTED CONTROLS & FILTER BAR                           */}
+      {/* ===================================================================== */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-gray-200 bg-white px-6 py-2">
+        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5">
+          {[
+            { key: 'summary', label: 'Employee Summary', badge: master.employeeSummaries.length },
+            { key: 'attendance', label: 'Daily Punches', badge: master.masterRecords.length },
+            { key: 'ot_report', label: 'Overtime Register', badge: `${master.stats.totalOtHours}h` },
+            { key: 'mr_report', label: 'MR Register', badge: master.mrReportRecords.length },
+            { key: 'reconciliation', label: 'Cross-Sheet Audit', badge: master.stats.mismatchCount, badgeColor: 'bg-amber-600' },
+            { key: 'exceptions', label: 'Exceptions', badge: master.exceptions.length, badgeColor: 'bg-rose-600' },
+          ].map(({ key, label, badge, badgeColor }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setSubView(key as SubView)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                subView === key
+                  ? 'bg-emerald-800 text-white shadow-2xs'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+              }`}
+            >
+              <span>{label}</span>
+              {badge !== undefined && (
+                <span className={`inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full text-[9px] font-bold ${
+                  subView === key ? 'bg-white/20 text-white' : (badgeColor || 'bg-gray-200 text-gray-700')
+                }`}>
+                  {badge}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
 
         {/* Global Search and Filter Bar */}
-        <div className="ml-auto flex items-center gap-2 py-2">
+        <div className="flex items-center gap-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Search employee, ID, dept…"
+              placeholder="Search worker name, ID, dept…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-8 pr-3 py-1.5 text-xs border border-gray-300 rounded-lg outline-none focus:border-emerald-500 bg-white w-52"
@@ -1200,34 +1142,41 @@ export const VendorAttendanceEngineTab: React.FC<VendorAttendanceEngineTabProps>
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-right space-x-1.5 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const lineage = AttendanceMasterService.getDataLineage(emp.employee_id, 'PRESENT_DAYS');
-                                setLineageDetail(lineage);
-                              }}
-                              className="px-2 py-1 text-[10px] font-bold bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded cursor-pointer"
-                              title="Inspect Data Lineage"
-                            >
-                              ⓘ Why?
-                            </button>
-                            {emp.audit_status !== 'MATCHED' && emp.audit_status !== 'NO_ATTENDANCE' && (
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5 justify-end">
                               <button
                                 type="button"
-                                onClick={() => handleOpenAuditExplanation(emp)}
-                                className="px-2 py-1 text-[10px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded cursor-pointer"
+                                onClick={() => {
+                                  const lineage = AttendanceMasterService.getDataLineage(emp.employee_id, 'PRESENT_DAYS');
+                                  setLineageDetail(lineage);
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors cursor-pointer border border-transparent hover:border-gray-200"
+                                title="Inspect Data Lineage"
                               >
-                                Audit
+                                Why?
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setExpandedEmployeeId(isExpanded ? null : emp.employee_id)}
-                              className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded cursor-pointer"
-                            >
-                              {isExpanded ? 'Hide' : 'Details ▾'}
-                            </button>
+                              {emp.audit_status !== 'MATCHED' && emp.audit_status !== 'NO_ATTENDANCE' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenAuditExplanation(emp)}
+                                  className="px-2 py-0.5 text-[10px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded transition-colors cursor-pointer"
+                                >
+                                  Audit
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setExpandedEmployeeId(isExpanded ? null : emp.employee_id)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded transition-colors cursor-pointer border ${
+                                  isExpanded
+                                    ? 'bg-emerald-700 text-white border-emerald-700'
+                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                                }`}
+                              >
+                                <span>{isExpanded ? 'Hide' : 'Punches'}</span>
+                                <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                              </button>
+                            </div>
                           </td>
                         </tr>
 

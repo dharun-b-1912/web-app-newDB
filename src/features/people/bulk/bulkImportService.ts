@@ -347,6 +347,28 @@ export const CANONICAL_IMPORT_FIELDS: CanonicalField[] = [
     ],
   },
   {
+    key: 'pay_basis',
+    label: 'Pay Basis',
+    category: 'COMPENSATION',
+    required: false,
+    description: 'MONTHLY_FIXED or DAILY_RATE',
+    sample: 'MONTHLY_FIXED',
+    aliases: [
+      'Pay Basis', 'pay_basis', 'wage type', 'wage_type', 'salary basis', 'salary_basis'
+    ],
+  },
+  {
+    key: 'daily_rate',
+    label: 'Daily Rate',
+    category: 'COMPENSATION',
+    required: false,
+    description: 'Per-day salary in INR when Pay Basis is DAILY_RATE',
+    sample: '500',
+    aliases: [
+      'Daily Rate', 'daily_rate', 'per day salary', 'per_day_salary', 'per day rate', 'daily wage'
+    ],
+  },
+  {
     key: 'tax_regime',
     label: 'Tax Regime',
     category: 'COMPENSATION',
@@ -634,6 +656,8 @@ export interface CandidateEmployeeRow {
   // 3. Compensation & Payroll
   annual_ctc?: number;
   monthly_gross?: number;
+  pay_basis?: 'MONTHLY' | 'DAILY' | string;
+  daily_rate?: number | null;
   tax_regime?: string;
 
   // 4. Bank Information
@@ -1194,10 +1218,23 @@ export class BulkImportService {
       const noticePeriodDays = parseInt(getMapped(row, 'notice_period_days'), 10) || 60;
 
       // 8. Compensation & Payroll
+      const rawPayBasis = getMapped(row, 'pay_basis').toUpperCase();
+      const rawDailyRate = getMapped(row, 'daily_rate');
+      const dailyRate = rawDailyRate ? parseFloat(rawDailyRate.replace(/[^0-9.]/g, '')) || 0 : 0;
+      const payBasis: 'MONTHLY_FIXED' | 'DAILY_RATE' =
+        rawPayBasis.includes('DAILY') || rawPayBasis.includes('PER_DAY') || rawPayBasis.includes('DAY') || (dailyRate > 0 && !getMapped(row, 'monthly_gross'))
+          ? 'DAILY_RATE'
+          : 'MONTHLY_FIXED';
       const rawCtc = getMapped(row, 'annual_ctc');
-      const annualCtc = rawCtc ? parseFloat(rawCtc.replace(/[^0-9.]/g, '')) || undefined : undefined;
       const rawMonthlyGross = getMapped(row, 'monthly_gross');
-      const monthlyGross = rawMonthlyGross ? parseFloat(rawMonthlyGross.replace(/[^0-9.]/g, '')) : (annualCtc ? Math.round(annualCtc / 12) : undefined);
+      const monthlyGross = rawMonthlyGross
+        ? parseFloat(rawMonthlyGross.replace(/[^0-9.]/g, ''))
+        : (payBasis === 'DAILY_RATE' && dailyRate > 0
+          ? Math.round(dailyRate * 26)
+          : (rawCtc ? Math.round((parseFloat(rawCtc.replace(/[^0-9.]/g, '')) || 0) / 12) : undefined));
+      const annualCtc = rawCtc
+        ? parseFloat(rawCtc.replace(/[^0-9.]/g, '')) || undefined
+        : (monthlyGross ? monthlyGross * 12 : undefined);
       const taxRegime = getMapped(row, 'tax_regime').toUpperCase().includes('OLD') ? 'Old Regime' : 'New Regime';
 
       // 9. Bank Information
@@ -1276,6 +1313,8 @@ export class BulkImportService {
         // Compensation
         annual_ctc: annualCtc,
         monthly_gross: monthlyGross,
+        pay_basis: payBasis,
+        daily_rate: dailyRate,
         tax_regime: taxRegime,
 
         // Bank
@@ -1991,6 +2030,8 @@ export class BulkImportService {
                 notice_period_days: row.notice_period_days || 60,
                 annual_ctc: row.annual_ctc,
                 monthly_gross: row.monthly_gross,
+                pay_basis: (row as any).pay_basis || 'MONTHLY_FIXED',
+                daily_rate: (row as any).daily_rate || 0,
                 tax_regime: row.tax_regime,
               },
 

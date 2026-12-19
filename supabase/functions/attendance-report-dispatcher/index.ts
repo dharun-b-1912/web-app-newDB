@@ -18,9 +18,12 @@ import {
   formatTo12HourTime,
 } from "./reportHelpers.ts";
 import { generatePdfDocument } from "./pdfGenerator.ts";
+import { generateElectraPdfDocument } from "./electraPdfGenerator.ts";
 import { generateExcelWorkbook } from "./excelGenerator.ts";
+import { generateElectraExcelWorkbook } from "./electraExcelGenerator.ts";
 import { generateCsvContent } from "./csvGenerator.ts";
 import { buildMidnightObsidianHtmlEmail } from "./emailGenerator.ts";
+import { buildElectraEvHtmlEmail } from "./electraEmailGenerator.ts";
 
 interface DispatchRequestBody {
   organization_id?: string;
@@ -39,6 +42,12 @@ interface DispatchRequestBody {
   requesterPhone?: string;
   requesterName?: string;
   force?: boolean;
+  shift_code?: string;
+  shift_name?: string;
+  shift_phase?: "CHECK_IN" | "CHECK_OUT";
+  department?: string;
+  departments?: string[];
+  report_scope?: "OVERALL" | "DEPARTMENT";
 }
 
 // Meta WhatsApp Cloud API credentials
@@ -122,11 +131,25 @@ serve(async (req: Request) => {
     const isMorning = slot === "MORNING";
     const isWeekly = slot === "WEEKLY";
     const isMonthly = slot === "MONTHLY";
+    const shiftCode = body.shift_code && body.shift_code !== "ALL" ? String(body.shift_code).trim() : "";
+    const shiftPhase = body.shift_phase === "CHECK_OUT" ? "CHECK_OUT" : "CHECK_IN";
+    const isShiftDispatch = Boolean(shiftCode);
+    const requestedDepartments = Array.from(
+      new Set([
+        ...(Array.isArray(body.departments) ? body.departments : []),
+        ...(body.department && body.department !== "ALL" ? [body.department] : []),
+      ]
+        .map((d) => String(d || "").trim())
+        .filter((d) => d.length > 0 && d.toUpperCase() !== "ALL"))
+    );
+    const requestedDeptSet = new Set(requestedDepartments.map((d) => d.toLowerCase()));
+    const isDepartmentScoped = body.report_scope === "DEPARTMENT" || requestedDepartments.length > 0;
+    const deptScopeLabel = requestedDepartments.join(" / ");
 
     // Deduplication Guard:
     // 1. For AUTOMATED_SCHEDULE runs, skip if already ran today (in IST) or currently IN_PROGRESS
     // 2. For ANY mode (including MANUAL_DISPATCH), prevent rapid duplicate triggers within 60 seconds for the same org + slot + date
-    if (scheduleRow && (isMorning || slot === "EVENING")) {
+    if (scheduleRow && !isShiftDispatch && (isMorning || slot === "EVENING")) {
       const lastRunAt = isMorning ? scheduleRow.last_morning_run_at : scheduleRow.last_evening_run_at;
       const lastStatus = isMorning ? scheduleRow.last_morning_status : scheduleRow.last_evening_status;
 
@@ -261,28 +284,64 @@ serve(async (req: Request) => {
       waPdfFilename = `JOY_Evening_${todayStr}.pdf`;
     }
 
-    // 3. Query All Active Employees for this Tenant
-    const { data: employees, error: empErr } = await supabase
+    if (isShiftDispatch) {
+      const safeShift = shiftCode.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const phaseLabel = shiftPhase === "CHECK_OUT" ? "Check-Out & OT Reconciliation" : "Check-In & Turnout";
+      const shiftDisplay = body.shift_name ? `${shiftCode} (${body.shift_name})` : shiftCode;
+      const safeDept = isDepartmentScoped && deptScopeLabel
+        ? `_${deptScopeLabel.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+        : "_OVERALL";
+      const scopePrefix = isDepartmentScoped && deptScopeLabel
+        ? `[Dept: ${deptScopeLabel}] `
+        : "[Overall Plant MIS] ";
+      slotTag = `${safeShift}_${shiftPhase}${safeDept}`;
+      slotSheetName = `${safeShift}_${shiftPhase}`;
+      slotLabel = `${scopePrefix}${shiftDisplay} — ${phaseLabel}`;
+      waPdfFilename = `JOY_${safeShift}_${shiftPhase}${safeDept}_${todayStr}.pdf`;
+    } else if (isDepartmentScoped && deptScopeLabel) {
+      const safeDept = deptScopeLabel.replace(/[^a-zA-Z0-9_-]/g, "_");
+      slotTag = `${slotTag}_${safeDept}`;
+      slotLabel = `[Dept: ${deptScopeLabel}] ${slotLabel}`;
+      waPdfFilename = `JOY_${safeDept}_${todayStr}.pdf`;
+    }
+
+    // 3. Query All Active Employees for this Tenant (filter terminated/resigned in JS to avoid enum cast errors)
+    const { data: rawEmployees, error: empErr } = await supabase
       .from("employees")
       .select("id, employee_code, first_name, last_name, display_name, work_email, personal_email, department_id, designation_id, employment_type, employment_status, doj")
       .eq("organization_id", orgId)
-      .neq("employment_status", "TERMINATED")
+      .is("deleted_at", null)
       .order("employee_code", { ascending: true });
 
     if (empErr) {
       console.warn("[EdgeFunction] Error fetching employees:", empErr);
     }
 
-    const empList = employees || [];
-    const totalHeadcount = empList.length;
+    const excludedStatuses = new Set(["TERMINATED", "RESIGNED", "INACTIVE", "SUSPENDED", "EXIT", "LEFT"]);
+    const empList = (rawEmployees || []).filter((e: any) => {
+      const st = String(e.employment_status || "ACTIVE").trim().toUpperCase();
+      return !excludedStatuses.has(st);
+    });
+    let totalHeadcount = empList.length;
 
     // STRICT EMPTY DATA GUARD: Never dispatch empty / 0-headcount reports to executive leadership
     if (totalHeadcount === 0) {
       console.warn(`[EdgeFunction] Guard Triggered: Refusing to dispatch report for ${todayStr} because organization ${orgId} has 0 employee records. Aborting dispatch.`);
+      if (isAutomated && orgId && !isShiftDispatch) {
+        const errUpdate: any = { updated_at: new Date().toISOString() };
+        if (isMorning) {
+          errUpdate.last_morning_status = "ERROR";
+          errUpdate.last_morning_message = empErr ? `Employee query error: ${empErr.message}` : "Zero active workforce records found.";
+        } else {
+          errUpdate.last_evening_status = "ERROR";
+          errUpdate.last_evening_message = empErr ? `Employee query error: ${empErr.message}` : "Zero active workforce records found.";
+        }
+        await supabase.from("attendance_report_schedules").update(errUpdate).eq("organization_id", orgId);
+      }
       return new Response(
         JSON.stringify({
           success: false,
-          error: "Zero workforce records found for organization. Dispatch aborted to prevent empty report delivery.",
+          error: empErr ? `Employee query error: ${empErr.message}` : "Zero workforce records found for organization. Dispatch aborted to prevent empty report delivery.",
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -296,7 +355,8 @@ serve(async (req: Request) => {
       .select("*")
       .eq("organization_id", orgId)
       .eq("is_active", true)
-      .eq("is_verified", true);
+      .eq("is_verified", true)
+      .lte("verified_at", nowUtc.toISOString());
 
     if (dbRecipientsErr) {
       console.warn("[EdgeFunction] Warning reading mis_report_recipients:", dbRecipientsErr.message);
@@ -304,8 +364,21 @@ serve(async (req: Request) => {
 
     const authorizedRecipients = dbRecipients || [];
 
-    // Filter recipients matching slot/reportType
+    // Filter recipients matching slot/reportType and scope (OVERALL vs DEPARTMENT)
     const slotMatchingRecipients = authorizedRecipients.filter((r) => {
+      const recScope = String(r.workforce_scope || "ORGANIZATION").toUpperCase();
+      if (isDepartmentScoped) {
+        if (recScope !== "DEPARTMENT") return false;
+        const recDepts = Array.isArray(r.permitted_departments)
+          ? r.permitted_departments.map((d: unknown) => String(d || "").trim().toLowerCase())
+          : [];
+        if (requestedDeptSet.size > 0 && !recDepts.some((d: string) => requestedDeptSet.has(d))) {
+          return false;
+        }
+      } else {
+        if (recScope === "DEPARTMENT") return false;
+      }
+
       if (body.mode === "AUTOMATED_SCHEDULE") {
         const matchesSlot = isMorning ? r.scheduled_morning !== false : r.scheduled_evening !== false;
         const matchesReport = Array.isArray(r.permitted_report_types)
@@ -331,13 +404,13 @@ serve(async (req: Request) => {
       } else {
         targetRecipients = [];
       }
-    } else if (slotMatchingRecipients.length > 0) {
-      targetRecipients = slotMatchingRecipients
+    } else if (slotMatchingRecipients.length > 0 || (scheduleRow && Array.isArray(scheduleRow.recipients) && scheduleRow.recipients.length > 0)) {
+      const misEmails = slotMatchingRecipients
         .filter((r) => Array.isArray(r.delivery_channels) ? r.delivery_channels.includes("EMAIL") : true)
         .map((r) => r.email)
         .filter(Boolean);
-    } else if (scheduleRow && Array.isArray(scheduleRow.recipients) && scheduleRow.recipients.length > 0) {
-      targetRecipients = scheduleRow.recipients;
+      const schedEmails = (!isDepartmentScoped && scheduleRow && Array.isArray(scheduleRow.recipients)) ? scheduleRow.recipients : [];
+      targetRecipients = [...misEmails, ...schedEmails];
     } else {
       const detected = empList
         .filter((e) => {
@@ -519,7 +592,7 @@ serve(async (req: Request) => {
     };
 
     // 12. Build Rich AttendanceReportRow[]
-    const rows: AttendanceReportRow[] = empList.map((emp) => {
+    let rows: AttendanceReportRow[] = empList.map((emp) => {
       const rec = dailyMap.get(emp.id) || dailyMap.get(emp.employee_code) || {};
       const empPunches = punchMap.get(emp.id) || punchMap.get(emp.employee_code) || [];
 
@@ -701,6 +774,35 @@ serve(async (req: Request) => {
       };
     });
 
+    // 12b. Apply Shift-Wise & Multi-Department Filtering
+    if (isShiftDispatch) {
+      const targetShiftUpper = shiftCode.toUpperCase();
+      rows = rows.filter((r) => {
+        const sc = String(r.shift?.shift_code || r.roster?.shift_code || "").toUpperCase();
+        return sc === targetShiftUpper;
+      });
+    }
+    if (requestedDeptSet.size > 0) {
+      rows = rows.filter((r) => {
+        const deptName = String(r.emp?.department_name || "").trim().toLowerCase();
+        const deptId = String(r.emp?.department_id || "").trim().toLowerCase();
+        return requestedDeptSet.has(deptName) || (deptId && requestedDeptSet.has(deptId));
+      });
+    }
+    if (isShiftDispatch || requestedDeptSet.size > 0) {
+      totalHeadcount = rows.length;
+      if (totalHeadcount === 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            skipped: true,
+            message: `No active employees matched ${isShiftDispatch ? `shift ${shiftCode}` : "criteria"}${deptScopeLabel ? ` / ${deptScopeLabel}` : ""} for ${todayStr}.`,
+          }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
+
     // 13. Compute Turnout Statistics
     const presentCount = rows.filter(
       (r) => r.record?.status === "Present" || r.record?.status === "Half Day" || r.record?.status === "Late (Working)" || r.record?.status === "Checked Out" || (r.record?.status as string) === "Working" || !!r.record?.first_check_in
@@ -732,12 +834,22 @@ serve(async (req: Request) => {
       }
       weekStartStr = weeklyDates[0];
 
-      const { data: weekDailyRecords } = await supabase
-        .from("attendance_daily")
-        .select("*")
-        .eq("organization_id", orgId)
-        .gte("attendance_date", weekStartStr)
-        .lte("attendance_date", todayStr);
+      const weekDailyRecords: any[] = [];
+      let wFrom = 0;
+      while (true) {
+        const { data: wPage } = await supabase
+          .from("attendance_daily")
+          .select("employee_id, shift_id, attendance_date, status, late_entry_minutes, total_work_minutes, net_payable_minutes, overtime_minutes, first_check_in, last_check_out")
+          .eq("organization_id", orgId)
+          .gte("attendance_date", weekStartStr)
+          .lte("attendance_date", todayStr)
+          .range(wFrom, wFrom + 999);
+        if (!wPage || wPage.length === 0) break;
+        weekDailyRecords.push(...wPage);
+        if (wPage.length < 1000) break;
+        wFrom += 1000;
+      }
+      (globalThis as any).__lastWeekDailyRecords = weekDailyRecords;
 
       const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
       weeklyTrend = weeklyDates.map((wDate) => {
@@ -906,8 +1018,33 @@ serve(async (req: Request) => {
 
     let payrollCycleConfig: any = undefined;
 
+    const isElectraEv = orgId === "c5ab6b03-adde-47cc-a033-064f4c39b21e";
+
+    function computeElectra21to20Cycle(refDateStr: string) {
+      const [yy, mm, dd] = refDateStr.split("-").map(Number);
+      const monthsShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      let sY = yy, sM = mm;
+      let eY = yy, eM = mm;
+      if (dd >= 21) {
+        // 21st of current month to 20th of next month
+        eM = mm + 1;
+        if (eM > 12) { eM = 1; eY += 1; }
+      } else {
+        // 21st of previous month to 20th of current month
+        sM = mm - 1;
+        if (sM < 1) { sM = 12; sY -= 1; }
+      }
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const startDate = `${sY}-${pad(sM)}-21`;
+      const endDate = `${eY}-${pad(eM)}-20`;
+      const label = `21 ${monthsShort[sM - 1]}${sY !== eY ? ` ${sY}` : ""} – 20 ${monthsShort[eM - 1]} ${eY}`;
+      return { startDate, endDate, label };
+    }
+
+    const electraCycle = isElectraEv ? computeElectra21to20Cycle(todayStr) : null;
+
     if (isMonthly) {
-      // 1. Fetch Company's Configured Payroll Billing Cycle from payroll_periods
+      // 1. Fetch Company's Configured Payroll Billing Cycle from payroll_periods (Electra EV uses 21st–20th)
       const { data: activePayrollPeriod } = await supabase
         .from("payroll_periods")
         .select("*")
@@ -916,23 +1053,37 @@ serve(async (req: Request) => {
         .limit(1)
         .maybeSingle();
 
-      const payrollStart = activePayrollPeriod?.start_date || `${todayStr.slice(0, 7)}-01`;
-      const payrollEnd = activePayrollPeriod?.end_date || todayStr;
+      const payrollStart = isElectraEv && electraCycle
+        ? electraCycle.startDate
+        : (activePayrollPeriod?.start_date || `${todayStr.slice(0, 7)}-01`);
+      const payrollEnd = isElectraEv && electraCycle
+        ? electraCycle.endDate
+        : (activePayrollPeriod?.end_date || todayStr);
       monthStartStr = payrollStart;
 
       payrollCycleConfig = {
-        periodName: activePayrollPeriod?.period_name || `October 2026`,
+        periodName: isElectraEv && electraCycle ? electraCycle.label : (activePayrollPeriod?.period_name || `October 2026`),
         startDate: payrollStart,
         endDate: payrollEnd,
-        payDate: activePayrollPeriod?.pay_date || payrollEnd,
+        payDate: isElectraEv && electraCycle ? electraCycle.endDate : (activePayrollPeriod?.pay_date || payrollEnd),
       };
 
-      const { data: monthDailyRecords } = await supabase
-        .from("attendance_daily")
-        .select("*")
-        .eq("organization_id", orgId)
-        .gte("attendance_date", payrollStart)
-        .lte("attendance_date", todayStr);
+      const monthDailyRecords: any[] = [];
+      let mFrom = 0;
+      while (true) {
+        const { data: mPage } = await supabase
+          .from("attendance_daily")
+          .select("employee_id, shift_id, attendance_date, status, late_entry_minutes, total_work_minutes, net_payable_minutes, overtime_minutes, first_check_in, last_check_out")
+          .eq("organization_id", orgId)
+          .gte("attendance_date", payrollStart)
+          .lte("attendance_date", todayStr)
+          .range(mFrom, mFrom + 999);
+        if (!mPage || mPage.length === 0) break;
+        monthDailyRecords.push(...mPage);
+        if (mPage.length < 1000) break;
+        mFrom += 1000;
+      }
+      (globalThis as any).__lastMonthDailyRecords = monthDailyRecords;
 
       const monthRecs = monthDailyRecords || [];
       const distinctWorkDays = Array.from(new Set(monthRecs.map((r) => r.attendance_date))).length || Number(todayStr.split("-")[2]);
@@ -1037,6 +1188,192 @@ serve(async (req: Request) => {
       };
     }
 
+    // 15b. Electra EV Dedicated 5-Sheet / Matrix / Billing-Cycle Data Assembly
+    let electraData: any = undefined;
+    if (isElectraEv && electraCycle) {
+      // Left/Terminated staff per department
+      const leftCountByDept: Record<string, number> = {};
+      const { data: leftEmps } = await supabase
+        .from("employees")
+        .select("id, department_id, status")
+        .eq("organization_id", orgId)
+        .neq("status", "ACTIVE");
+      for (const le of (leftEmps || [])) {
+        const dName = deptMap.get(le.department_id) || "Unassigned";
+        leftCountByDept[dName] = (leftCountByDept[dName] || 0) + 1;
+      }
+
+      const periodStart = isWeekly ? weekStartStr : isMonthly ? electraCycle.startDate : todayStr;
+      const periodEnd = todayStr;
+      const matrixDates: string[] = [];
+      {
+        const [sy, sm, sd] = periodStart.split("-").map(Number);
+        const [ey, em, ed] = periodEnd.split("-").map(Number);
+        const curD = new Date(Date.UTC(sy, sm - 1, sd));
+        const endD = new Date(Date.UTC(ey, em - 1, ed));
+        while (curD <= endD && matrixDates.length <= 35) {
+          matrixDates.push(curD.toISOString().split("T")[0]);
+          curD.setUTCDate(curD.getUTCDate() + 1);
+        }
+      }
+
+      const sourceRecords: any[] = isWeekly
+        ? ((globalThis as any).__lastWeekDailyRecords || [])
+        : isMonthly
+          ? ((globalThis as any).__lastMonthDailyRecords || [])
+          : rows.map((r) => r.record).filter(Boolean);
+
+      // Punch counts per date (paginated for Weekly, derived from check-in/out for Monthly to stay within Edge CPU/RAM)
+      const punchCountByDate: Record<string, number> = {};
+      if (isWeekly) {
+        let pFrom = 0;
+        while (true) {
+          const { data: pPage } = await supabase
+            .from("attendance_punches")
+            .select("punch_time")
+            .eq("organization_id", orgId)
+            .gte("punch_time", `${periodStart}T00:00:00+05:30`)
+            .lte("punch_time", `${periodEnd}T23:59:59+05:30`)
+            .range(pFrom, pFrom + 999);
+          if (!pPage || pPage.length === 0) break;
+          for (const p of pPage) {
+            if (!p.punch_time) continue;
+            const istMs = new Date(p.punch_time).getTime() + 5.5 * 3600 * 1000;
+            const dStr = new Date(istMs).toISOString().split("T")[0];
+            punchCountByDate[dStr] = (punchCountByDate[dStr] || 0) + 1;
+          }
+          if (pPage.length < 1000) break;
+          pFrom += 1000;
+        }
+      } else if (isMonthly) {
+        for (const r of sourceRecords) {
+          const dStr = r.attendance_date || todayStr;
+          const cnt = (r.first_check_in ? 1 : 0) + (r.last_check_out ? 1 : 0);
+          if (cnt > 0) punchCountByDate[dStr] = (punchCountByDate[dStr] || 0) + cnt;
+        }
+      } else {
+        punchCountByDate[todayStr] = (classifiedPunches || []).length;
+      }
+
+      const empByIdOrCode = new Map<string, any>();
+      for (const e of empList) {
+        if (e.id) empByIdOrCode.set(e.id, e);
+        if (e.employee_code) empByIdOrCode.set(e.employee_code, e);
+      }
+
+      const matrixByEmp: Record<string, Record<string, "P" | "L" | "HD" | "A" | "-">> = {};
+      const recByDateMap = new Map<string, any[]>();
+      const periodDailyLogs: any[] = [];
+      const dayNamesShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+      const toCode = (rec: any): "P" | "L" | "HD" | "A" | "-" => {
+        if (!rec) return "-";
+        const raw = String(rec.status || "").toUpperCase();
+        const lateMins = Number(rec.late_minutes || rec.late_entry_minutes || 0);
+        if (raw === "HALF_DAY" || raw === "HALF DAY") return "HD";
+        if (raw === "LATE" || (lateMins > 0 && (raw === "PRESENT" || !!rec.first_check_in))) return "L";
+        if (raw === "PRESENT" || raw === "CHECKED OUT" || raw === "WORKING" || !!rec.first_check_in) return "P";
+        if (raw === "ABSENT") return "A";
+        return "-";
+      };
+
+      for (const r of sourceRecords) {
+        const dStr = r.attendance_date || todayStr;
+        if (!recByDateMap.has(dStr)) recByDateMap.set(dStr, []);
+        recByDateMap.get(dStr)!.push(r);
+
+        const emp = empByIdOrCode.get(r.employee_id) || empByIdOrCode.get(r.employee_code);
+        if (!emp) continue;
+        if (!matrixByEmp[emp.id]) matrixByEmp[emp.id] = {};
+        matrixByEmp[emp.id][dStr] = toCode(r);
+
+        if (isWeekly) {
+          const dt = new Date(`${dStr}T00:00:00Z`);
+          const workedM = Number(r.total_work_minutes || r.net_working_minutes || 0);
+          const otM = Number(r.overtime_minutes || 0);
+          periodDailyLogs.push({
+            date: dStr,
+            dayName: dayNamesShort[dt.getUTCDay()],
+            empId: emp.id,
+            empCode: emp.employee_code || "-",
+            empName: emp.display_name || `${emp.first_name || ""} ${emp.last_name || ""}`.trim(),
+            department: deptMap.get(emp.department_id) || "Unassigned",
+            shift: r.shift_code || r.shift_name || "GEN-01",
+            status: toCode(r),
+            inTime: r.first_check_in ? formatTo12HourTime(r.first_check_in) : "-",
+            outTime: r.last_check_out ? formatTo12HourTime(r.last_check_out) : "-",
+            workedHrs: (workedM > 0 ? workedM / 60 : 0).toFixed(2),
+            otHrs: (otM > 0 ? otM / 60 : 0).toFixed(2),
+          });
+        }
+      }
+
+      // Ensure today's rows are reflected in matrixByEmp
+      for (const r of rows) {
+        if (!r.emp?.id) continue;
+        if (!matrixByEmp[r.emp.id]) matrixByEmp[r.emp.id] = {};
+        if (!matrixByEmp[r.emp.id][todayStr] || matrixByEmp[r.emp.id][todayStr] === "-") {
+          matrixByEmp[r.emp.id][todayStr] = toCode(r.record);
+        }
+      }
+
+      const dateDaySummary = matrixDates.map((dStr) => {
+        const dt = new Date(`${dStr}T00:00:00Z`);
+        const dayName = dayNamesShort[dt.getUTCDay()];
+        const isSunday = dt.getUTCDay() === 0;
+        const recs = recByDateMap.get(dStr) || [];
+        const deptPresent: Record<string, number> = {};
+        let p = 0;
+        let otMins = 0;
+
+        if (dStr === todayStr && rows.length > 0 && recs.length === 0) {
+          for (const r of rows) {
+            const code = toCode(r.record);
+            if (code === "P" || code === "L" || code === "HD") {
+              p++;
+              const dn = r.emp?.departments?.name || deptMap.get(r.emp?.department_id) || "Unassigned";
+              deptPresent[dn] = (deptPresent[dn] || 0) + 1;
+            }
+            otMins += Number(r.record?.overtime_minutes || 0);
+          }
+        } else {
+          for (const r of recs) {
+            const code = toCode(r);
+            if (code === "P" || code === "L" || code === "HD") {
+              p++;
+              const emp = empByIdOrCode.get(r.employee_id) || empByIdOrCode.get(r.employee_code);
+              const dn = emp ? (deptMap.get(emp.department_id) || "Unassigned") : "Unassigned";
+              deptPresent[dn] = (deptPresent[dn] || 0) + 1;
+            }
+            otMins += Number(r.overtime_minutes || 0);
+          }
+        }
+
+        const absent = isSunday && p === 0 ? 0 : Math.max(0, totalHeadcount - p);
+        return {
+          date: dStr,
+          dayName,
+          isSunday,
+          present: p,
+          absent,
+          punches: punchCountByDate[dStr] || 0,
+          otHours: Math.round((otMins / 60) * 10) / 10,
+          deptPresent,
+        };
+      });
+
+      electraData = {
+        billingCycleLabel: electraCycle.label,
+        cycleStartDate: electraCycle.startDate,
+        cycleEndDate: electraCycle.endDate,
+        leftCountByDept,
+        dateDaySummary,
+        matrixDates,
+        matrixByEmp,
+        periodDailyLogs,
+      };
+    }
+
     // 16. GENERATE REAL EXECUTIVE ATTACHMENTS
     const exportOptions: AttendanceExportOptions = {
       companyName,
@@ -1057,13 +1394,22 @@ serve(async (req: Request) => {
       weeklyEmployeeLedger: isWeekly ? weeklyEmployeeLedger : undefined,
       monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
       payrollCycle: isMonthly ? payrollCycleConfig : undefined,
+      electraData,
+      shiftCode: isShiftDispatch ? shiftCode : undefined,
+      shiftName: isShiftDispatch ? (body.shift_name || shiftCode) : undefined,
+      shiftPhase: isShiftDispatch ? shiftPhase : undefined,
+      departmentScope: deptScopeLabel || undefined,
     };
 
-    console.log(`[EdgeFunction] Generating real 3-page landscape PDF for ${companyName} (${slot})...`);
-    const pdfRes = await generatePdfDocument(rows, classifiedPunches, exportOptions);
+    console.log(`[EdgeFunction] Generating real landscape PDF for ${companyName} (${slot}, electraFormat=${isElectraEv})...`);
+    const pdfRes = isElectraEv
+      ? await generateElectraPdfDocument(rows, classifiedPunches, exportOptions)
+      : await generatePdfDocument(rows, classifiedPunches, exportOptions);
 
-    console.log(`[EdgeFunction] Generating real 7-sheet executive Excel workbook for ${companyName}...`);
-    const excelRes = await generateExcelWorkbook(rows, classifiedPunches, exportOptions);
+    console.log(`[EdgeFunction] Generating Excel workbook for ${companyName} (electraFormat=${isElectraEv})...`);
+    const excelRes = isElectraEv
+      ? await generateElectraExcelWorkbook(rows, classifiedPunches, exportOptions)
+      : await generateExcelWorkbook(rows, classifiedPunches, exportOptions);
 
     console.log(`[EdgeFunction] Generating structured CSV for ${companyName}...`);
     const csvContent = generateCsvContent(rows, isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL");
@@ -1074,28 +1420,42 @@ serve(async (req: Request) => {
     const emailExcelFilename = `${safeComp}_${slotSheetName}_${todayStr}.xlsx`;
     const emailCsvFilename = `${safeComp}_${slotSheetName}_${todayStr}.csv`;
 
-    // 17. GENERATE AUTHENTIC MIDNIGHT OBSIDIAN HTML EMAIL BODY
-    const emailHtml = buildMidnightObsidianHtmlEmail({
-      company: companyName,
-      reportType: isWeekly ? "WEEKLY" : isMonthly ? "MONTHLY" : isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL",
-      reportDate: todayStr,
-      rows,
-      customMessage: body.customNote,
-      weeklyAvgTurnout: isWeekly ? weeklyAvgTurnout : undefined,
-      weeklyAvgAbsenteeism: isWeekly ? weeklyAvgAbsenteeism : undefined,
-      weeklyTotalOtHours: isWeekly ? weeklyTotalOtHours : undefined,
-      weeklyRepeatedLateCount: isWeekly ? (weeklyRepeatedLate?.length || 0) : undefined,
-      weeklyRepeatedAbsentCount: isWeekly ? (weeklyRepeatedAbsent?.length || 0) : undefined,
-      weeklyTrend: isWeekly ? weeklyTrend : undefined,
-      monthlyAttendancePct: isMonthly ? monthAttendancePct : undefined,
-      monthlyScheduledDays: isMonthly ? scheduledDays : undefined,
-      monthlyTotalOtHours: isMonthly ? totalMonthOtHours : undefined,
-      monthlyHeadcount: isMonthly ? monthlyHeadcount : undefined,
-      monthlyMetrics: isMonthly ? monthlyMetrics : undefined,
-      overtimeGovernance: isMonthly ? overtimeGovernance : undefined,
-      monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
-      payrollCycle: isMonthly ? payrollCycleConfig : undefined,
-    });
+    // 17. GENERATE HTML EMAIL BODY (Electra EV uses dedicated department-wise format)
+    const emailHtml = isElectraEv
+      ? buildElectraEvHtmlEmail({
+          company: companyName,
+          reportType: isWeekly ? "WEEKLY" : isMonthly ? "MONTHLY" : isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL",
+          reportDate: todayStr,
+          cutoffTime: istTimeFormatted,
+          rows,
+          customMessage: body.customNote,
+          weeklyTrend: isWeekly || isMonthly ? weeklyTrend : undefined,
+          weeklyEmployeeLedger: isWeekly ? weeklyEmployeeLedger : undefined,
+          monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
+          monthlyMetrics: isMonthly ? monthlyMetrics : undefined,
+          payrollCycle: isMonthly ? payrollCycleConfig : undefined,
+        })
+      : buildMidnightObsidianHtmlEmail({
+          company: companyName,
+          reportType: isWeekly ? "WEEKLY" : isMonthly ? "MONTHLY" : isMorning ? "MORNING_CHECKIN" : "EVENING_FINAL",
+          reportDate: todayStr,
+          rows,
+          customMessage: body.customNote,
+          weeklyAvgTurnout: isWeekly ? weeklyAvgTurnout : undefined,
+          weeklyAvgAbsenteeism: isWeekly ? weeklyAvgAbsenteeism : undefined,
+          weeklyTotalOtHours: isWeekly ? weeklyTotalOtHours : undefined,
+          weeklyRepeatedLateCount: isWeekly ? (weeklyRepeatedLate?.length || 0) : undefined,
+          weeklyRepeatedAbsentCount: isWeekly ? (weeklyRepeatedAbsent?.length || 0) : undefined,
+          weeklyTrend: isWeekly ? weeklyTrend : undefined,
+          monthlyAttendancePct: isMonthly ? monthAttendancePct : undefined,
+          monthlyScheduledDays: isMonthly ? scheduledDays : undefined,
+          monthlyTotalOtHours: isMonthly ? totalMonthOtHours : undefined,
+          monthlyHeadcount: isMonthly ? monthlyHeadcount : undefined,
+          monthlyMetrics: isMonthly ? monthlyMetrics : undefined,
+          overtimeGovernance: isMonthly ? overtimeGovernance : undefined,
+          monthlyEmployeeLedger: isMonthly ? monthlyEmployeeLedger : undefined,
+          payrollCycle: isMonthly ? payrollCycleConfig : undefined,
+        });
 
     const finalSubject =
       body.subject ||
@@ -1223,14 +1583,14 @@ serve(async (req: Request) => {
       rawWaRecipients = body.whatsAppRecipients;
     } else if (body.mode === "BOT_SELF_SERVICE" && body.requesterPhone) {
       rawWaRecipients = [body.requesterPhone];
-    } else if (slotMatchingRecipients.length > 0) {
-      rawWaRecipients = slotMatchingRecipients
+    } else if (slotMatchingRecipients.length > 0 || (scheduleRow?.whatsapp_recipients && scheduleRow.whatsapp_recipients.length > 0)) {
+      const misPhones = slotMatchingRecipients
         .filter((r) => Array.isArray(r.delivery_channels) ? r.delivery_channels.includes("WHATSAPP") : true)
         .map((r) => r.phone)
         .filter(Boolean);
-    } else if (scheduleRow?.whatsapp_recipients && scheduleRow.whatsapp_recipients.length > 0) {
-      rawWaRecipients = scheduleRow.whatsapp_recipients;
-    } else {
+      const schedPhones = (!isDepartmentScoped && scheduleRow?.whatsapp_recipients && Array.isArray(scheduleRow.whatsapp_recipients)) ? scheduleRow.whatsapp_recipients : [];
+      rawWaRecipients = [...misPhones, ...schedPhones];
+    } else if (!isDepartmentScoped) {
       rawWaRecipients = ["919840209900", "917825906580"];
     }
 
@@ -1337,7 +1697,12 @@ serve(async (req: Request) => {
           `_JOY PeopleHR | Workforce Management_`;
       }
 
-      for (const phone of validWaRecipients) {
+      for (let waIdx = 0; waIdx < validWaRecipients.length; waIdx++) {
+        const phone = validWaRecipients[waIdx];
+        if (waIdx > 0) {
+          // Pace Meta Cloud API sends (1.5s gap) to avoid error 130429 rate limits
+          await new Promise((r) => setTimeout(r, 1500));
+        }
         try {
           const docPayload: any = {
             filename: waPdfFilename,
@@ -1353,81 +1718,120 @@ serve(async (req: Request) => {
 
           let sentMessageId: string | undefined;
           let sendError: string | undefined;
+          const isBotSelfService = body.mode === "BOT_SELF_SERVICE";
 
-          // Step B1: Send via Meta-Approved Utility Template (daily_mis_report_v1) FIRST
-          // Pre-approved Utility template guarantees delivery even when 24h conversation window is closed
-          const matchedRecipient = authorizedRecipients.find((r) => {
-            const p = String(r.phone || "").replace(/\D/g, "");
-            return p === phone || p.endsWith(phone.slice(-10)) || phone.endsWith(p.slice(-10));
-          });
-          const recipientDisplayName = matchedRecipient?.name || "Executive Leadership";
+          // Helper: Sanitize Meta HSM text parameter (no newlines/tabs/excess spaces)
+          const cleanParam = (val: unknown, fallback = "-") =>
+            String(val ?? fallback).replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim() || fallback;
 
-          try {
-            const templatePayload = {
-              messaging_product: "whatsapp",
-              recipient_type: "individual",
-              to: phone,
-              type: "template",
-              template: {
-                name: "daily_mis_report_v1",
-                language: { code: "en" },
-                components: [
-                  {
-                    type: "header",
-                    parameters: [
-                      {
-                        type: "document",
-                        document: whatsAppUploadMediaId
-                          ? { id: whatsAppUploadMediaId, filename: waPdfFilename }
-                          : { link: publicPdfDocUrl, filename: waPdfFilename },
-                      },
-                    ],
-                  },
-                  {
-                    type: "body",
-                    parameters: [
-                      { type: "text", text: recipientDisplayName },
-                      { type: "text", text: `${slotLabel}` },
-                      { type: "text", text: formattedDateForTemplate },
-                      { type: "text", text: companyName },
-                      { type: "text", text: String(totalHeadcount) },
-                      { type: "text", text: `${presentCount} Staff (${turnoutPct}% Turnout)` },
-                      { type: "text", text: String(lateCount) },
-                      { type: "text", text: String(absentCount) },
-                      { type: "text", text: shiftStatusStr },
-                    ],
-                  },
-                  {
-                    type: "button",
-                    sub_type: "quick_reply",
-                    index: 0,
-                    parameters: [
-                      { type: "payload", payload: `ACK_DAILY_MIS_${todayStr.replace(/-/g, "_")}` },
-                    ],
-                  },
-                ],
-              },
-            };
-
-            const tplResp = await fetch(msgUrl, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${META_WA_ACCESS_TOKEN}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(templatePayload),
-            });
-            const tplData = await tplResp.json();
-            if (tplResp.ok && tplData?.messages?.[0]?.id) {
-              sentMessageId = tplData.messages[0].id;
-              console.log(`[EdgeFunction] HSM Template delivered successfully to ${phone}: ${sentMessageId}`);
-            } else {
-              console.warn("[EdgeFunction] HSM Template returned notice, trying direct document fallback:", tplData);
-              sendError = JSON.stringify(tplData?.error || tplData);
+          // When inside 24h bot chat (BOT_SELF_SERVICE), send Direct Document Attachment FIRST
+          // (bypasses Meta template frequency caps & delivers full caption + PDF immediately)
+          if (isBotSelfService) {
+            try {
+              const docResp = await fetch(msgUrl, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${META_WA_ACCESS_TOKEN}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  messaging_product: "whatsapp",
+                  recipient_type: "individual",
+                  to: phone,
+                  type: "document",
+                  document: docPayload,
+                }),
+              });
+              const docData = await docResp.json();
+              if (docResp.ok && docData?.messages?.[0]?.id) {
+                sentMessageId = docData.messages[0].id;
+                console.log(`[EdgeFunction] Direct Document delivered in 24h window to ${phone}: ${sentMessageId}`);
+              } else {
+                sendError = JSON.stringify(docData?.error || docData);
+              }
+            } catch (docErr: any) {
+              sendError = docErr.message;
             }
-          } catch (tplErr: any) {
-            console.warn("[EdgeFunction] HSM Template exception, trying direct document fallback:", tplErr.message);
-            sendError = tplErr.message;
+          }
+
+          // Step B1: Send via Meta-Approved Utility Template (daily_mis_report_v1)
+          // Pre-approved Utility template guarantees delivery even when 24h conversation window is closed
+          if (!sentMessageId) {
+            const cleanTarget = String(phone || "").replace(/\D/g, "");
+            const matchedRecipient = authorizedRecipients.find((r) => {
+              const p = String(r.phone || "").replace(/\D/g, "");
+              if (p.length < 10 || cleanTarget.length < 10) return false;
+              return p === cleanTarget || p.endsWith(cleanTarget.slice(-10)) || cleanTarget.endsWith(p.slice(-10));
+            });
+            const recipientDisplayName = matchedRecipient?.name || "Executive Leadership";
+
+            try {
+              const templatePayload = {
+                messaging_product: "whatsapp",
+                recipient_type: "individual",
+                to: phone,
+                type: "template",
+                template: {
+                  name: "daily_mis_report_v1",
+                  language: { code: "en" },
+                  components: [
+                    {
+                      type: "header",
+                      parameters: [
+                        {
+                          type: "document",
+                          document: whatsAppUploadMediaId
+                            ? { id: whatsAppUploadMediaId, filename: waPdfFilename }
+                            : { link: publicPdfDocUrl, filename: waPdfFilename },
+                        },
+                      ],
+                    },
+                    {
+                      type: "body",
+                      parameters: [
+                        { type: "text", text: cleanParam(recipientDisplayName, "Executive Leadership") },
+                        { type: "text", text: cleanParam(slotLabel, "Attendance MIS Report") },
+                        { type: "text", text: cleanParam(formattedDateForTemplate) },
+                        { type: "text", text: cleanParam(companyName, "Organization") },
+                        { type: "text", text: cleanParam(totalHeadcount, "0") },
+                        { type: "text", text: cleanParam(`${presentCount} Staff (${turnoutPct}% Turnout)`) },
+                        { type: "text", text: cleanParam(lateCount, "0") },
+                        { type: "text", text: cleanParam(absentCount, "0") },
+                        { type: "text", text: cleanParam(shiftStatusStr, "Active") },
+                      ],
+                    },
+                    {
+                      type: "button",
+                      sub_type: "quick_reply",
+                      index: 0,
+                      parameters: [
+                        { type: "payload", payload: `ACK_DAILY_MIS_${todayStr.replace(/-/g, "_")}` },
+                      ],
+                    },
+                  ],
+                },
+              };
+
+              const tplResp = await fetch(msgUrl, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${META_WA_ACCESS_TOKEN}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(templatePayload),
+              });
+              const tplData = await tplResp.json();
+              if (tplResp.ok && tplData?.messages?.[0]?.id) {
+                sentMessageId = tplData.messages[0].id;
+                console.log(`[EdgeFunction] HSM Template delivered successfully to ${phone}: ${sentMessageId}`);
+              } else {
+                console.warn("[EdgeFunction] HSM Template returned notice, trying direct document fallback:", tplData);
+                sendError = JSON.stringify(tplData?.error || tplData);
+              }
+            } catch (tplErr: any) {
+              console.warn("[EdgeFunction] HSM Template exception, trying direct document fallback:", tplErr.message);
+              sendError = tplErr.message;
+            }
           }
 
           // Step B2: Fallback to Direct Document Attachment only if template dispatch was rejected
@@ -1468,6 +1872,17 @@ serve(async (req: Request) => {
               success: true,
               messageId: sentMessageId,
             });
+            try {
+              await supabase.from("communication_dispatch_logs").insert({
+                organization_id: orgId,
+                channel: "WHATSAPP",
+                provider: "META_CLOUD_API",
+                recipient_phone: phone,
+                template_key: isBotSelfService ? "direct_document" : "daily_mis_report_v1",
+                provider_message_id: sentMessageId,
+                status: "QUEUED",
+              });
+            } catch (_) {}
           } else {
             whatsAppResults.push({
               phone,
@@ -1488,7 +1903,7 @@ serve(async (req: Request) => {
     const nowIso = new Date().toISOString();
 
     // 21. Update Supabase Schedule State (for both automated & manual runs so last_*_status never stays stuck in IN_PROGRESS)
-    if (scheduleRow?.id && (isMorning || slot === "EVENING")) {
+    if (scheduleRow?.id && !isShiftDispatch && (isMorning || slot === "EVENING")) {
       const scheduleUpdate: any = {
         updated_at: nowIso,
       };
@@ -1512,7 +1927,8 @@ serve(async (req: Request) => {
     // 22. Record Detailed Channel-Specific Delivery Audit Logs in mis_delivery_audit_logs
     try {
       const auditEntries: any[] = [];
-      const runId = `RUN_${todayStr.replace(/-/g, "")}_${slot}_${Date.now().toString(36)}`;
+      const runId = `RUN_${todayStr.replace(/-/g, "")}_${isShiftDispatch ? `${shiftCode}_${shiftPhase}` : slot}_${Date.now().toString(36)}`;
+      const auditReportType = isShiftDispatch ? `${reportTypeKey}_${shiftCode}_${shiftPhase}` : reportTypeKey;
 
       for (const emailTarget of validRecipients) {
         const recipientRecord = authorizedRecipients.find((r) => r.email?.toLowerCase() === emailTarget.toLowerCase());
@@ -1520,7 +1936,7 @@ serve(async (req: Request) => {
           organization_id: orgId,
           recipient_id: recipientRecord?.id || null,
           run_id: runId,
-          report_type: reportTypeKey,
+          report_type: auditReportType,
           reporting_date: todayStr,
           cutoff_time: istTimeFormatted,
           channel: "EMAIL",
@@ -1534,7 +1950,7 @@ serve(async (req: Request) => {
           file_name: emailPdfFilename,
           document_url: publicPdfDocUrl,
           error_message: emailDispatchResult.error || null,
-          idempotency_key: `${orgId}_${reportTypeKey}_${todayStr}_EMAIL_${emailTarget}`,
+          idempotency_key: `${orgId}_${auditReportType}_${todayStr}_EMAIL_${emailTarget}`,
           metadata: {
             headcount: totalHeadcount,
             present: presentCount,
@@ -1551,7 +1967,7 @@ serve(async (req: Request) => {
           organization_id: orgId,
           recipient_id: recipientRecord?.id || null,
           run_id: runId,
-          report_type: reportTypeKey,
+          report_type: auditReportType,
           reporting_date: todayStr,
           cutoff_time: istTimeFormatted,
           channel: "WHATSAPP",
@@ -1565,7 +1981,7 @@ serve(async (req: Request) => {
           file_name: waPdfFilename,
           document_url: publicPdfDocUrl,
           error_message: waRes.error || null,
-          idempotency_key: `${orgId}_${reportTypeKey}_${todayStr}_WHATSAPP_${waRes.phone}`,
+          idempotency_key: `${orgId}_${auditReportType}_${todayStr}_WHATSAPP_${waRes.phone}`,
           metadata: {
             headcount: totalHeadcount,
             present: presentCount,

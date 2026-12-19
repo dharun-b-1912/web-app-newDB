@@ -78,6 +78,7 @@ interface ActionMenuProps {
   onView: () => void;
   onEdit: () => void;
   onToggleStatus: () => void;
+  onMarkResigned?: () => void;
   onArchive: () => void;
   onViewAttendance?: () => void;
   onViewDocuments?: () => void;
@@ -92,6 +93,7 @@ const RowActionMenu: React.FC<ActionMenuProps> = ({
   onView,
   onEdit,
   onToggleStatus,
+  onMarkResigned,
   onArchive,
   onViewAttendance,
   onViewDocuments,
@@ -339,6 +341,12 @@ const RowActionMenu: React.FC<ActionMenuProps> = ({
                   onToggleStatus,
                   'text-amber-700 font-medium'
                 )}
+                {onMarkResigned && item(
+                  <UserX className="w-3.5 h-3.5 text-rose-600" />,
+                  isToggling ? 'Updating…' : 'Mark Resigned & Disable Access',
+                  onMarkResigned,
+                  'text-rose-700 font-semibold'
+                )}
                 {item(
                   <LogOut className="w-3.5 h-3.5 text-rose-500" />,
                   'Start Offboarding & Exit',
@@ -429,11 +437,11 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
   const [isArchiving, setIsArchiving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
-  const handleToggleStatus = async (emp: Employee) => {
+  const handleToggleStatus = async (emp: Employee, overrideStatus?: string) => {
     if (togglingId) return;
     const currentStatus = String(emp.status || (emp as any).employment_status || 'Active').toUpperCase();
     const isCurrentlyActive = currentStatus === 'ACTIVE' || currentStatus === 'PROBATION' || currentStatus === 'CONFIRMED';
-    const newStatus = isCurrentlyActive ? 'Inactive' : 'Active';
+    const newStatus = overrideStatus || (isCurrentlyActive ? 'Inactive' : 'Active');
 
     setTogglingId(emp.id);
     try {
@@ -626,6 +634,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                       onView={() => onSelectEmployee(emp)}
                       onEdit={() => onEditEmployee ? onEditEmployee(emp) : onSelectEmployee(emp)}
                       onToggleStatus={() => handleToggleStatus(emp)}
+                      onMarkResigned={() => handleToggleStatus(emp, 'Resigned')}
                       onArchive={() => setConfirmArchiveEmp(emp)}
                       onViewAttendance={onViewAttendance ? () => onViewAttendance(emp) : undefined}
                       onViewDocuments={onViewDocuments ? () => onViewDocuments(emp) : undefined}

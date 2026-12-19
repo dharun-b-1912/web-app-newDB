@@ -71,6 +71,28 @@ export class StatutoryRuleEngine {
    *    wage base for contribution calculation.
    * 3. Configurable Rates: Default Employee 0.75%, Employer 3.25%.
    */
+  /**
+   * Resolves the PF/ESI contributory wage base from Gross Salary (EXCLUDING OT)
+   * according to the tenant's configured `pf_esi_wage_base_mode`.
+   */
+  public static resolvePfEsiWageBase(
+    grossSalaryExclOt: number,
+    basic: number,
+    da: number = 0,
+    config?: Partial<StatutoryConfig>
+  ): number {
+    const mode = config?.pf_esi_wage_base_mode || 'BASIC_ONLY';
+    const cleanGross = Math.max(0, grossSalaryExclOt);
+    const basicPlusDa = Math.max(0, basic + da);
+
+    if (mode === 'FULL_GROSS') return cleanGross;
+    if (mode === 'BASIC_PLUS_DA') return basicPlusDa;
+    if (mode === 'MAX_BASIC_DA_OR_50_PERCENT_GROSS') {
+      return Math.max(basicPlusDa, Math.floor(cleanGross * 0.5));
+    }
+    return Math.max(0, basic);
+  }
+
   public static evaluateESI(
     coverageWage: number,
     overtimeWage: number = 0,
@@ -80,11 +102,15 @@ export class StatutoryRuleEngine {
   ): ESIStatutoryAssessment {
     const isEsiEnabled = config?.esi_enabled !== false && esiEligible;
     const coverageLimit = config?.esi_wage_ceiling || 21000;
-    const employeeRate = config?.esi_employee_percent !== undefined ? config.esi_employee_percent / 100 : 0.0075;
-    const employerRate = config?.esi_employer_percent !== undefined ? config.esi_employer_percent / 100 : 0.0325;
+    const applyCeiling = config?.esi_apply_wage_ceiling !== false;
+    const excludeOt = config?.esi_exclude_ot === true;
+    const rawEe = config?.esi_employee_percent;
+    const rawEr = config?.esi_employer_percent;
+    const employeeRate = rawEe !== undefined ? (rawEe > 0 && rawEe < 0.05 ? rawEe : rawEe / 100) : 0.0075;
+    const employerRate = rawEr !== undefined ? (rawEr > 0 && rawEr < 0.05 ? rawEr : rawEr / 100) : 0.0325;
 
     const cleanCoverageWage = Math.max(0, Math.round(coverageWage * 100) / 100);
-    const cleanOTWage = Math.max(0, Math.round(overtimeWage * 100) / 100);
+    const cleanOTWage = excludeOt ? 0 : Math.max(0, Math.round(overtimeWage * 100) / 100);
 
     if (!isEsiEnabled) {
       return {
@@ -104,7 +130,7 @@ export class StatutoryRuleEngine {
     }
 
     // Coverage test uses coverageWage ONLY (OT is explicitly excluded)
-    const isCoveredByThreshold = cleanCoverageWage <= coverageLimit;
+    const isCoveredByThreshold = !applyCeiling || cleanCoverageWage <= coverageLimit;
     const isCovered = isCoveredByThreshold || historicalStatus === 'CONTINUING_COVERAGE';
 
     let coverageStatus: 'NEW_COVERAGE' | 'CONTINUING_COVERAGE' | 'NOT_COVERED' | 'COVERAGE_ENDED';
@@ -188,7 +214,8 @@ export class StatutoryRuleEngine {
       };
     }
 
-    const pfWage = isCapped && wageCeiling > 0 ? Math.min(basicWage, wageCeiling) : basicWage;
+    const effectiveCapped = config?.pf_apply_wage_ceiling === false ? false : isCapped;
+    const pfWage = effectiveCapped && wageCeiling > 0 ? Math.min(basicWage, wageCeiling) : basicWage;
     const cleanPfWage = Math.max(0, Math.round(pfWage));
 
     const employeeContrib = Math.round(cleanPfWage * employeeRate);

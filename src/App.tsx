@@ -26,6 +26,7 @@ const OrganizationWorkspace = lazy(() => import('./features/organization/Organiz
 const ResourcesWorkspace = lazy(() => import('./features/organization/ResourcesWorkspace').then(m => ({ default: m.ResourcesWorkspace })));
 const OperationsWorkspace = lazy(() => import('./features/operations/OperationsWorkspace').then(m => ({ default: m.OperationsWorkspace })));
 const AttendanceModuleMaster = lazy(() => import('./features/attendance/AttendanceModuleMaster').then(m => ({ default: m.AttendanceModuleMaster })));
+const SundayLeaveRulesView = lazy(() => import('./features/attendance/subviews/SundayLeaveRulesView').then(m => ({ default: m.SundayLeaveRulesView })));
 const LeaveManagementModule = lazy(() => import('./features/leave/LeaveManagementModule').then(m => ({ default: m.LeaveManagementModule })));
 const PayrollMasterModule = lazy(() => import('./features/payroll/PayrollMasterModule').then(m => ({ default: m.PayrollMasterModule })));
 const GarmentMasterModule = lazy(() => import('./features/garment/GarmentMasterModule').then(m => ({ default: m.GarmentMasterModule })));
@@ -1140,6 +1141,12 @@ const AppContent: React.FC = () => {
             <AttendanceModuleMaster currentSubPath={currentRoute} onNavigateSubPath={handleNavigate} />
           </ErrorBoundary>
         );
+      case 'sunday-leave-rules':
+        return (
+          <ErrorBoundary>
+            <SundayLeaveRulesView />
+          </ErrorBoundary>
+        );
       case 'work-overtime':
       case 'overtime':
       case 'overtime-requests':
@@ -1178,6 +1185,9 @@ const AppContent: React.FC = () => {
       case 'payroll-runs':
       case 'payroll-earnings':
       case 'payroll/earnings':
+      case 'payroll-incentives':
+      case 'payroll/incentives':
+      case 'incentives':
       case 'payroll-deductions':
       case 'payroll/deductions':
       case 'payroll-statutory':
@@ -1492,8 +1502,6 @@ const AppContent: React.FC = () => {
       case 'billing-runs':
       case 'billing-rules':
       case 'client-contracts':
-      case 'vendor-communication':
-      case 'vendor/communication':
       case 'vendor-reports':
       case 'vendor/reports':
       case 'vendor-miss-report':
@@ -1514,6 +1522,17 @@ const AppContent: React.FC = () => {
           ['Vendor Admin', 'Vendor Partner', 'Vendor Owner', 'Vendor Operations Manager', 'Vendor HR Executive', 'Vendor Finance Executive', 'Vendor Viewer'].includes(primaryRole) ||
           (stored as any)?.userType === 'VENDOR' ||
           !!(stored as any)?.vendor_id;
+
+        const activeOrgId =
+          (stored as any)?.organization_id ||
+          (typeof window !== 'undefined'
+            ? localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')
+            : null);
+
+        // Tenant Guard: Jawin Technocrafts does not use the Vendor Portal or Vendor Governance modules
+        if (activeOrgId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005' && !isVendorUser) {
+          return <DashboardView onNavigate={handleNavigate} />;
+        }
 
         // Security Check: Block vendor users from accessing company-owned onboarding & master directory
         if (isVendorUser && (

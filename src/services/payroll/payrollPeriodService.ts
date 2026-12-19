@@ -14,6 +14,8 @@ export interface PayrollPeriod {
   is_locked: boolean;
   locked_at?: string;
   locked_by?: string;
+  month?: number;
+  year?: number;
 }
 
 export interface EmployeePayrollContext {
@@ -192,16 +194,22 @@ class PayrollPeriodService {
     let resolvedOrg = tenantId;
     if (!resolvedOrg) {
       try {
-        const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('workforce_active_company') : null;
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          resolvedOrg = parsed?.organization_id || parsed?.id;
+        const stored = typeof localStorage !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null;
+        if (stored && (stored.length === 36 || stored.startsWith('org-'))) {
+          resolvedOrg = stored;
+        } else {
+          const compStored = typeof localStorage !== 'undefined' ? localStorage.getItem('workforce_active_company') : null;
+          if (compStored) {
+            const parsed = JSON.parse(compStored);
+            resolvedOrg = parsed?.organization_id || parsed?.id;
+          }
         }
       } catch {}
     }
     const orgId = resolvedOrg || 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
     const isElectra = orgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
-    const cycleStartDay = isElectra ? 21 : 1;
+    const storedCycleStart = (typeof localStorage !== 'undefined') ? Number(localStorage.getItem(`workforce_payroll_cycle_start_${orgId}`)) : 0;
+    const cycleStartDay = storedCycleStart > 0 ? storedCycleStart : (isElectra ? 21 : 1);
 
     let dbPeriods: PayrollPeriod[] = [];
     try {
@@ -234,12 +242,18 @@ class PayrollPeriodService {
     for (const dbp of dbPeriods) {
       if (dbp.period_name) {
         const key = dbp.period_name.toLowerCase();
-        const existing = periodMap.get(key);
-        periodMap.set(key, {
+        const existing = periodMap.get(key) || Array.from(periodMap.values()).find(p =>
+          (dbp.month && p.start_date.includes(`-${String(dbp.month).padStart(2, '0')}-`)) ||
+          (dbp.period_name.includes('November') && p.period_name.includes('November')) ||
+          (dbp.period_name.includes('December') && p.period_name.includes('December'))
+        );
+        const mapKey = existing ? existing.period_name.toLowerCase() : key;
+        periodMap.set(mapKey, {
           ...existing,
           ...dbp,
-          start_date: dbp.start_date || existing?.start_date || '',
-          end_date: dbp.end_date || existing?.end_date || '',
+          period_name: existing?.period_name || dbp.period_name,
+          start_date: existing?.start_date || dbp.start_date || '',
+          end_date: existing?.end_date || dbp.end_date || '',
           pay_date: dbp.pay_date || existing?.pay_date || '',
         });
       }

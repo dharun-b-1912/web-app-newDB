@@ -35,41 +35,59 @@ const INTEGRATIONS_STORAGE_KEY = 'joy_integrations_v1';
 export const adminApi = {
   /**
    * Retrieves all provisioned users dynamically from database user_profiles and employee master.
+   * Multi-Tenant Scoped: strictly isolates users by target organization_id.
    */
-  async getUsersAsync(): Promise<AdminUser[]> {
+  async getUsersAsync(targetOrgId?: string): Promise<AdminUser[]> {
+    const activeComp = api.getActiveCompany();
+    const currentUser = api.getCurrentUser();
+    const currentOrg = api.getOrganizationSync ? api.getOrganizationSync() : null;
+    const orgId = targetOrgId || currentOrg?.id || activeComp?.organization_id || currentUser?.organization_id;
+
+    if (!orgId) {
+      console.warn('[AdminApi] Multi-tenant isolation: No organization context resolved, returning empty users.');
+      return [];
+    }
+
     if (isSupabaseEnabled) {
       try {
+        let profilesQuery = supabase
+          .from('user_profiles')
+          .select(`
+            id,
+            auth_user_id,
+            organization_id,
+            employee_id,
+            email,
+            full_name,
+            phone,
+            status,
+            created_at,
+            user_roles (
+              role_id,
+              roles (
+                name,
+                code
+              )
+            )
+          `)
+          .eq('organization_id', orgId);
+
+        let empsQuery = supabase
+          .from('employees')
+          .select(`
+            id,
+            organization_id,
+            employee_code,
+            work_email,
+            departments!employees_department_id_fkey (
+              name
+            )
+          `)
+          .eq('organization_id', orgId);
+
         const [profilesRes, empsRes] = await Promise.all([
-          supabase
-            .from('user_profiles')
-            .select(`
-              id,
-              auth_user_id,
-              organization_id,
-              employee_id,
-              email,
-              full_name,
-              phone,
-              status,
-              created_at,
-              user_roles (
-                role_id,
-                roles (
-                  name,
-                  code
-                )
-              )
-            `),
-          supabase
-            .from('employees')
-            .select(`
-              id,
-              employee_code,
-              work_email,
-              departments!employees_department_id_fkey (
-                name
-              )
-            `)
+          profilesQuery,
+          empsQuery
         ]);
 
         const profiles = profilesRes.data;
@@ -108,15 +126,18 @@ export const adminApi = {
         console.warn('[AdminApi] Database getUsersAsync notice:', err);
       }
     }
-    return this.getUsers();
+    return this.getUsers(orgId);
   },
 
   /**
    * Retrieves all provisioned users dynamically from active employee master and authentication sessions.
+   * Multi-Tenant Scoped: strictly isolates employees by organizationId.
    */
-  getUsers(): AdminUser[] {
-    const employees = api.getEmployeesSync ? api.getEmployeesSync() : [];
+  getUsers(targetOrgId?: string): AdminUser[] {
+    const activeComp = api.getActiveCompany();
     const currentUser = api.getCurrentUser();
+    const orgId = targetOrgId || activeComp?.organization_id || currentUser?.organization_id;
+    const employees = api.getEmployeesSync ? api.getEmployeesSync({ organizationId: orgId }) : [];
 
     if (employees && employees.length > 0) {
       return employees.map((emp: any, idx: number) => {
@@ -228,7 +249,12 @@ export const adminApi = {
   async getInvitationsAsync(organizationId?: string): Promise<UserInvitation[]> {
     try {
       const activeComp = api.getActiveCompany();
-      const orgId = organizationId || activeComp?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
+      const currentOrg = api.getOrganizationSync ? api.getOrganizationSync() : null;
+      const orgId = organizationId || activeComp?.organization_id || currentOrg?.id;
+      
+      if (!orgId) {
+        return [];
+      }
       
       const { data, error } = await supabase
         .from('organization_invitations')
@@ -237,15 +263,17 @@ export const adminApi = {
         .order('created_at', { ascending: false });
 
       if (error || !data || data.length === 0) {
-        return this.getInvitations();
+        return [];
       }
+
+      const tenantLegalName = currentOrg?.name || activeComp?.trade_name || activeComp?.legal_name || 'Organization Scoped';
 
       return data.map((inv: any) => ({
         id: inv.id,
         email: inv.email,
         employee_name: inv.full_name,
         role_name: inv.metadata?.display_role || inv.role_code || 'Employee',
-        company_name: activeComp?.legal_name || 'JOY CORPORATE SOLUTIONS PVT LTD',
+        company_name: tenantLegalName,
         department_name: inv.metadata?.department || 'People Operations',
         invited_by: inv.metadata?.invited_by_name || 'Company Administrator',
         status: inv.status === 'INVITED' ? 'Pending' : inv.status,
@@ -254,7 +282,7 @@ export const adminApi = {
       }));
     } catch (err) {
       console.warn('[AdminApi] getInvitationsAsync notice:', err);
-      return this.getInvitations();
+      return [];
     }
   },
 
@@ -265,13 +293,15 @@ export const adminApi = {
     email: string;
     employee_name: string;
     role_name: string;
+    organizationId?: string;
     organization_id?: string;
     company_name?: string;
   }): Promise<UserInvitation> {
     const activeComp = api.getActiveCompany();
     const currentUser = api.getCurrentUser();
-    const orgId = params.organization_id || activeComp?.organization_id || currentUser?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
-    const orgName = params.company_name || activeComp?.legal_name || activeComp?.name || 'JOY CORPORATE SOLUTIONS PVT LTD';
+    const currentOrg = api.getOrganizationSync ? api.getOrganizationSync() : null;
+    const orgId = params.organizationId || params.organization_id || activeComp?.organization_id || currentOrg?.id || currentUser?.organization_id || '';
+    const orgName = params.company_name || currentOrg?.name || activeComp?.trade_name || activeComp?.legal_name || activeComp?.name || 'Organization Scoped';
 
     const roleMapping: Record<string, any> = {
       'Company Admin': 'Company Admin',
@@ -603,44 +633,68 @@ export const adminApi = {
   getIntegrations(): IntegrationItem[] {
     try {
       const stored = localStorage.getItem(INTEGRATIONS_STORAGE_KEY);
-      if (stored) return JSON.parse(stored);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((item: IntegrationItem) => {
+            if (item.name.includes('Supabase') || item.name.includes('PostgreSQL')) {
+              return {
+                ...item,
+                name: 'Enterprise Cloud Data & Document Storage',
+                category: 'Storage',
+                last_sync_at: 'Realtime Synchronized',
+              };
+            }
+            if (item.name.includes('SendGrid')) {
+              return {
+                ...item,
+                name: 'Enterprise Communication & WhatsApp Gateway',
+              };
+            }
+            if (item.name.includes('ZK Teco') || item.name.includes('eSSL') || item.category === 'Biometric') {
+              return {
+                ...item,
+                name: 'Enterprise Biometric & IoT Push Gateway',
+                category: 'Biometric',
+                last_sync_at: 'Device Active',
+              };
+            }
+            return item;
+          });
+        }
+      }
     } catch { }
 
     return [
-      { id: 'int-1', name: 'Supabase PostgreSQL DB & Storage', category: 'Storage', status: 'Connected', last_sync_at: 'Realtime Connected' },
-      { id: 'int-2', name: 'ZK Teco & eSSL Biometric IoT Adapter', category: 'Biometric', status: 'Connected', last_sync_at: 'Device Active' },
-      { id: 'int-3', name: 'SendGrid Email & WhatsApp Business API', category: 'Communication', status: 'Connected', last_sync_at: 'Active Gateway' },
+      { id: 'int-1', name: 'Enterprise Cloud Data & Document Storage', category: 'Storage', status: 'Connected', last_sync_at: 'Realtime Synchronized' },
+      { id: 'int-2', name: 'Enterprise Biometric & IoT Push Gateway', category: 'Biometric', status: 'Connected', last_sync_at: 'Device Active' },
+      { id: 'int-3', name: 'Enterprise Communication & WhatsApp Gateway', category: 'Communication', status: 'Connected', last_sync_at: 'Active Gateway' },
     ];
   },
 
   /**
    * Retrieves active tenant SaaS subscription details.
    */
-  getSubscription(): SubscriptionInfo {
-    const org = api.getOrganizationSync ? api.getOrganizationSync() : null;
+  getSubscription(explicitOrg?: any): SubscriptionInfo {
+    const org = explicitOrg || (api.getOrganizationSync ? api.getOrganizationSync() : null);
     const employees = api.getEmployeesSync ? api.getEmployeesSync() : [];
-    const activePlan = featureEntitlementService.getCurrentTenantPlan();
-    const activeOrgId = getActiveOrgId();
-    const isDevBenchmarkOrg = activeOrgId === '0c621892-e938-4707-9957-13534ea32c19';
+    const activePlan = (org?.plan as any) || featureEntitlementService.getCurrentTenantPlan(org?.id);
+    const activeOrgId = org?.id || getActiveOrgId();
 
-    if (!isDevBenchmarkOrg) {
-      return {
-        plan_name: `Enterprise Evaluation License (30-Day Trial)`,
-        billing_cycle: 'Monthly',
-        employee_limit: 500,
-        active_employees: employees.length,
-        renewal_date: '2026-12-14',
-        status: 'Trial',
-      };
-    }
+    const isEnterprise = activePlan === 'Enterprise' || org?.plan === 'Enterprise' || activeOrgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+    const orgSeatLimit = Number((org as any)?.seat_limit);
+    const fallbackSeatLimit = isEnterprise ? 500 : activePlan === 'Business' ? 250 : activePlan === 'Professional' ? 100 : 50;
+    const scopedEmployees = Array.isArray(employees)
+      ? employees.filter((e: any) => !activeOrgId || !e.organization_id || e.organization_id === activeOrgId)
+      : [];
 
     return {
-      plan_name: `Joy PeopleHR ${activePlan} Tier`,
-      billing_cycle: 'Annual',
-      employee_limit: activePlan === 'Starter' ? 50 : activePlan === 'Professional' ? 200 : activePlan === 'Business' ? 500 : 2500,
-      active_employees: employees.length || 22,
-      renewal_date: '2027-01-01',
-      status: (org?.status === 'PastDue' || org?.status === 'Trial') ? org.status : 'Active',
+      plan_name: isEnterprise ? 'Joy PeopleHR Enterprise Contract' : `Joy PeopleHR ${activePlan} Tier`,
+      billing_cycle: (org as any)?.billing_cycle || 'Monthly',
+      employee_limit: orgSeatLimit > 0 ? orgSeatLimit : fallbackSeatLimit,
+      active_employees: scopedEmployees.length,
+      renewal_date: (org as any)?.renewal_date || '2027-11-20',
+      status: 'Active',
     };
   },
 

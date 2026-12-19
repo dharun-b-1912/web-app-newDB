@@ -38,15 +38,17 @@ import {
 } from '../../../services/hrAuthorizationService';
 import { api } from '../../../services/api';
 import { Employee } from '../../../types';
+import { useTenant } from '../../../hooks/useTenant';
 
 export const RoleManagementView: React.FC = () => {
   const { showToast } = useToast();
-  const currentCompany = api.getActiveCompany();
+  const { organization, activeCompany } = useTenant();
   const currentUser = api.getCurrentUser();
-  const currentOrgId = currentCompany?.organization_id || currentUser?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
+  const targetCompany = activeCompany || api.getActiveCompany();
+  const currentOrgId = organization?.id || targetCompany?.organization_id || currentUser?.organization_id;
 
   const [authorizations, setAuthorizations] = useState<EmployeeHrAuthorization[]>(() =>
-    hrAuthorizationService.getAuthorizationsForCompany(currentCompany?.id, currentOrgId)
+    hrAuthorizationService.getAuthorizationsForCompany(targetCompany?.id, currentOrgId)
   );
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -69,23 +71,25 @@ export const RoleManagementView: React.FC = () => {
   >(ROLE_PRESET_CONFIGS.JUNIOR_HR.permissions);
 
   const refreshData = async () => {
-    const data = await hrAuthorizationService.syncFromSupabase();
-    setAuthorizations(data);
+    if (currentOrgId) {
+      await hrAuthorizationService.syncFromSupabase(currentOrgId);
+      setAuthorizations(hrAuthorizationService.getAuthorizationsForCompany(targetCompany?.id, currentOrgId));
+    }
   };
 
   useEffect(() => {
-    api.getEmployees().then(data => setEmployees(data));
-    hrAuthorizationService.syncFromSupabase().then(data => setAuthorizations(data));
-    const handleUpdate = (e: any) => {
-      if (e?.detail) {
-        setAuthorizations(e.detail);
-      } else {
-        setAuthorizations(hrAuthorizationService.getAuthorizationsForCompany(currentCompany?.id, currentOrgId));
-      }
+    if (currentOrgId) {
+      api.getEmployees({ organizationId: currentOrgId }).then(data => setEmployees(data));
+      hrAuthorizationService.syncFromSupabase(currentOrgId).then(() => {
+        setAuthorizations(hrAuthorizationService.getAuthorizationsForCompany(targetCompany?.id, currentOrgId));
+      });
+    }
+    const handleUpdate = () => {
+      setAuthorizations(hrAuthorizationService.getAuthorizationsForCompany(targetCompany?.id, currentOrgId));
     };
     window.addEventListener('hr-authorizations:updated', handleUpdate);
     return () => window.removeEventListener('hr-authorizations:updated', handleUpdate);
-  }, [currentCompany?.id, currentOrgId]);
+  }, [targetCompany?.id, currentOrgId]);
 
   const openCreateModal = () => {
     setEditingAuth(null);
@@ -178,9 +182,9 @@ export const RoleManagementView: React.FC = () => {
 
     try {
       await hrAuthorizationService.saveAuthorization({
-        tenant_id: currentOrgId || '0c621892-e938-4707-9957-13534ea32c19',
-        organization_id: currentOrgId || '0c621892-e938-4707-9957-13534ea32c19',
-        company_id: currentCompany?.id || '',
+        tenant_id: currentOrgId || '',
+        organization_id: currentOrgId || '',
+        company_id: targetCompany?.id || '',
         employee_id: selectedEmployeeId || '',
         employee_name: employeeName,
         employee_code: employeeCode || '',
@@ -247,7 +251,7 @@ export const RoleManagementView: React.FC = () => {
               <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
                 <span className="flex items-center gap-1 font-medium text-emerald-700">
                   <Building2 className="w-3.5 h-3.5" />
-                  Joy Corporate Solutions Pvt Ltd
+                  {targetCompany?.trade_name || targetCompany?.legal_name || organization?.name || 'Organization Scoped'}
                 </span>
                 <span>•</span>
                 <span>Multi-Tenant Company Scoped</span>

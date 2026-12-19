@@ -139,6 +139,16 @@ export const AttendanceModuleMaster: React.FC<AttendanceModuleMasterProps> = ({
       return 'attendance-dashboard';
     }
     if (
+      subPath === 'manual' ||
+      subPath === 'manual-punch' ||
+      subPath === 'attendance-manual' ||
+      subPath === 'attendance/manual' ||
+      subPath === '/attendance/manual' ||
+      subPath === '/manual'
+    ) {
+      return 'manual';
+    }
+    if (
       subPath === 'attendance-employees' ||
       subPath === 'attendance/employees' ||
       subPath === 'employee-attendance' ||
@@ -813,6 +823,9 @@ export const AttendanceModuleMaster: React.FC<AttendanceModuleMasterProps> = ({
           />
         );
       case 'manual':
+      case 'manual-punch':
+      case 'attendance-manual':
+      case 'attendance/manual':
         return (
           <ManualAttendanceView
             initialEmployeeId={manualTarget.empId}
@@ -843,6 +856,9 @@ export const AttendanceModuleMaster: React.FC<AttendanceModuleMasterProps> = ({
 
   // Dedicated full-page workspaces have their own enterprise header & telemetry (no redundant master banner)
   const isDedicatedStandaloneView = [
+    'manual',
+    'attendance-manual',
+    'manual-punch',
     'biometric',
     'biometric-devices',
     'device-enrollment',

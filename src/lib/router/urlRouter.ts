@@ -124,7 +124,6 @@ export const ROUTE_ALIASES: Record<string, string> = {
   '/vendor-portal/vault': 'vendor-compliance',
   '/vendor-portal/documents': 'vendor-compliance',
   '/vendor-portal/leaderboard': 'vendor-leaderboard',
-  '/vendor-portal/communication': 'vendor-communication',
   '/vendor-portal/reports': 'vendor-reports',
 
   // Core HRMS Slugs — Attendance
@@ -543,7 +542,6 @@ export const ROUTE_TO_PATH: Record<string, string> = {
   'vendor-portal': '/vendor-portal',
   'vendor-dashboard': '/vendor-portal/dashboard',
   'vendor-company': '/vendor-portal/company',
-  'vendor-communication': '/vendor-portal/communication',
 
   // Core Attendance
   'attendance': '/attendance',

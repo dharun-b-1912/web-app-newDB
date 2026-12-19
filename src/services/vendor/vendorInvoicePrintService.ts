@@ -86,14 +86,14 @@ export class VendorInvoicePrintService {
     const total = invoice.totalAmount || 119776.58;
     const words = this.numberToWords(total);
 
-    const vendorName = invoice.vendorLegalName || 'JOY MANPOWER SERVICE';
+    const vendorName = invoice.vendorLegalName || 'Joy Corporate Solutions Private Limited';
     const vendorAddress = invoice.vendorAddress || 'No.16, Krishna Complex, Avinashi Main Road, Thennampalayam, Arasur PO, Coimbatore - 641 407';
     const vendorGstin = invoice.vendorGstin || '33AOAPR4773D1Z2';
     const vendorPan = invoice.vendorPan || 'AOAPR4773D';
     const vendorPf = invoice.vendorPfCode || 'CB/CBE/1724259000';
     const vendorEsic = invoice.vendorEsicCode || '56001195190001001';
 
-    const clientName = invoice.clientCompanyName || 'Arjuna Natural Pvt Ltd';
+    const clientName = invoice.clientCompanyName || 'Electra EV';
     const clientAddress = invoice.clientAddress || '15/4B, Sirambarayampalayam Road, Sennappachetty Pudur Post, Karumathampatty Via, Coimbatore - 641 659';
     const clientGstin = invoice.clientGstin || '33AACCA8648K1ZG';
 
@@ -144,7 +144,7 @@ export class VendorInvoicePrintService {
           <div class="meta-grid">
             <div class="meta-item">
               <span class="meta-label">Invoice Number</span>
-              <span class="meta-val font-bold">${invoice.invoiceNumber || 'INV-ARJUNA-2026-07-001'}</span>
+              <span class="meta-val font-bold">${invoice.invoiceNumber || 'INV-JCS-EEV-2026-11-001'}</span>
             </div>
             <div class="meta-item">
               <span class="meta-label">Invoice Date</span>
@@ -152,7 +152,7 @@ export class VendorInvoicePrintService {
             </div>
             <div class="meta-item">
               <span class="meta-label">Purchase Order #</span>
-              <span class="meta-val font-bold text-emerald">${poNumber || invoice.poId || 'PO-ARJUNA-2026-07'}</span>
+              <span class="meta-val font-bold text-emerald">${poNumber || invoice.poId || 'PO-EEV-JCS-2026-11-001'}</span>
             </div>
             <div class="meta-item">
               <span class="meta-label">Payment Due Date</span>
@@ -243,8 +243,8 @@ export class VendorInvoicePrintService {
    */
   public static generateWageBreakupHtml(invoice: VendorInvoiceRecord, poNumber?: string): string {
     const periodText = invoice.servicePeriod || invoice.billingPeriod || '01.07.2026 TO 31.07.2026';
-    const clientName = invoice.clientCompanyName || 'Arjuna Natural Pvt Ltd';
-    const vendorName = invoice.vendorLegalName || 'JOY MANPOWER SERVICE';
+    const clientName = invoice.clientCompanyName || 'Electra EV';
+    const vendorName = invoice.vendorLegalName || 'Joy Corporate Solutions Private Limited';
 
     return `
       <div class="print-page a4-portrait">
@@ -253,14 +253,14 @@ export class VendorInvoicePrintService {
           <div class="breakup-header">
             <div class="breakup-badge">REFERENCE B — STATUTORY &amp; COMMERCIAL ANNEXURE</div>
             <h1 class="main-title">MONTHLY WAGE BREAKUP SHEET</h1>
-            <p class="sub-rule">Detailed Component Reconciliation Annexure to Tax Invoice: <strong>${invoice.invoiceNumber || 'INV-ARJUNA-2026-07-001'}</strong></p>
+            <p class="sub-rule">Detailed Component Reconciliation Annexure to Tax Invoice: <strong>${invoice.invoiceNumber || 'INV-JCS-EEV-2026-11-001'}</strong></p>
           </div>
 
           <div class="breakup-meta-bar">
             <div><strong>Client Company:</strong> ${clientName}</div>
             <div><strong>Supplier / Agency:</strong> ${vendorName} (VND-JOY-01)</div>
             <div><strong>Service Period:</strong> ${periodText}</div>
-            <div><strong>Master PO:</strong> ${poNumber || invoice.poId || 'PO-ARJUNA-2026-07'}</div>
+            <div><strong>Master PO:</strong> ${poNumber || invoice.poId || 'PO-EEV-JCS-2026-11-001'}</div>
           </div>
 
           <!-- Excel 1:1 Accurate Breakup Table -->
@@ -387,7 +387,7 @@ export class VendorInvoicePrintService {
               <div class="sig-role">Client HR / Compliance Head</div>
             </div>
             <div class="sig-col">
-              <div class="sig-line">For JOY MANPOWER SERVICE</div>
+              <div class="sig-line">For JOY CORPORATE SOLUTIONS</div>
               <div class="sig-role">Authorized Signatory &amp; Stamp</div>
             </div>
           </div>

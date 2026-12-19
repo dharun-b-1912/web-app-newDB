@@ -20,94 +20,82 @@ export class PurchaseOrderService {
   private static inMemoryRevisions: Map<string, PurchaseOrderRevision[]> = new Map();
 
   static {
-    const poArjuna: PurchaseOrder = {
-      id: 'po-arjuna-2026-07',
-      organizationId: 'org-joy-main',
-      vendorId: 'JOY MANPOWER SERVICE',
-      poNumber: 'PO-ARJUNA-2026-07',
-      contractReference: 'CON-ARJUNA-MANPOWER-2026',
-      servicePeriod: '2026-07',
-      poDate: '2026-07-01',
-      validFrom: '2026-07-01',
-      validUntil: '2026-07-31',
+    const poElectra: PurchaseOrder = {
+      id: 'po-eev-2026-11',
+      organizationId: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      vendorId: 'efa06c62-4197-4c85-93eb-6d490dfd4302',
+      poNumber: 'PO-EEV-JCS-2026-11-001',
+      contractReference: 'CON-EEV-JCS-2026-01',
+      servicePeriod: '2026-11',
+      poDate: '2026-11-01',
+      validFrom: '2026-11-01',
+      validUntil: '2026-11-30',
       currency: 'INR',
       paymentTerms: 'Net 30',
-      deliveryLocation: 'Arjuna Natural Plant Site - Unit 2',
-      department: 'Manpower Operations',
-      subtotalAmount: 101506.0,
+      deliveryLocation: 'Electra EV Coimbatore Assembly Plant',
+      department: 'Operations & Production',
+      subtotalAmount: 1850000.0,
       discountAmount: 0,
-      taxableAmount: 101506.0,
-      taxAmount: 18271.08,
-      grandTotal: 119777.08,
+      taxableAmount: 1850000.0,
+      taxAmount: 333000.0,
+      grandTotal: 2183000.0,
       status: 'APPROVED',
-      notes: 'Approved Manpower Purchase Order for July 2026 workforce deployment',
+      notes: 'Approved Manpower Purchase Order for Electra EV 226 Workforce Deployment',
       items: [
         {
           id: 'poi-1',
-          poId: 'po-arjuna-2026-07',
+          poId: 'po-eev-2026-11',
           category: 'MANPOWER_SERVICES',
-          description: "Contract Workforce Wages (Workings gross July'26)",
-          quantity: 84.5,
+          description: 'Contract Workforce Wages (226 Associates)',
+          quantity: 226,
           unit: 'DAYS',
-          unitPrice: 620,
+          unitPrice: 6570.8,
           discountPct: 0,
           taxRatePct: 18.0,
-          lineTotal: 93473.7,
+          lineTotal: 1485000.0,
         },
         {
           id: 'poi-2',
-          poId: 'po-arjuna-2026-07',
+          poId: 'po-eev-2026-11',
           category: 'STATUTORY_PF',
           description: 'Employer PF @ 13% on Wages',
           quantity: 1,
           unit: 'MONTH',
-          unitPrice: 6810.7,
+          unitPrice: 172185.0,
           discountPct: 0,
           taxRatePct: 18.0,
-          lineTotal: 8036.63,
+          lineTotal: 172185.0,
         },
         {
           id: 'poi-3',
-          poId: 'po-arjuna-2026-07',
+          poId: 'po-eev-2026-11',
           category: 'STATUTORY_ESI',
           description: 'Employer ESI @ 3.25% on Wages',
           quantity: 1,
           unit: 'MONTH',
-          unitPrice: 1702.68,
+          unitPrice: 43046.25,
           discountPct: 0,
           taxRatePct: 18.0,
-          lineTotal: 2009.16,
+          lineTotal: 43046.25,
         },
         {
           id: 'poi-4',
-          poId: 'po-arjuna-2026-07',
+          poId: 'po-eev-2026-11',
           category: 'SERVICE_CHARGE',
-          description: 'Agency Service Charge @ 8% on Gross',
+          description: 'Agency Service Charge @ 8.5% on Gross',
           quantity: 1,
           unit: 'MONTH',
-          unitPrice: 6337.2,
+          unitPrice: 149768.75,
           discountPct: 0,
           taxRatePct: 18.0,
-          lineTotal: 7477.9,
-        },
-        {
-          id: 'poi-5',
-          poId: 'po-arjuna-2026-07',
-          category: 'ALLOWANCE_ROOM',
-          description: 'Room Allowance (Approved Billable Allowance)',
-          quantity: 93,
-          unit: 'DAYS',
-          unitPrice: 80.0,
-          discountPct: 0,
-          taxRatePct: 18.0,
-          lineTotal: 8779.2,
+          lineTotal: 149768.75,
         },
       ],
-      createdAt: '2026-07-01T09:00:00.000Z',
-      updatedAt: '2026-07-01T09:00:00.000Z',
+      createdAt: '2026-11-01T09:00:00.000Z',
+      updatedAt: '2026-11-01T09:00:00.000Z',
     };
-    poArjuna.lineItems = poArjuna.items;
-    this.inMemoryPOs.set(poArjuna.id, poArjuna);
+    poElectra.lineItems = poElectra.items;
+    this.inMemoryPOs.set(poElectra.id, poElectra);
   }
 
   /**
@@ -548,15 +536,20 @@ export class PurchaseOrderService {
     let dbPos: PurchaseOrder[] = [];
 
     // Query DB if parameters are valid UUIDs
-    const canQueryDb =
-      (!params.organizationId || this.isUuid(params.organizationId)) &&
-      (!params.vendorId || this.isUuid(params.vendorId));
+    let targetVendorUuid = params.vendorId && this.isUuid(params.vendorId) ? params.vendorId : undefined;
+    if (params.vendorId && !targetVendorUuid && params.vendorId !== 'ALL') {
+      if (params.vendorId.includes('JMS') || params.vendorId.includes('JOY') || params.vendorId.includes('Joy Corporate')) {
+        targetVendorUuid = 'efa06c62-4197-4c85-93eb-6d490dfd4302';
+      }
+    }
+
+    const canQueryDb = !params.organizationId || this.isUuid(params.organizationId);
 
     if (canQueryDb) {
       try {
         let query = supabase.from('purchase_orders').select('*, purchase_order_items(*)');
         if (params.organizationId) query = query.eq('organization_id', params.organizationId);
-        if (params.vendorId) query = query.eq('vendor_id', params.vendorId);
+        if (targetVendorUuid) query = query.eq('vendor_id', targetVendorUuid);
         if (params.status) query = query.eq('status', params.status);
 
         const { data, error } = await query.order('created_at', { ascending: false });
@@ -583,8 +576,8 @@ export class PurchaseOrderService {
             const paramVen = params.vendorId.toLowerCase();
             const isExactMatch = pVen === paramVen;
             const isJoyAlias =
-              (pVen === 'joy manpower service' && (paramVen === 'vnd-joy-01' || paramVen === 'vnd-arjuna-01')) ||
-              ((pVen === 'vnd-joy-01' || pVen === 'vnd-arjuna-01') && paramVen === 'joy manpower service');
+              (pVen === 'joy manpower service' && (paramVen === 'vnd-joy-01')) ||
+              ((pVen === 'vnd-joy-01') && paramVen === 'joy manpower service');
             if (!isExactMatch && !isJoyAlias) return false;
           }
           if (params.status && p.status !== params.status) return false;

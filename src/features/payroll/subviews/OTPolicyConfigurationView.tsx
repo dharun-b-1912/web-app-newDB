@@ -7,6 +7,7 @@ import { OTPolicyRecord, OTCalculationMethod, StatutoryStandardPreset } from '..
 import { AttendanceMasterService } from '../../../services/vendor/attendanceMasterService';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTenant } from '../../../hooks/useTenant';
+import { getActiveOrgId } from '../../../services/api';
 import { MultiCadenceOTLedgerView } from '../components/MultiCadenceOTLedgerView';
 import { cn } from '../../../lib/utils';
 import {
@@ -31,8 +32,8 @@ export const OTPolicyConfigurationView: React.FC = () => {
   const { showToast } = useToast();
   const { user } = useAuth();
   const { organization, activeCompany } = useTenant();
-  const activeOrgId = organization?.id || user?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
-  const activeCompId = activeCompany?.id || '2030277f-a6a1-427f-beaf-4fc677a3bae2';
+  const activeOrgId = organization?.id || user?.organization_id || activeCompany?.organization_id || getActiveOrgId();
+  const activeCompId = activeCompany?.id || '';
 
   // Subview Mode (Policy vs Multi-Cadence Ledger)
   const [activeViewMode, setActiveViewMode] = useState<'policy' | 'cadence_ledger'>('cadence_ledger');
@@ -510,7 +511,8 @@ export const OTPolicyConfigurationView: React.FC = () => {
                     >
                       <option value={26}>26 Days (Factories Act Standard)</option>
                       <option value={25}>25 Days (Plant Standard)</option>
-                      <option value={30}>30 Days (Calendar Month)</option>
+                      <option value={30}>30 Days (Calendar Month - Incl. Sunday)</option>
+                      <option value={31}>31 Days (31-Day Calendar Month)</option>
                     </select>
                   </div>
                   <div>
@@ -537,7 +539,7 @@ export const OTPolicyConfigurationView: React.FC = () => {
                   </div>
                   {/* Preset Buttons */}
                   <div className="flex items-center gap-2 mb-2">
-                    {[1.25, 1.50, 2.00].map((preset) => (
+                    {[1.00, 1.25, 1.50, 2.00].map((preset) => (
                       <button
                         key={preset}
                         type="button"
@@ -574,7 +576,8 @@ export const OTPolicyConfigurationView: React.FC = () => {
                     >
                       <option value={26}>26 Days (Factories Act Standard)</option>
                       <option value={25}>25 Days (Plant Standard)</option>
-                      <option value={30}>30 Days (Calendar Month)</option>
+                      <option value={30}>30 Days (Calendar Month - Incl. Sunday)</option>
+                      <option value={31}>31 Days (31-Day Calendar Month)</option>
                     </select>
                   </div>
 

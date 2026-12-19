@@ -34,6 +34,7 @@ import {
 } from '../../../services/attendance/biometricGatewayService';
 import { DeviceAdapterFactory } from '../../../services/biometric/adapters/deviceAdapterFactory';
 import { organizationStructureService } from '../../../services/organization/organizationStructureService';
+import { getActiveOrgId } from '../../../services/attendance/biometricCommandService';
 import { supabase } from '../../../lib/supabase';
 import { hrEventBus } from '../../../services/hrEventBus';
 import { api } from '../../../services/api';
@@ -70,6 +71,18 @@ export const BiometricSetupWizardModal: React.FC<Props> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
   const [selectedCandidate, setSelectedCandidate] = useState<DiscoveredDevice | null>(null);
+  const [isCheckingAdms, setIsCheckingAdms] = useState(false);
+  const [admsCandidates, setAdmsCandidates] = useState<Array<{
+    serial_number: string;
+    vendor: string;
+    model: string;
+    device_type: string;
+    last_seen: string;
+    source: 'UNREGISTERED_PING' | 'REGISTERED_DEVICE';
+    ip_address?: string;
+    device_name?: string;
+  }>>([]);
+  const [admsVerifyMessage, setAdmsVerifyMessage] = useState<string | null>(null);
 
   // Form Fields
   const [vendor, setVendor] = useState<'eSSL' | 'ZKTeco' | 'Realtime' | 'Mantra' | 'Matrix' | 'Suprema' | 'Hikvision' | 'Generic'>('eSSL');
@@ -241,6 +254,114 @@ export const BiometricSetupWizardModal: React.FC<Props> = ({
     };
   }, [isOpen, currentStep, deviceName, employees]);
 
+  // Infer eSSL/ZKTeco model & modality from hardware Serial Number prefix
+  const inferHardwareProfile = (sn: string) => {
+    const upper = sn.trim().toUpperCase();
+    if (upper.startsWith('CEXJ') || upper.startsWith('EUF7')) {
+      return { vendor: 'eSSL' as const, model: 'X2008', deviceType: 'Multi-Modal' };
+    }
+    if (upper.startsWith('JNP2')) {
+      return { vendor: 'eSSL' as const, model: 'MB160', deviceType: 'Multi-Modal' };
+    }
+    if (upper.startsWith('TDBD')) {
+      return { vendor: 'eSSL' as const, model: 'AiFace Magnum', deviceType: 'Facial Recognition' };
+    }
+    return { vendor: 'eSSL' as const, model: 'eSSL ADMS Terminal', deviceType: 'Multi-Modal' };
+  };
+
+  // Step 1: Live ADMS Cloud Discovery (cross-checks unregistered ADMS pings + registered devices)
+  const handleDiscoverAdms = async (manualSn?: string) => {
+    setIsCheckingAdms(true);
+    setAdmsVerifyMessage(null);
+    try {
+      const orgId = getActiveOrgId();
+      const [regRes, sentinelRes] = await Promise.all([
+        supabase
+          .from('biometric_devices')
+          .select('serial_number, device_name, ip_address, last_heartbeat_at, organization_id')
+          .eq('organization_id', orgId)
+          .order('last_heartbeat_at', { ascending: false })
+          .limit(20),
+        supabase
+          .from('sentinel_events')
+          .select('message, created_at')
+          .eq('event_code', 'ATT-002')
+          .order('created_at', { ascending: false })
+          .limit(25),
+      ]);
+
+      const foundMap = new Map<string, any>();
+
+      for (const row of regRes.data || []) {
+        const sn = String(row.serial_number || '').trim().toUpperCase();
+        if (!sn) continue;
+        const prof = inferHardwareProfile(sn);
+        foundMap.set(sn, {
+          serial_number: sn,
+          vendor: prof.vendor,
+          model: prof.model,
+          device_type: prof.deviceType,
+          last_seen: row.last_heartbeat_at || 'Registered',
+          source: 'REGISTERED_DEVICE' as const,
+          ip_address: row.ip_address || '100.64.0.1',
+          device_name: row.device_name || `${prof.vendor} ${prof.model} — ${branch}`,
+        });
+      }
+
+      for (const evt of sentinelRes.data || []) {
+        const m = String(evt.message || '').match(/SN:\s*([A-Za-z0-9_-]+)/i);
+        const sn = m?.[1]?.trim().toUpperCase();
+        if (!sn || foundMap.has(sn)) continue;
+        const prof = inferHardwareProfile(sn);
+        foundMap.set(sn, {
+          serial_number: sn,
+          vendor: prof.vendor,
+          model: prof.model,
+          device_type: prof.deviceType,
+          last_seen: evt.created_at,
+          source: 'UNREGISTERED_PING' as const,
+          ip_address: '100.64.0.1',
+          device_name: `${prof.vendor} ${prof.model} — ${branch}`,
+        });
+      }
+
+      const list = Array.from(foundMap.values());
+      setAdmsCandidates(list);
+
+      const snCheck = (manualSn || serialNumber).trim().toUpperCase();
+      if (snCheck) {
+        const matched = foundMap.get(snCheck);
+        if (matched) {
+          setVendor(matched.vendor);
+          setModel(matched.model);
+          setDeviceType(matched.device_type);
+          setDeviceName(matched.device_name);
+          setAdmsVerifyMessage(`✓ Verified on ADMS Cloud (${matched.vendor} ${matched.model}, SN: ${snCheck})`);
+        } else {
+          const prof = inferHardwareProfile(snCheck);
+          setVendor(prof.vendor);
+          setModel(prof.model);
+          setDeviceType(prof.deviceType);
+          setAdmsVerifyMessage(`SN ${snCheck} not yet seen in ADMS pings — will register & listen for incoming ADMS push.`);
+        }
+      } else if (list.length > 0) {
+        const firstUnreg = list.find(d => d.source === 'UNREGISTERED_PING') || list[0];
+        setSerialNumber(firstUnreg.serial_number);
+        setVendor(firstUnreg.vendor as any);
+        setModel(firstUnreg.model);
+        setDeviceType(firstUnreg.device_type);
+        setDeviceName(firstUnreg.device_name);
+        setAdmsVerifyMessage(`✓ Auto-detected ${list.length} ADMS terminal(s). Selected ${firstUnreg.serial_number}.`);
+      } else {
+        setAdmsVerifyMessage('No recent ADMS terminal pings detected. Enter the Serial Number (SN) from Device Info.');
+      }
+    } catch (err: any) {
+      setAdmsVerifyMessage(err?.message || 'ADMS check completed.');
+    } finally {
+      setIsCheckingAdms(false);
+    }
+  };
+
   // Step 1: Real Network Discovery
   const handleStartDiscovery = async () => {
     setIsScanning(true);
@@ -277,12 +398,25 @@ export const BiometricSetupWizardModal: React.FC<Props> = ({
 
   const registerCurrentDevice = () => {
     const isSimAdms = connectMode === 'SIM_ADMS' || connectionMethod === 'PUSH';
+    const resolvedSn = resolveSerialNumber();
+    if (isSimAdms && resolvedSn) {
+      // Queue immediate USERINFO & ATTLOG pull on Cloud ADMS Gateway
+      supabase.functions
+        .invoke('adms-gateway', {
+          body: {
+            action: 'sync',
+            sn: resolvedSn,
+            raw_cmd: 'C:1001:CHECK\nC:1002:DATA QUERY USERINFO\nC:1003:DATA QUERY ATTLOG',
+          },
+        })
+        .catch(() => {});
+    }
     return biometricGatewayService.registerDevice({
       device_name: deviceName,
       vendor: vendor as any,
       device_type: deviceType as any,
       model,
-      serial_number: resolveSerialNumber(),
+      serial_number: resolvedSn,
       ip_address: isSimAdms ? (ipAddress.trim() || '100.64.0.1') : ipAddress,
       port: isSimAdms ? (port || 443) : port,
       branch,
@@ -576,6 +710,7 @@ export const BiometricSetupWizardModal: React.FC<Props> = ({
                   setConnectionMethod('PUSH');
                   setIpAddress('100.64.0.1');
                   setPort(443);
+                  handleDiscoverAdms();
                 }}
                 className={cn(
                   'p-3.5 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between space-y-2',
@@ -689,6 +824,67 @@ export const BiometricSetupWizardModal: React.FC<Props> = ({
               </div>
             )}
 
+            {/* If SIM_ADMS mode: Live Cloud ADMS Discovery */}
+            {connectMode === 'SIM_ADMS' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-gray-700">Live Cloud ADMS Terminals</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleDiscoverAdms()}
+                    disabled={isCheckingAdms}
+                    className="gap-1.5 text-xs font-bold"
+                  >
+                    <RefreshCw className={cn('w-3.5 h-3.5', isCheckingAdms && 'animate-spin')} />
+                    {isCheckingAdms ? 'Checking ADMS...' : 'Cross-Check ADMS'}
+                  </Button>
+                </div>
+                {admsVerifyMessage && (
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900">
+                    {admsVerifyMessage}
+                  </div>
+                )}
+                {admsCandidates.length > 0 && (
+                  <div className="space-y-2 max-h-40 overflow-y-auto">
+                    {admsCandidates.map((d) => {
+                      const isSelected = serialNumber.trim().toUpperCase() === d.serial_number;
+                      return (
+                        <div
+                          key={d.serial_number}
+                          onClick={() => {
+                            setSerialNumber(d.serial_number);
+                            setVendor(d.vendor as any);
+                            setModel(d.model);
+                            setDeviceType(d.device_type);
+                            setDeviceName(d.device_name || `${d.vendor} ${d.model} — ${branch}`);
+                            if (d.ip_address) setIpAddress(d.ip_address);
+                          }}
+                          className={cn(
+                            'p-3 rounded-xl border-2 transition-all cursor-pointer flex items-center justify-between',
+                            isSelected ? 'border-[#07563D] bg-emerald-50/40' : 'border-gray-200 hover:border-gray-300 bg-white'
+                          )}
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-gray-900 text-xs">{d.vendor} {d.model}</span>
+                              <Badge variant="emerald" size="sm">
+                                {d.source === 'UNREGISTERED_PING' ? '● Live ADMS Ping' : '● Registered'}
+                              </Badge>
+                            </div>
+                            <p className="text-[11px] font-mono text-gray-500 mt-0.5">
+                              S/N: {d.serial_number} • Last seen: {String(d.last_seen).slice(0, 19).replace('T', ' ')}
+                            </p>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-gray-400" />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Manual / SIM ADMS Entry Fields */}
             <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-2.5">
               <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
@@ -744,8 +940,17 @@ export const BiometricSetupWizardModal: React.FC<Props> = ({
                   <input
                     type="text"
                     value={serialNumber}
-                    onChange={(e) => setSerialNumber(e.target.value.toUpperCase())}
-                    placeholder="e.g. JNP2263200782"
+                    onChange={(e) => {
+                      const nextSn = e.target.value.toUpperCase();
+                      setSerialNumber(nextSn);
+                      if (nextSn.trim().length >= 4) {
+                        const prof = inferHardwareProfile(nextSn);
+                        setVendor(prof.vendor);
+                        setModel(prof.model);
+                        setDeviceType(prof.deviceType);
+                      }
+                    }}
+                    placeholder="e.g. CEXJ210460328"
                     className="w-full mt-1 px-3 py-1.5 text-xs border border-gray-300 rounded-xl bg-white font-mono"
                   />
                 </div>

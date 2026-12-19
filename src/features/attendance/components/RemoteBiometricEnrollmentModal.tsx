@@ -582,7 +582,7 @@ export const RemoteBiometricEnrollmentModal: React.FC<RemoteBiometricEnrollmentM
       ...prev,
       { time: nowStr, text: `✓ Biometric template accepted by ${device.name}`, status: 'success' },
       { time: nowStr, text: `✓ Reconciling Machine User #${machineUserId} attributes`, status: 'success' },
-      { time: nowStr, text: `✓ Persisting JOY PeopleHR mapping to Supabase`, status: 'success' },
+      { time: nowStr, text: `✓ Persisting JOY PeopleHR biometric mapping`, status: 'success' },
     ]);
 
     // Commit changes to local storage & Supabase biometric tables
