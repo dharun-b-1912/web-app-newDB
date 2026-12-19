@@ -13,7 +13,7 @@
 // - Holidays (leaveApi)
 // ============================================================================
 
-import { api } from '../api';
+import { api, getActiveOrgId } from '../api';
 import { attendanceApi } from '../attendanceApi';
 import { leaveApi } from '../leaveApi';
 import { attendanceRosterService } from './attendanceRosterService';
@@ -171,7 +171,8 @@ class AttendanceCalendarService {
       const dateStr = `${cellDate.getFullYear()}-${String(cellDate.getMonth() + 1).padStart(2, '0')}-${String(cellDate.getDate()).padStart(2, '0')}`;
       const isCurrentMonth = cellDate.getMonth() === month;
       const dayOfWeek = cellDate.getDay();
-      const isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6; // Sunday or Saturday
+      const isJoyCorpOrg = getActiveOrgId() === '0c621892-e938-4707-9957-13534ea32c19';
+      const isWeeklyOff = dayOfWeek === 0 || (!isJoyCorpOrg && dayOfWeek === 6); // Joy Corp: Saturday is working day
 
       const holiday = holidays.find(h => h.date === dateStr);
       const isHoliday = !!holiday;
@@ -332,7 +333,8 @@ class AttendanceCalendarService {
 
     const dateObj = new Date(dateStr);
     const dayOfWeek = dateObj.getDay();
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+    const isJoyCorpOrg = getActiveOrgId() === '0c621892-e938-4707-9957-13534ea32c19';
+    const isWeekend = dayOfWeek === 0 || (!isJoyCorpOrg && dayOfWeek === 6);
 
     const result: DayEmployeeRecord[] = [];
 

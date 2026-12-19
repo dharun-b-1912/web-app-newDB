@@ -92,11 +92,12 @@ serve(async (req: Request) => {
       const cleanEmail = contact_email.trim().toLowerCase();
       const vendorCode = `VND-${Math.floor(1000 + Math.random() * 9000)}`;
 
-      // 1. Create or Find Vendor
+      // 1. Create or Find Vendor (scoped strictly to organization_id)
       let vendorId: string;
       const { data: existingVendor } = await supabaseAdmin
         .from('vendors')
         .select('id')
+        .eq('organization_id', organization_id)
         .ilike('legal_name', legal_name.trim())
         .maybeSingle();
 
@@ -106,6 +107,7 @@ serve(async (req: Request) => {
         const { data: newVendor, error: vErr } = await supabaseAdmin
           .from('vendors')
           .insert({
+            organization_id,
             legal_name: legal_name.trim(),
             display_name: (display_name || legal_name).trim(),
             vendor_code: vendorCode,

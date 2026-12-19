@@ -58,18 +58,24 @@ export function getActiveOrgId(): string {
       if (activeCompStr) {
         const parsed = JSON.parse(activeCompStr);
         if (parsed?.organization_id && parsed.organization_id.length === 36) return parsed.organization_id;
+        if (parsed?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342' || parsed?.name === 'Electra EV') return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+        if (parsed?.id === '2030277f-a6a1-427f-beaf-4fc677a3bae2') return '0c621892-e938-4707-9957-13534ea32c19';
         if (parsed?.id && parsed.id.length === 36) return parsed.id;
       }
     } catch {}
     try {
       const cached = localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id');
-      if (cached && (cached.length === 36 || cached.startsWith('org-'))) return cached;
+      if (cached && (cached.length === 36 || cached.startsWith('org-'))) {
+        if (cached === 'c0bbfb28-1500-4ebb-aba8-453b3681f342') return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+        return cached;
+      }
     } catch {}
     try {
       const activeOrg = localStorage.getItem('workforce_active_org');
       if (activeOrg) {
         const parsed = JSON.parse(activeOrg);
         if (parsed?.organization_id && parsed.organization_id.length === 36) return parsed.organization_id;
+        if (parsed?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342') return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
         if (parsed?.id) return parsed.id;
       }
     } catch {}
@@ -78,6 +84,7 @@ export function getActiveOrgId(): string {
       if (activeOrgObj) {
         const parsed = JSON.parse(activeOrgObj);
         if (parsed?.organization_id && parsed.organization_id.length === 36) return parsed.organization_id;
+        if (parsed?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342') return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
         if (parsed?.id) return parsed.id;
       }
     } catch {}
@@ -87,12 +94,16 @@ export function getActiveOrgId(): string {
   try {
     const sessionUser = authService.getCurrentSessionUser();
     if (sessionUser?.organization_id && sessionUser.organization_id !== 'platform-root' && sessionUser.organization_id.length === 36) {
+      if (sessionUser.organization_id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342') return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
       return sessionUser.organization_id;
     }
     if (sessionUser?.tenant_id && sessionUser.tenant_id.length === 36) {
+      if (sessionUser.tenant_id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342') return 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
       return sessionUser.tenant_id;
     }
   } catch (_) {}
+
+  return 'c5ab6b03-adde-47cc-a033-064f4c39b21e'; // Default to Electra EV authoritative org ID
 
   return '0c621892-e938-4707-9957-13534ea32c19';
 }

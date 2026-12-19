@@ -47,15 +47,15 @@ export interface ConnectedClientCompany {
 
 export const CONNECTED_CLIENT_COMPANIES: ConnectedClientCompany[] = [
   {
-    id: 'c0bbfb28-1500-4ebb-aba8-453b3681f342',
+    id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
     clientCode: 'CLI-EEV-01',
     legalName: 'Electra EV',
     tradeName: 'Electra EV',
-    siteName: 'Coimbatore Manufacturing Plant',
+    siteName: 'Electra EV Coimbatore Assembly Plant',
     siteCode: 'EEV-CBE-01',
-    contractCode: 'CON-EEV-MANPOWER-2026',
-    masterPoNumber: 'PO-EEV-2026-001',
-    activeWorkforceCount: 217,
+    contractCode: 'CON-EEV-JCS-2026-01',
+    masterPoNumber: 'PO-EEV-JCS-2026-11-001',
+    activeWorkforceCount: 226,
     serviceChargePct: 8.5,
     contractPeriod: '01 Nov 2026 – 31 Oct 2027',
     contactPerson: 'Shalini J (HR Head)',
@@ -64,44 +64,6 @@ export const CONNECTED_CLIENT_COMPANIES: ConnectedClientCompany[] = [
     statutoryEsiCode: '56001195190002002',
     status: 'ACTIVE',
     isPrimary: true,
-  },
-  {
-    id: 'comp-joy-cbe',
-    clientCode: 'CLI-JOY-01',
-    legalName: 'Joy Corporate Solutions Pvt Ltd',
-    tradeName: 'Joy Corporate Solutions',
-    siteName: 'Chennai Manufacturing Plant',
-    siteCode: 'CHE-01',
-    contractCode: 'CON-JOY-CORP-2026-01',
-    masterPoNumber: 'PO-JOY-2026-01',
-    activeWorkforceCount: 36,
-    serviceChargePct: 8.0,
-    contractPeriod: '01 Jul 2026 – 30 Jun 2027',
-    contactPerson: 'Kavitha R (HR Procurement Lead)',
-    contactEmail: 'kavitha@joycorporate.com',
-    statutoryPfCode: 'CB/CBE/1724259000',
-    statutoryEsiCode: '56001195190001001',
-    status: 'ACTIVE',
-    isPrimary: false,
-  },
-  {
-    id: 'arjuna-natural-coimbatore',
-    clientCode: 'CLI-ARJUNA-02',
-    legalName: 'Arjuna Natural Pvt Ltd',
-    tradeName: 'Arjuna Natural Extracts',
-    siteName: 'Factory Premises — Unit 2 Plant',
-    siteCode: 'UNIT-2-CBE',
-    contractCode: 'CON-ARJUNA-MANPOWER-2026',
-    masterPoNumber: 'PO-ARJUNA-2026-07-E2E',
-    activeWorkforceCount: 50,
-    serviceChargePct: 8.0,
-    contractPeriod: '01 Jul 2026 – 30 Jun 2027',
-    contactPerson: 'Suresh Kumar (Factory HR Operations)',
-    contactEmail: 'procurement@arjunanatural.com',
-    statutoryPfCode: 'KR/KCH/0023412000',
-    statutoryEsiCode: '47000214580000606',
-    status: 'ACTIVE',
-    isPrimary: false,
   },
 ];
 
@@ -117,8 +79,8 @@ export const VendorCompanyConnectionSelector: React.FC<VendorCompanyConnectionSe
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Vendor Agency Profile information
-  const vendorName = (user as any)?.vendor_name || 'JOY MANPOWER SERVICE';
-  const vendorCode = (user as any)?.vendor_code || 'VND-JOY-01';
+  const vendorName = (user as any)?.vendor_name || 'Joy Corporate Solutions';
+  const vendorCode = (user as any)?.vendor_code || 'VND-JMS-EEV';
 
   // Active Client Scope state
   const [activeClient, setActiveClient] = useState<ConnectedClientCompany>(() => {

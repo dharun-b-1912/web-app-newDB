@@ -60,7 +60,7 @@ export class CoverSheetBuilder {
     ws.getRow(5).height = 26;
 
     const details = [
-      ['Vendor Name', config.vendor_name || 'Joy Manpower Services Private Limited'],
+      ['Vendor Name', config.vendor_name || 'Joy Corporate Solutions Private Limited'],
       ['Operating Site / Unit', config.site_name || 'Unit II'],
       ['Reporting Cycle', config.period_label || `${config.from_date} to ${config.to_date}`],
       ['Contract / PO Number', config.contract_po || 'JOY-PO-2026-MP08'],

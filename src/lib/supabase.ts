@@ -58,9 +58,9 @@ export const isSupabaseCircuitOpen = (): boolean => {
   return Date.now() < _circuitBreakerUntil;
 };
 
-export const tripSupabaseCircuitBreaker = (durationMs = 90_000): void => {
+export const tripSupabaseCircuitBreaker = (durationMs = 15_000): void => {
   _circuitBreakerUntil = Date.now() + durationMs;
-  console.warn(`[Supabase] Circuit breaker tripped. Suppressing network calls for ${durationMs / 1000}s while project is paused/unreachable.`);
+  console.warn(`[Supabase] Circuit breaker tripped for ${durationMs / 1000}s due to unreachable network.`);
 };
 
 export const resetSupabaseCircuitBreaker = (): void => {
@@ -70,23 +70,75 @@ export const resetSupabaseCircuitBreaker = (): void => {
   }
 };
 
-// Auto-reset circuit breaker when browser transitions back online
+// Auto-reset circuit breaker when browser transitions back online or wakes from Edge sleeping tab
 if (typeof window !== 'undefined') {
   window.addEventListener('online', resetSupabaseCircuitBreaker);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        resetSupabaseCircuitBreaker();
+      }
+    });
+  }
 }
 
 /**
- * Dynamic timeout calibrated for enterprise SaaS & throttled networks (Fast 3G, Slow 3G, Mobile)
+ * Dynamic timeout calibrated for interactive SaaS UI & throttled networks
  */
 const getResilientTimeoutMs = (): number => {
   try {
     const conn = (typeof navigator !== 'undefined' ? (navigator as any).connection : null);
     if (conn) {
-      if (conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g') return 45000;
-      if (conn.effectiveType === '3g') return 35000;
+      if (conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g') return 30000;
+      if (conn.effectiveType === '3g') return 20000;
     }
   } catch {}
-  return 30000; // 30s base timeout for reliable enterprise SaaS operations
+  return 12000; // 12s base timeout prevents multi-minute browser buffering
+};
+
+/**
+ * Non-deadlocking in-memory mutex for Supabase Auth.
+ * Replaces browser navigator.locks which frequently deadlocks in Microsoft Edge
+ * (especially with Sleeping Tabs, Tracking Prevention, or concurrent tabs).
+ */
+const _authLockQueues = new Map<string, Promise<void>>();
+const safeInMemoryAuthLock = async <R>(
+  name: string,
+  acquireTimeout: number,
+  fn: () => Promise<R>
+): Promise<R> => {
+  const prev = _authLockQueues.get(name) || Promise.resolve();
+  const waitMs = acquireTimeout > 0 ? Math.min(acquireTimeout, 3000) : 3000;
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  _authLockQueues.set(name, current);
+
+  try {
+    await Promise.race([
+      prev.catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, waitMs)),
+    ]);
+    return await fn();
+  } finally {
+    release();
+    if (_authLockQueues.get(name) === current) {
+      _authLockQueues.delete(name);
+    }
+  }
+};
+
+let _refreshSessionPromise: Promise<any> | null = null;
+const singleFlightRefreshSession = async (): Promise<any> => {
+  if (_refreshSessionPromise) return _refreshSessionPromise;
+  _refreshSessionPromise = Promise.race([
+    supabase.auth.refreshSession(),
+    new Promise((resolve) => setTimeout(() => resolve({ data: { session: null } }), 4000)),
+  ]).finally(() => {
+    _refreshSessionPromise = null;
+  });
+  return _refreshSessionPromise;
 };
 
 const isTransientNetworkError = (err: any, status?: number): boolean => {
@@ -116,7 +168,19 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
     throw reason;
   }
 
-  const maxRetries = 3;
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request)?.url || '';
+  const isAuthEndpoint = urlStr.includes('/auth/v1/');
+
+  // Fast-fail non-auth queries when circuit breaker is open instead of stalling UI
+  if (!isAuthEndpoint && isSupabaseCircuitOpen()) {
+    return new Response(JSON.stringify({ error: 'Supabase circuit open', details: 'Temporarily offline/retrying' }), {
+      status: 503,
+      statusText: 'Service Unavailable',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const maxRetries = 2;
   let lastError: any = null;
   let lastStatus: number | undefined;
 
@@ -158,16 +222,17 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
         return res;
       }
 
-      // If 401 Unauthorized occurs due to an expired session token, attempt immediate refresh and retry
-      if (res.status === 401 && attempt === 0 && typeof window !== 'undefined') {
+      // If 401 Unauthorized occurs due to an expired session token, attempt single-flight refresh and retry
+      if (res.status === 401 && attempt === 0 && !isAuthEndpoint && typeof window !== 'undefined') {
         try {
-          const { data: refData } = await supabase.auth.refreshSession();
-          if (refData?.session?.access_token) {
-            _cachedActiveSession = refData.session;
+          const refResult: any = await singleFlightRefreshSession();
+          const refSession = refResult?.data?.session;
+          if (refSession?.access_token) {
+            _cachedActiveSession = refSession;
             _sessionVerifiedTimestamp = Date.now();
             if (init) {
               const currentHeaders = new Headers(init.headers || {});
-              currentHeaders.set('Authorization', `Bearer ${refData.session.access_token}`);
+              currentHeaders.set('Authorization', `Bearer ${refSession.access_token}`);
               init.headers = currentHeaders;
             }
             continue;
@@ -178,7 +243,7 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
       // Check if response is a transient server error that can be retried
       if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
         lastStatus = res.status;
-        const backoffMs = Math.min(3500, 400 * Math.pow(2, attempt)) + Math.floor(Math.random() * 250);
+        const backoffMs = Math.min(1800, 300 * Math.pow(2, attempt)) + Math.floor(Math.random() * 200);
         console.warn(`[Supabase Fetch] HTTP ${res.status} on attempt ${attempt + 1}/${maxRetries + 1}. Retrying in ${backoffMs}ms...`);
         await delay(backoffMs);
         continue;
@@ -203,7 +268,7 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           await delay(1000);
         }
-        const backoffMs = Math.min(3500, 450 * Math.pow(2, attempt)) + Math.floor(Math.random() * 300);
+        const backoffMs = Math.min(1800, 300 * Math.pow(2, attempt)) + Math.floor(Math.random() * 200);
         const reason = isInternalTimeout ? 'Request timed out' : (err?.message || 'ERR_NETWORK_CHANGED');
         console.warn(`[Supabase Fetch] Network fluctuation (${reason}) on attempt ${attempt + 1}/${maxRetries + 1}. Retrying in ${backoffMs}ms...`);
         await delay(backoffMs);
@@ -219,6 +284,9 @@ const resilientSupabaseFetch = async (input: RequestInfo | URL, init?: RequestIn
     throw lastError;
   }
 
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    tripSupabaseCircuitBreaker(15_000);
+  }
   console.warn('[Supabase Fetch] Network request exhausted retries:', lastError?.message || lastStatus);
   return new Response(JSON.stringify({ error: 'Supabase network error', details: lastError?.message || lastStatus }), {
     status: 504,
@@ -234,6 +302,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     detectSessionInUrl: true,
     skipAutoInitialize: false,
+    lock: safeInMemoryAuthLock,
   },
   global: {
     fetch: resilientSupabaseFetch,

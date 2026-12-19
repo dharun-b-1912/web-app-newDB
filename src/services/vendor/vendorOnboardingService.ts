@@ -334,10 +334,10 @@ Automated Vendor Account Services`,
     return {
       clientCompanies: [
         {
-          id: 'comp-arjuna-main',
-          name: 'Arjuna Natural Pvt Ltd',
-          gstin: '33AACCA8648K1ZG',
-          address: '15/4B, Sirambarayampalayam Road, Coimbatore - 641659',
+          id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+          name: 'Electra EV',
+          gstin: '33AABCE1234F1Z1',
+          address: 'Electra EV Coimbatore Assembly Plant, Coimbatore - 641062',
         },
         {
           id: 'comp-joy-che',
@@ -354,10 +354,10 @@ Automated Vendor Account Services`,
       ],
       clientSites: [
         {
-          id: 'site-cbe-plant1',
-          companyId: 'comp-arjuna-main',
-          name: 'Factory Premises — Unit 1 Plant',
-          location: 'Sirambarayampalayam, Coimbatore',
+          id: 'site-eev-plant1',
+          companyId: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+          name: 'Factory Premises — Coimbatore Assembly Plant',
+          location: 'Coimbatore, Tamil Nadu',
         },
         {
           id: 'site-che-assembly',
@@ -374,10 +374,10 @@ Automated Vendor Account Services`,
       ],
       activeContracts: [
         {
-          id: 'ctr-arjuna-2026',
-          contractCode: 'CON-ARJUNA-MANPOWER-2026',
-          clientCompanyId: 'comp-arjuna-main',
-          title: 'Contract Manpower Supply Agreement FY 2026-27',
+          id: 'cnt-eev-2026-11',
+          contractCode: 'CON-EEV-JCS-2026-01',
+          clientCompanyId: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+          title: 'Electra EV Factory Manpower Supply Agreement',
         },
         {
           id: 'ctr-che-2026',
@@ -388,11 +388,11 @@ Automated Vendor Account Services`,
       ],
       purchaseOrders: [
         {
-          id: 'po-arjuna-2026-07',
-          poNumber: 'PO-ARJUNA-2026-07-001',
-          contractCode: 'CON-ARJUNA-MANPOWER-2026',
-          clientCompanyId: 'comp-arjuna-main',
-          budget: 500000,
+          id: 'po-eev-2026-11',
+          poNumber: 'PO-EEV-JCS-2026-11-001',
+          contractCode: 'CON-EEV-JCS-2026-01',
+          clientCompanyId: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+          budget: 2500000,
         },
         {
           id: 'po-che-2026-01',

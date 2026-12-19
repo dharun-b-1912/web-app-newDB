@@ -231,19 +231,29 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenSearch, onOpenAiAssistant,
 
       {/* Right Area: Search (mobile), Environment badge, AI Assistant, Diagnostics, Notifications, User Menu */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {/* Unified Adaptive Environment Badge */}
-        <div
-          title={envInfo.serverTooltip}
-          className={`hidden md:flex items-center gap-1 px-2 h-7.5 rounded-lg border text-[10.5px] font-bold shrink-0 transition-all shadow-2xs cursor-default ${envInfo.envBadgeClass}`}
-        >
-          <span className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${envInfo.dotColorClass}`} />
-          <span className="font-extrabold uppercase tracking-wide">
-            {envInfo.isLocalDev ? 'DEV' : envInfo.envBadgeLabel}
-          </span>
-          <span className="hidden xl:inline text-[9.5px] font-semibold opacity-85 border-l border-current/25 pl-1 font-mono">
-            {envInfo.isLocalDev ? (envInfo.port ? `:${envInfo.port}` : ':3000') : 'ap-south-1'}
-          </span>
-        </div>
+        {/* Adaptive System Status Pill for Tenants / Environment Badge for Platform */}
+        {accountContext.type === 'PLATFORM' ? (
+          <div
+            title={envInfo.serverTooltip}
+            className={`hidden md:flex items-center gap-1 px-2 h-7.5 rounded-lg border text-[10.5px] font-bold shrink-0 transition-all shadow-2xs cursor-default ${envInfo.envBadgeClass}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${envInfo.dotColorClass}`} />
+            <span className="font-extrabold uppercase tracking-wide">
+              {envInfo.isLocalDev ? 'DEV' : envInfo.envBadgeLabel}
+            </span>
+            <span className="hidden xl:inline text-[9.5px] font-semibold opacity-85 border-l border-current/25 pl-1 font-mono">
+              {envInfo.isLocalDev ? (envInfo.port ? `:${envInfo.port}` : ':3000') : 'ap-south-1'}
+            </span>
+          </div>
+        ) : (
+          <div
+            title="System Operational & Secure"
+            className="hidden md:flex items-center gap-1.5 px-2.5 h-7.5 rounded-lg border border-emerald-200/80 bg-emerald-50/70 text-[11px] font-bold text-emerald-800 shrink-0 shadow-2xs cursor-default"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="tracking-wide">System Online</span>
+          </div>
+        )}
         {/* Search trigger for mobile viewport */}
         <button
           onClick={onOpenSearch}

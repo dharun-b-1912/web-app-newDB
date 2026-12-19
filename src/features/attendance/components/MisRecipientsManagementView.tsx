@@ -45,12 +45,14 @@ interface MisRecipientsManagementViewProps {
 
 export const MisRecipientsManagementView: React.FC<MisRecipientsManagementViewProps> = ({
   organizationId,
-  companyName = 'Joy Corporate Solutions',
+  companyName: propCompanyName,
   onRecipientsUpdated,
 }) => {
   const { showToast } = useToast();
   const activeComp = typeof api !== 'undefined' && api.getActiveCompany ? api.getActiveCompany() : null;
-  const effectiveOrgId = organizationId || activeComp?.organization_id || activeComp?.id || '0c621892-e938-4707-9957-13534ea32c19';
+  const currentOrg = typeof api !== 'undefined' && (api as any).getOrganizationSync ? (api as any).getOrganizationSync() : null;
+  const companyName = propCompanyName || activeComp?.trade_name || activeComp?.legal_name || currentOrg?.name || 'Company Attendance';
+  const effectiveOrgId = organizationId || activeComp?.organization_id || currentOrg?.id || activeComp?.id || '';
 
   const [recipients, setRecipients] = useState<MisReportRecipientRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<DeliveryAuditLogRow[]>([]);

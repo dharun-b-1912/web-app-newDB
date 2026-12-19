@@ -22,6 +22,8 @@ import { getActiveOrgId } from '../attendance/biometricCommandService';
 import { attendanceCalculationService } from '../attendance/attendanceCalculationService';
 import { attendanceApi } from '../attendanceApi';
 import { PayrollPeriod } from './payrollPeriodService';
+import { isJawinEmployeeOtEligible } from '../attendance/jawinStaffRules';
+import { incentiveService } from './incentiveService';
 
 function maskString(str: string | undefined | null, visibleStart = 2, visibleEnd = 4, placeholder = '•'): string {
   if (!str) return '—';
@@ -248,16 +250,7 @@ export class PayslipGeneratorService {
     let workedDays = 0;
     let otHours = 0;
 
-    if (hasLiveAttendance && attCalc) {
-      calendarDays = attCalc.metrics.totalCalendarDays || daysInPeriodMonth;
-      lopDays = attCalc.metrics.lopDays ?? 0;
-      weeklyOffDays = attCalc.metrics.weeklyOffDays ?? 0;
-      paidHolidays = attCalc.metrics.holidayDays ?? 0;
-      leaveDays = (attCalc.metrics.paidLeaveDays ?? 0) + (attCalc.metrics.unpaidLeaveDays ?? 0);
-      payableDays = attCalc.metrics.payableDays ?? Math.max(0, calendarDays - lopDays);
-      workedDays = attCalc.metrics.presentDays ?? 0;
-      otHours = Math.round(((attCalc.metrics.approvedOvertimeMinutes || 0) / 60) * 10) / 10;
-    } else if (runRecord && (typeof runRecord.payable_days === 'number' || typeof runRecord.lop_days === 'number')) {
+    if (runRecord && (typeof runRecord.payable_days === 'number' || typeof runRecord.lop_days === 'number')) {
       calendarDays = (runRecord as any)?.calendar_days || (runRecord as any)?.total_calendar_days || daysInPeriodMonth;
       lopDays = runRecord.lop_days ?? (runRecord as any)?.loss_of_pay_days ?? 0;
       weeklyOffDays = (runRecord as any)?.weekly_off_days;
@@ -266,6 +259,15 @@ export class PayslipGeneratorService {
       payableDays = runRecord.payable_days ?? Math.max(0, calendarDays - lopDays);
       workedDays = runRecord.present_days ?? (runRecord as any)?.worked_days ?? Math.max(0, payableDays - (weeklyOffDays || 4) - paidHolidays);
       otHours = runRecord.overtime_hours ?? (runRecord as any)?.ot_hours ?? 0;
+    } else if (hasLiveAttendance && attCalc) {
+      calendarDays = attCalc.metrics.totalCalendarDays || daysInPeriodMonth;
+      lopDays = attCalc.metrics.lopDays ?? 0;
+      weeklyOffDays = attCalc.metrics.weeklyOffDays ?? 0;
+      paidHolidays = attCalc.metrics.holidayDays ?? 0;
+      leaveDays = (attCalc.metrics.paidLeaveDays ?? 0) + (attCalc.metrics.unpaidLeaveDays ?? 0);
+      payableDays = attCalc.metrics.payableDays ?? Math.max(0, calendarDays - lopDays);
+      workedDays = attCalc.metrics.presentDays ?? 0;
+      otHours = Math.round(((attCalc.metrics.approvedOvertimeMinutes || 0) / 60) * 10) / 10;
     } else {
       calendarDays = daysInPeriodMonth;
       lopDays = 0;
@@ -282,11 +284,77 @@ export class PayslipGeneratorService {
     }
 
     // Daily & hourly rates
+    const isJawinTenant = tenantId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+    const isJoyCorpTenant = tenantId === '0c621892-e938-4707-9957-13534ea32c19';
+
+    // When no runRecord exists yet for Joy Corp, honor authoritative attendance_daily payable_status (ON_LEAVE/HOLIDAY/PRESENT = 1.0, HALF_DAY = 0.5, ABSENT = 0.0)
+    if (isJoyCorpTenant && !(runRecord && typeof runRecord.payable_days === 'number') && hasLiveAttendance) {
+      let jcLop = 0;
+      let jcPresent = 0;
+      let jcLeave = 0;
+      let jcHol = 0;
+      let jcWo = 0;
+      for (let day = 1; day <= daysInPeriodMonth; day++) {
+        const dtStr = `${periodYear}-${periodMonthStrPad}-${String(day).padStart(2, '0')}`;
+        const row = rawDailyList.find((d: any) => (d.date === dtStr || d.attendance_date === dtStr));
+        const isSun = new Date(periodYear, periodMonthNum - 1, day).getDay() === 0;
+        if (row) {
+          const pay = row.payable_status !== null && row.payable_status !== undefined ? Number(row.payable_status) : null;
+          const st = String(row.status || '').toUpperCase();
+          if (pay !== null) {
+            if (pay <= 0) jcLop += 1;
+            else if (pay === 0.5) { jcPresent += 0.5; jcLop += 0.5; }
+            else if (st.includes('LEAVE')) jcLeave += 1;
+            else if (st === 'HOLIDAY') jcHol += 1;
+            else if (st.includes('WEEKLY') || st === 'WO') jcWo += 1;
+            else jcPresent += 1;
+          } else if (st === 'ABSENT' || st === 'A' || st === 'LOP') {
+            jcLop += 1;
+          } else if (st === 'HALF_DAY' || st === 'HD') {
+            jcPresent += 0.5;
+            jcLop += 0.5;
+          } else if (st.includes('LEAVE')) {
+            jcLeave += 1;
+          } else if (st === 'HOLIDAY') {
+            jcHol += 1;
+          } else if (st.includes('WEEKLY') || st === 'WO') {
+            jcWo += 1;
+          } else {
+            jcPresent += 1;
+          }
+        } else if (isSun) {
+          jcWo += 1;
+        } else {
+          jcLop += 1;
+        }
+      }
+      calendarDays = 26;
+      lopDays = jcLop;
+      payableDays = Math.max(0, 26 - jcLop);
+      workedDays = jcPresent;
+      leaveDays = jcLeave;
+      paidHolidays = jcHol;
+      weeklyOffDays = jcWo;
+      otHours = 0;
+    }
+    const empCodeUpper = String(emp?.employee_code || cleanCode || '').toUpperCase();
+    const empNameUpper = String((emp as any)?.display_name || (emp as any)?.first_name || '').toUpperCase();
+    const isOtExempt =
+      isJoyCorpTenant ||
+      (emp as any)?.overtime_eligible === false ||
+      (sal as any)?.overtime_eligible === false ||
+      (isJawinTenant && (!isJawinEmployeeOtEligible(empCodeUpper) || empNameUpper.includes('SANJEEV')));
+
+    if (isOtExempt) {
+      otHours = 0;
+    }
+
     const isJcs154 = cleanCode === '154' || rawQuery.includes('154');
     const monthlyGross = sal?.gross_monthly || (sal?.basic_monthly ? Math.round(sal.basic_monthly * 2) : (isJcs154 ? 15000 : 20000));
-    const dailyRate = Math.round(monthlyGross / (calendarDays || 30));
-    const hourlyRate = (monthlyGross / (calendarDays || 30)) / 8;
-    const hourlyOtRate = hourlyRate * 1.5;
+    const divisorDays = (isJawinTenant || isJoyCorpTenant) ? 26 : (calendarDays || 30);
+    const dailyRate = Math.round(monthlyGross / divisorDays);
+    const hourlyRate = (monthlyGross / divisorDays) / 8;
+    const hourlyOtRate = isJawinTenant ? hourlyRate * 1.0 : hourlyRate * 1.5;
 
     // 5. Earnings Components List (From Finalized Payroll Result / Authoritative Salary Assignment)
     const earnings: PayslipComponent[] = [];
@@ -295,33 +363,55 @@ export class PayslipGeneratorService {
     let hraAmount = 0;
     let otAmount = 0;
     let specialAllowance = 0;
+    let otherAllowanceAmount = 0;
+    let daAmount = (runRecord as any)?.da_earned || (runRecord as any)?.da || 0;
     let conveyanceAmount = 0;
     let medicalAmount = 0;
 
-    const baseBasic = sal?.basic_monthly || (isJcs154 ? 7500 : Math.round(monthlyGross * 0.5));
-    const baseHra = sal?.hra_monthly || (isJcs154 ? 4500 : Math.round(baseBasic * 0.4));
+    const baseBasic = isJawinTenant ? 3781 : (sal?.basic_monthly || (isJcs154 ? 7500 : Math.round(monthlyGross * 0.5)));
+    const baseDa = isJawinTenant ? 7750 : 0;
+    const baseHra = isJawinTenant ? 0 : (sal?.hra_monthly || (isJcs154 ? 4500 : Math.round(baseBasic * 0.4)));
     const baseConveyance = (sal as any)?.conveyance_monthly || 0;
     const baseMedical = (sal as any)?.medical_monthly || 0;
     const baseOther = (sal as any)?.other_allowance_monthly || 0;
-    const baseSpecial = ((sal as any)?.special_allowance_monthly ?? sal?.special_allowance) ?? (isJcs154 ? 3000 : Math.max(0, monthlyGross - baseBasic - baseHra - baseConveyance - baseMedical - baseOther));
+    const baseSpecial = ((sal as any)?.special_allowance_monthly ?? sal?.special_allowance) ?? (isJcs154 ? 3000 : Math.max(0, monthlyGross - baseBasic - baseDa - baseHra - baseConveyance - baseMedical - baseOther));
 
-    if (runRecord && !hasLiveAttendance) {
-      basicAmount = runRecord.basic_earned ?? runRecord.basic ?? baseBasic;
-      hraAmount = runRecord.hra_earned ?? runRecord.hra ?? baseHra;
+    const hasAuthoritativeRun = Boolean(runRecord && ((runRecord as any)?.gross_earnings > 0 || (runRecord as any)?.total_earnings > 0 || (runRecord as any)?.earnings_breakdown));
+    let sundayPayAmount = 0;
+    if (runRecord && (hasAuthoritativeRun || !hasLiveAttendance)) {
+      const eb: Record<string, any> = (runRecord as any)?.earnings_breakdown || {};
+      basicAmount = runRecord.basic_earned ?? runRecord.basic ?? (Number(eb['Basic Salary'] ?? eb['Basic Wages'] ?? 0) || baseBasic);
+      daAmount = (runRecord as any)?.da_earned ?? (runRecord as any)?.da ?? (Number(eb['Dearness Allowance (DA)'] ?? 0) || baseDa);
+      hraAmount = isJawinTenant ? 0 : (runRecord.hra_earned ?? runRecord.hra ?? baseHra);
       conveyanceAmount = (runRecord as any)?.conveyance || baseConveyance;
       medicalAmount = (runRecord as any)?.medical || baseMedical;
-      specialAllowance = (runRecord as any)?.special_allowance_earned ?? (runRecord as any)?.special_allowance ?? baseSpecial;
-      otAmount = runRecord.overtime_earned ?? (runRecord as any)?.overtime_pay ?? Math.round(otHours * hourlyOtRate);
+      otAmount = isOtExempt ? 0 : (runRecord.overtime_earned ?? (runRecord as any)?.overtime_pay ?? (Number(eb['Overtime Pay'] ?? 0) || Math.round(otHours * hourlyOtRate)));
+      sundayPayAmount = (runRecord as any)?.sunday_pay ?? Number(eb['Sunday / Double Shift Pay'] ?? 0);
+      if (isJawinTenant) {
+        otherAllowanceAmount = eb['Other Allowance'] !== undefined
+          ? Number(eb['Other Allowance'])
+          : Math.max(0, (runRecord.gross_earnings || monthlyGross) - basicAmount - daAmount - otAmount - sundayPayAmount);
+      } else {
+        otherAllowanceAmount = Number(eb['Other Allowance'] || 0);
+        specialAllowance = (runRecord as any)?.special_allowance_earned ?? (runRecord as any)?.special_allowance ?? eb['Special Allowance'] ?? baseSpecial;
+      }
     } else {
-      const prorationRatio = calendarDays > 0 ? (payableDays / calendarDays) : 1;
+      const prorationRatio = isJoyCorpTenant
+        ? Math.max(0, (26 - lopDays) / 26)
+        : (calendarDays > 0 ? (payableDays / calendarDays) : 1);
       const earnedBaseGross = Math.round(monthlyGross * prorationRatio);
 
       basicAmount = Math.round(baseBasic * prorationRatio);
-      hraAmount = Math.round(baseHra * prorationRatio);
+      daAmount = Math.round(baseDa * prorationRatio);
+      hraAmount = isJawinTenant ? 0 : Math.round(baseHra * prorationRatio);
       conveyanceAmount = Math.round(baseConveyance * prorationRatio);
       medicalAmount = Math.round(baseMedical * prorationRatio);
-      specialAllowance = Math.max(0, earnedBaseGross - basicAmount - hraAmount - conveyanceAmount - medicalAmount);
-      otAmount = Math.round(otHours * hourlyOtRate);
+      if (isJawinTenant) {
+        otherAllowanceAmount = Math.max(0, earnedBaseGross - basicAmount - daAmount);
+      } else {
+        specialAllowance = Math.max(0, earnedBaseGross - basicAmount - hraAmount - conveyanceAmount - medicalAmount);
+      }
+      otAmount = isOtExempt ? 0 : Math.round(otHours * hourlyOtRate);
     }
 
     if (basicAmount > 0) {
@@ -334,6 +424,15 @@ export class PayslipGeneratorService {
         arrearAmount: 0,
         ytdAmount: basicAmount * 3,
         category: 'BASIC',
+      });
+    }
+
+    if (daAmount > 0) {
+      earnings.push({
+        code: 'DA',
+        label: 'Dearness Allowance (DA)',
+        amount: daAmount,
+        category: 'DA',
       });
     }
 
@@ -368,6 +467,15 @@ export class PayslipGeneratorService {
       });
     }
 
+    if (otherAllowanceAmount > 0) {
+      earnings.push({
+        code: 'OTHER_ALLOW',
+        label: 'Other Allowance',
+        amount: otherAllowanceAmount,
+        category: 'ALLOWANCE',
+      });
+    }
+
     if (specialAllowance > 0) {
       earnings.push({
         code: 'SPECIAL_ALLOWANCE',
@@ -377,14 +485,12 @@ export class PayslipGeneratorService {
       });
     }
 
-    // Additional standard & factory allowances
-    const daAmount = (runRecord as any)?.da_earned || (runRecord as any)?.da || 0;
-    if (daAmount > 0) {
+    if (sundayPayAmount > 0) {
       earnings.push({
-        code: 'DA',
-        label: 'Dearness Allowance (DA)',
-        amount: daAmount,
-        category: 'DA',
+        code: 'SUN_DBL',
+        label: 'Sunday / Double Shift Pay',
+        amount: sundayPayAmount,
+        category: 'ALLOWANCE',
       });
     }
 
@@ -418,25 +524,49 @@ export class PayslipGeneratorService {
       });
     }
 
+    const planIncentive = incentiveService.getEmployeeIncentiveForPayroll(tenantId, empCode, monthlyGross);
     const productionIncentive = (runRecord as any)?.production_incentive || (runRecord as any)?.incentive_earned || 0;
-    if (productionIncentive > 0) {
+    const activeIncentiveAmount = productionIncentive > 0 ? productionIncentive : planIncentive.incentiveAmount;
+    const incentiveExcludedFromStat = productionIncentive > 0 ? true : planIncentive.excludeFromPfEsi !== false;
+
+    if (activeIncentiveAmount > 0) {
       earnings.push({
-        code: 'PRODUCTION_INCENTIVE',
-        label: 'Production Incentive',
-        amount: productionIncentive,
+        code: productionIncentive > 0 ? 'PRODUCTION_INCENTIVE' : 'INCENTIVE',
+        label:
+          productionIncentive > 0
+            ? 'Production Incentive'
+            : `${planIncentive.plan?.customLabel || 'Incentive'}${incentiveExcludedFromStat ? ' (Excl. PF/ESI)' : ''}`,
+        amount: activeIncentiveAmount,
         category: 'INCENTIVE',
       });
     }
 
-    if (otAmount > 0 || otHours > 0) {
+    const sundayDaysWorked = Math.max(0, Number((runRecord as any)?.sunday_days_worked ?? 0));
+    const sundayExtraPay =
+      typeof (runRecord as any)?.sunday_extra_pay === 'number'
+        ? Math.max(0, Math.round((runRecord as any).sunday_extra_pay))
+        : sundayDaysWorked > 0
+          ? Math.round((monthlyGross / 26) * sundayDaysWorked)
+          : 0;
+    const sundayHours = sundayDaysWorked * 8;
+    const combinedOtAndSunHours = otHours + sundayHours;
+    const combinedOtAndSunAmount = otAmount + sundayExtraPay;
+
+    if (combinedOtAndSunAmount > 0 || combinedOtAndSunHours > 0) {
+      const otLabel = isJawinTenant
+        ? (sundayDaysWorked > 0 ? 'Overtime / Sunday Duty (1x Base)' : 'Overtime Wages (1x Base)')
+        : 'Overtime Wages (OT)';
+      const otUnits = sundayDaysWorked > 0
+        ? `${combinedOtAndSunHours} Hrs (${sundayDaysWorked} Sun)`
+        : `${combinedOtAndSunHours} Hrs`;
       earnings.push({
         code: 'OT_WAGES',
-        label: 'Overtime Wages (OT)',
+        label: otLabel,
         rate: PayrollRoundingService.round(hourlyOtRate, 'ROUND_HALF_UP', 2).roundedValue,
-        units: `${otHours} Hrs`,
-        amount: otAmount,
+        units: otUnits,
+        amount: combinedOtAndSunAmount,
         arrearAmount: 0,
-        ytdAmount: otAmount * 3,
+        ytdAmount: combinedOtAndSunAmount * 3,
         category: 'OT',
       });
     }
@@ -452,7 +582,7 @@ export class PayslipGeneratorService {
     }
 
     // Invariant reconciliation: Ensure sum of earnings strictly matches runRecord.total_earnings if using finalized runRecord
-    const targetGross = (runRecord && !hasLiveAttendance)
+    const targetGross = (runRecord && (hasAuthoritativeRun || !hasLiveAttendance))
       ? (runRecord?.total_earnings ?? (runRecord as any)?.gross_earnings ?? (sal?.gross_monthly || 0))
       : 0;
     if (targetGross > 0) {
@@ -476,7 +606,34 @@ export class PayslipGeneratorService {
     // 6. Deductions Components List (Strictly Employee Share)
     const deductions: PayslipComponent[] = [];
     const canteen = (runRecord as any)?.canteen_deduction || (runRecord as any)?.voluntary_deductions || 0;
-    const advance = (runRecord as any)?.salary_advance_deduction || (runRecord as any)?.advance_recovery || (runRecord as any)?.loan_emi || 0;
+
+    // Resolve Loan EMI & Salary Advance Recovery independently (from runRecord or live active records)
+    const liveLoans = payrollApi.getLoans(tenantId).filter(l =>
+      (l.employee_id === employeeResolvedId || (l as any).employee_code === empCode) &&
+      ['ACTIVE', 'Active'].includes(String(l.status || '')) &&
+      (Number(l.balance_amount) || 0) > 0
+    );
+    const liveLoanEmi = liveLoans.reduce((sum, l) => sum + Math.min(Number(l.monthly_emi) || 0, Number(l.balance_amount) || 0), 0);
+
+    const liveAdvances = payrollApi.getSalaryAdvances(tenantId).filter(a =>
+      (a.employee_id === employeeResolvedId || (a as any).employee_code === empCode) &&
+      ['ACTIVE', 'Active', 'APPROVED', 'DISBURSED', 'RECOVERING'].includes(String(a.status || '')) &&
+      (Number(a.balance_amount) || Number(a.advance_amount) || 0) > 0
+    );
+    const liveAdvanceRecovery = liveAdvances.reduce((sum, a) => {
+      const bal = Number(a.balance_amount ?? a.advance_amount ?? 0);
+      const installments = Math.max(1, Number((a as any).recovery_installments_count) || 1);
+      const monthly = Number((a as any).monthly_recovery_amount) || Math.ceil((Number(a.advance_amount) || bal) / installments);
+      return sum + Math.min(monthly, bal);
+    }, 0);
+
+    const loanEmi = typeof (runRecord as any)?.loan_emi === 'number' ? (runRecord as any).loan_emi : liveLoanEmi;
+    const advance =
+      typeof (runRecord as any)?.advance_recovery === 'number'
+        ? (runRecord as any).advance_recovery
+        : typeof (runRecord as any)?.salary_advance_deduction === 'number'
+          ? (runRecord as any).salary_advance_deduction
+          : liveAdvanceRecovery;
 
     let pf = 0;
     let esi = 0;
@@ -487,10 +644,15 @@ export class PayslipGeneratorService {
     let esiEmployer = 0;
 
     const statutoryConfig = payrollApi.getStatutoryConfig(tenantId);
+    const excludedIncentiveForStat = incentiveExcludedFromStat ? activeIncentiveAmount : 0;
     const grossEarningsPre = earnings.reduce((sum, e) => sum + (e.amount || 0), 0);
-    const effectiveGross = grossEarningsPre || sal?.gross_monthly || (basicAmount + hraAmount + specialAllowance);
+    const grossSalaryExclOt = Math.max(0, (grossEarningsPre - (otAmount || 0) - (sundayExtraPay || 0) - excludedIncentiveForStat) || sal?.gross_monthly || (basicAmount + hraAmount + specialAllowance));
+    const effectiveGross = grossSalaryExclOt;
+    const daItem = earnings.find(e => e.code === 'DA' || e.label?.toLowerCase().includes('dearness'));
+    const daAmountForStat = daItem?.amount || 0;
+    const pfEsiWageBase = StatutoryRuleEngine.resolvePfEsiWageBase(grossSalaryExclOt, basicAmount, daAmountForStat, statutoryConfig);
 
-    // 1. Employees' Provident Fund (EPF 12%)
+    // 1. Employees' Provident Fund (EPF 12% — excludes OT)
     const isPfExplicitlyOptedOut =
       (emp as any)?.statutory?.is_pf_eligible === false ||
       (emp as any)?.is_pf_eligible === false ||
@@ -498,12 +660,24 @@ export class PayslipGeneratorService {
       (runRecord as any)?.pf_applicable === false ||
       (runRecord as any)?.pf_eligible === false;
     const isPfConfigEnabled = statutoryConfig.pf_enabled !== false;
-    if (!isPfExplicitlyOptedOut && isPfConfigEnabled) {
+    const runPfVal = runRecord
+      ? (runRecord.pf_employee_deduction ?? (runRecord as any)?.epf_employee ?? (runRecord as any)?.deductions_breakdown?.['Provident Fund (EPF)'])
+      : undefined;
+    const hasPositiveRunPf = typeof runPfVal === 'number' && runPfVal > 0;
+    if (hasPositiveRunPf) {
+      pf = runPfVal!;
+      pfEmployer = (runRecord as any)?.pf_employer_contribution ?? (runRecord as any)?.epf_employer ?? pf;
+    } else if (!isPfExplicitlyOptedOut && isPfConfigEnabled) {
       if (runRecord && (typeof runRecord.pf_employee_deduction === 'number' || typeof (runRecord as any)?.epf_employee === 'number')) {
         pf = runRecord.pf_employee_deduction ?? (runRecord as any)?.epf_employee ?? 0;
         pfEmployer = (runRecord as any)?.pf_employer_contribution ?? (runRecord as any)?.epf_employer ?? pf;
-      } else if (basicAmount > 0) {
-        const pfEval = StatutoryRuleEngine.evaluatePF(basicAmount, true, true, statutoryConfig);
+      } else if (pfEsiWageBase > 0) {
+        const pfEval = StatutoryRuleEngine.evaluatePF(
+          pfEsiWageBase,
+          statutoryConfig.pf_apply_wage_ceiling !== false,
+          true,
+          statutoryConfig
+        );
         pf = pfEval.employee_contribution;
         pfEmployer = pfEval.employer_pf_amount;
       }
@@ -512,7 +686,7 @@ export class PayslipGeneratorService {
       pfEmployer = 0;
     }
 
-    // 2. Employees' State Insurance (ESIC 0.75% EE / 3.25% ER)
+    // 2. Employees' State Insurance (ESIC 0.75% EE / 3.25% ER — respects esi_exclude_ot & esi_apply_wage_ceiling)
     const isEsiExplicitlyOptedOut =
       (emp as any)?.statutory?.is_esi_eligible === false ||
       (emp as any)?.is_esi_eligible === false ||
@@ -522,15 +696,36 @@ export class PayslipGeneratorService {
       (runRecord as any)?.esi_eligible === false;
     const isEsiConfigEnabled = statutoryConfig.esi_enabled !== false;
     const esiLimit = statutoryConfig.esi_wage_ceiling || 21000;
+    const esiCoverageCheckPassed = statutoryConfig.esi_apply_wage_ceiling === false || grossSalaryExclOt <= esiLimit;
 
-    if (!isEsiExplicitlyOptedOut && isEsiConfigEnabled && effectiveGross <= esiLimit) {
-      if (runRecord && (typeof runRecord.esi_employee_deduction === 'number' || typeof (runRecord as any)?.esic_employee === 'number')) {
-        esi = runRecord.esi_employee_deduction ?? (runRecord as any)?.esic_employee ?? 0;
+    const hasRunEsi = Boolean(
+      runRecord &&
+      (typeof runRecord.esi_employee_deduction === 'number' ||
+        typeof (runRecord as any)?.esic_employee === 'number' ||
+        (runRecord as any)?.deductions_breakdown?.['ESI (Employee 0.75%)'] !== undefined)
+    );
+
+    const runEsiVal = runRecord
+      ? (runRecord.esi_employee_deduction ?? (runRecord as any)?.esic_employee ?? (runRecord as any)?.deductions_breakdown?.['ESI (Employee 0.75%)'])
+      : undefined;
+    const hasPositiveRunEsi = typeof runEsiVal === 'number' && runEsiVal > 0;
+
+    if (hasPositiveRunEsi) {
+      esi = runEsiVal!;
+      esiEmployer = (runRecord as any)?.esi_employer_contribution ?? (runRecord as any)?.esic_employer ?? Math.round(esi * (3.25 / 0.75));
+    } else if (!isEsiExplicitlyOptedOut && isEsiConfigEnabled && (hasRunEsi || esiCoverageCheckPassed)) {
+      if (hasRunEsi) {
+        esi = runRecord!.esi_employee_deduction ?? (runRecord as any)?.esic_employee ?? Number((runRecord as any)?.deductions_breakdown?.['ESI (Employee 0.75%)'] || 0);
         esiEmployer = (runRecord as any)?.esi_employer_contribution ?? (runRecord as any)?.esic_employer ?? Math.round(esi * (3.25 / 0.75));
       } else {
-        const esiEval = StatutoryRuleEngine.evaluateESI(effectiveGross, otAmount, 'NEW_COVERAGE', statutoryConfig);
-        esi = esiEval.employee_contribution;
-        esiEmployer = esiEval.employer_contribution;
+        const esiEval = StatutoryRuleEngine.evaluateESI(
+          pfEsiWageBase,
+          statutoryConfig.esi_exclude_ot ? 0 : otAmount,
+          'NEW_COVERAGE',
+          statutoryConfig
+        );
+        esi = Math.ceil(esiEval.employee_contribution);
+        esiEmployer = Math.ceil(esiEval.employer_contribution);
       }
     } else {
       esi = 0;
@@ -563,6 +758,7 @@ export class PayslipGeneratorService {
 
     // 4. Tax Deducted at Source (TDS)
     const isTdsExplicitlyOptedOut =
+      isJoyCorpTenant ||
       (emp as any)?.statutory?.is_tds_eligible === false ||
       (emp as any)?.statutory?.tds_applicable === false ||
       (emp as any)?.is_tds_eligible === false ||
@@ -656,10 +852,18 @@ export class PayslipGeneratorService {
         category: 'RECOVERY',
       });
     }
+    if (loanEmi > 0) {
+      deductions.push({
+        code: 'LOAN_EMI',
+        label: 'Loan EMI Recovery',
+        amount: loanEmi,
+        category: 'RECOVERY',
+      });
+    }
     if (advance > 0) {
       deductions.push({
         code: 'ADVANCE',
-        label: 'Salary Advance / Loan Recovery',
+        label: 'Salary Advance Recovery',
         amount: advance,
         category: 'RECOVERY',
       });
@@ -673,7 +877,14 @@ export class PayslipGeneratorService {
       });
     }
 
-    if (runRecord?.lop_deduction && runRecord.lop_deduction > 0) {
+    // Only include LOP as a separate deduction if earnings were NOT already prorated/reduced by LOP
+    const earningsAlreadyProratedForLop = hasLiveAttendance || (
+      runRecord &&
+      typeof runRecord.total_earnings === 'number' &&
+      runRecord.lop_deduction > 0 &&
+      earnings.reduce((s, e) => s + (e.amount || 0), 0) <= ((monthlyGross + otAmount) - Math.round(runRecord.lop_deduction * 0.5))
+    );
+    if (runRecord?.lop_deduction && runRecord.lop_deduction > 0 && !earningsAlreadyProratedForLop) {
       deductions.push({
         code: 'LOP',
         label: 'Loss of Pay (LOP)',
@@ -753,26 +964,31 @@ export class PayslipGeneratorService {
     
     const company = {
       id: tenantId,
-      legalName: activeCompany?.legal_name || activeOrg?.name || templateConfig.company_name || 'Joy Manpower Services Private Limited',
-      displayName: activeCompany?.trade_name || activeOrg?.name || templateConfig.client_name_default || 'Joy Corporate Solutions',
-      logoUrl: activeCompany?.logo_url || templateConfig.company_logo_url || '/logo.png',
+      legalName: activeCompany?.legal_name || activeOrg?.legal_name || activeOrg?.name || templateConfig.company_name || 'Organization',
+      displayName: activeCompany?.trade_name || activeOrg?.display_name || activeOrg?.name || templateConfig.client_name_default || 'Headquarters',
+      logoUrl: activeCompany?.logo_url || activeOrg?.logo_url || templateConfig.company_logo_url || '/logo.png',
+      logoPosition: templateConfig.logo_position || 'right',
+      logoSize: templateConfig.logo_size || 'md',
+      templateStyle: templateConfig.template_style || 'ModernMinimal',
+      showYtdColumn: templateConfig.show_ytd_column ?? false,
       address:
         activeCompany?.address ||
+        activeOrg?.registered_address ||
         templateConfig.company_address ||
-        '8/40, No 16, 1st Floor, Krishna Complex, Avinashi Main Road, Thennampalayam, Coimbatore - 641047',
-      branch: (runRecord as any)?.branch || 'Coimbatore Industrial Cluster',
-      city: activeCompany?.city || 'Coimbatore',
-      state: activeCompany?.state || 'Tamil Nadu',
-      country: activeCompany?.country || 'India',
-      phone: activeCompany?.phone || templateConfig.site_hr_phone || '+91 7845966580',
-      email: activeCompany?.email || templateConfig.email || 'hr@joycorporatesolutions.com',
-      website: activeCompany?.website || templateConfig.website || 'www.joyindia.in',
-      gstin: activeCompany?.tax_id || activeCompany?.gstin || (templateConfig as any)?.gstin || '33AADCB2230M1ZT',
-      pan: activeCompany?.pan || (templateConfig as any)?.pan || 'AADCB2230M',
-      pfEstablishmentCode: (templateConfig as any)?.pf_code || 'TN/CBE/0048192/000',
-      esiEmployerCode: (templateConfig as any)?.esi_code || '51000849200001001',
-      payrollContact: templateConfig.esi_epf_enquiry_phone || '+91 7845966580',
-      supportContact: templateConfig.site_hr_phone || '+91 7845966580',
+        '',
+      branch: (runRecord as any)?.branch || activeCompany?.city || 'Headquarters',
+      city: activeCompany?.city || '',
+      state: activeCompany?.state || '',
+      country: activeCompany?.country || activeOrg?.country || 'India',
+      phone: activeCompany?.phone || activeOrg?.primary_admin_phone || templateConfig.site_hr_phone || '',
+      email: activeCompany?.email || activeOrg?.primary_admin_email || templateConfig.email || '',
+      website: activeCompany?.website || activeOrg?.website_url || activeOrg?.domain || templateConfig.website || '',
+      gstin: activeCompany?.tax_id || activeCompany?.gstin || activeOrg?.gstin || (templateConfig as any)?.gstin || '',
+      pan: activeCompany?.pan || activeOrg?.pan || (templateConfig as any)?.pan || '',
+      pfEstablishmentCode: activeCompany?.pf_code || (templateConfig as any)?.pf_code || '',
+      esiEmployerCode: activeCompany?.esi_code || (templateConfig as any)?.esi_code || '',
+      payrollContact: templateConfig.esi_epf_enquiry_phone || activeOrg?.primary_admin_phone || '',
+      supportContact: templateConfig.site_hr_phone || activeOrg?.primary_admin_phone || '',
       tagline: 'Payroll & Workforce Management System',
       footerText:
         templateConfig.footer_disclaimer ||

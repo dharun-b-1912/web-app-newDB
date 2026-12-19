@@ -48,6 +48,7 @@ const dbClient = (supabaseAdmin || supabase);
 import { avatarService } from '../../services/avatar/avatarService';
 import { resendEmailService } from '../../services/email/resendEmailService';
 import { enterpriseIdentityService } from '../../services/auth/enterpriseIdentityService';
+import { useTenant } from '../../hooks/useTenant';
 
 export interface EmployeeProfileDrawerProps {
   employee: Employee | null;
@@ -65,6 +66,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
   initialTab = 'overview',
 }) => {
   const { showToast } = useToast();
+  const { activeCompany, organization } = useTenant();
 
   const [activeTab, setActiveTab] = useState(initialTab || 'overview');
 
@@ -937,7 +939,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                     </h3>
                   </div>
                   <p className="text-xs text-gray-600">
-                    This employee is a full direct payroll employee of <strong>Joy Corporate Solutions Pvt Ltd</strong>.
+                    This employee is a full direct payroll employee of <strong>{employee.company_name || activeCompany?.legal_name || activeCompany?.trade_name || (organization as any)?.legal_name || organization?.name || 'Organization'}</strong>.
                   </p>
                 </Card>
               )}
@@ -947,7 +949,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
                     <span className="text-gray-400 text-[11px] block">Legal Entity</span>
-                    <span className="font-bold text-gray-900">{employee.company_name || 'Joy Corporate Solutions Pvt Ltd'}</span>
+                    <span className="font-bold text-gray-900">{employee.company_name || activeCompany?.legal_name || activeCompany?.trade_name || (organization as any)?.legal_name || organization?.name || 'Organization'}</span>
                   </div>
                   <div>
                     <span className="text-gray-400 text-[11px] block">Operating Branch</span>
@@ -959,7 +961,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                   </div>
                   <div>
                     <span className="text-gray-400 text-[11px] block">Work Mode</span>
-                    <span className="font-bold text-gray-900">{employee.employment?.work_mode || employee.work_mode || 'Hybrid'}</span>
+                    <span className="font-bold text-gray-900">{employee.employment?.work_mode || employee.work_mode || 'On-Site'}</span>
                   </div>
                 </div>
               </Card>
@@ -1783,7 +1785,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wider">Danger Zone</h3>
                 </div>
                 <p className="text-xs text-red-600">
-                  Permanently delete this record from Supabase. Use only for accidental test creations.
+                  Permanently delete this record from the system. Use only for accidental test creations.
                 </p>
                 <Button
                   variant="danger"

@@ -4,6 +4,7 @@ import { useAuth } from './useAuth';
 import { organizationContextService } from '../services/organizationContextService';
 import { api } from '../services/api';
 import { tenantStorageManager } from '../services/tenant/tenantStorageManager';
+import { featureEntitlementService } from '../services/tenant/featureEntitlementService';
 
 interface TenantContextType {
   organization: Organization | null;
@@ -98,6 +99,9 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
           setActiveLegalEntity(ctx.activeLegalEntity);
           setRoleTitle(ctx.roleTitle);
           api.setActiveCompany(ctx.activeLegalEntity);
+          if (ctx.activeOrganization.id) {
+            void featureEntitlementService.syncFromSupabase(ctx.activeOrganization.id);
+          }
           lastResolvedKeyRef.current = resolutionKey;
           const elapsed = (performance.now() - tenantStartTime).toFixed(1);
           console.log(`[BOOT] organization_resolved: Tenant context resolved (${elapsed}ms). Org: "${ctx.activeOrganization?.name || 'Default'}", Company: "${ctx.activeLegalEntity?.legal_name || 'HQ'}"`);

@@ -68,6 +68,10 @@ export interface AuthoritativePayrollInput {
   payrollMonth?: number;
   isManagerial?: boolean;
 
+  // Incentive (excluded from PF/ESI by default)
+  incentiveEarned?: number;
+  incentiveExcludeFromStatutory?: boolean;
+
   // Other Deductions
   canteenDeduction?: number;
   salaryAdvanceDeduction?: number;
@@ -104,6 +108,7 @@ export interface AuthoritativeEmployeePayrollResult {
   daEarned: number;
   hraEarned: number;
   otWagesEarned: number;
+  incentiveEarned: number;
   allowancesTotal: number;
   grossEarnings: number;
 
@@ -242,7 +247,9 @@ export class AuthoritativePayrollEngine {
     const hourlyOtRate = otBreakdown.effectiveHourlyRate;
 
     // ── 4. Total Gross Earnings ───────────────────────────────────────────────
-    const grossEarnings = Number((basicEarned + daEarned + hraEarned + allowancesTotal + otWagesEarned).toFixed(2));
+    const incentiveEarned = Number((input.incentiveEarned || 0).toFixed(2));
+    const incentiveExcluded = input.incentiveExcludeFromStatutory !== false;
+    const grossEarnings = Number((basicEarned + daEarned + hraEarned + allowancesTotal + otWagesEarned + incentiveEarned).toFixed(2));
 
     // ── 5. Statutory Deductions via StatutoryCalculationEngine ────────────────
     const isContractorExempt = input.isContractorGrossPayoutMode === true;
@@ -256,8 +263,9 @@ export class AuthoritativePayrollEngine {
       isContractorExempt: false,
     });
 
-    // B. ESIC (2-Step Assessment: Coverage on gross excluding OT; Contribution on gross including OT once!)
-    const grossExcludingOT = Number((basicEarned + daEarned + hraEarned + allowancesTotal).toFixed(2));
+    // B. ESIC (2-Step Assessment: Coverage on gross excluding OT & excluded incentive; Contribution on gross including OT once!)
+    const esiIncentivePart = incentiveExcluded ? 0 : incentiveEarned;
+    const grossExcludingOT = Number((basicEarned + daEarned + hraEarned + allowancesTotal + esiIncentivePart).toFixed(2));
     const esiResult = StatutoryCalculationEngine.calculateESI(grossExcludingOT, otWagesEarned, {
       esiEligible: input.esiApplicable,
       isContinuingCoverage: input.isContinuingEsiCoverage,
@@ -373,6 +381,7 @@ export class AuthoritativePayrollEngine {
       daEarned,
       hraEarned,
       otWagesEarned,
+      incentiveEarned,
       allowancesTotal,
       grossEarnings,
 

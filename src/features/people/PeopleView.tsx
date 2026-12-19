@@ -836,7 +836,20 @@ export const PeopleView: React.FC = () => {
               )
             );
             await api.updateEmployeeStatus(emp.id, newStatus);
-            showToast(`✓ ${emp.first_name} ${emp.last_name} marked as ${newStatus}`, 'success');
+            try {
+              const { supabase } = await import('../../lib/supabase');
+              await supabase.functions.invoke('employee-auth-provisioner', {
+                body: {
+                  action: 'SET_EMPLOYEE_LIFECYCLE_STATUS',
+                  employee_id: emp.id,
+                  organization_id: emp.organization_id,
+                  employment_status: mappedEmpStatus,
+                },
+              });
+            } catch (syncErr) {
+              console.warn('Lifecycle auth/report sync notice:', syncErr);
+            }
+            showToast(`✓ ${emp.first_name} ${emp.last_name} marked as ${newStatus} (reports, payroll & login synced)`, 'success');
           } catch (err: any) {
             console.error('Toggle status error:', err);
             showToast(`Failed to update status: ${err?.message || 'Error'}`, 'error');

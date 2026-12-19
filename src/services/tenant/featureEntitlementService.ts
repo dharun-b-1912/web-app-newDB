@@ -8,6 +8,7 @@ import { getActiveOrgId } from '../attendance/biometricCommandService';
 import { saasCatalogueService } from '../platform/saasCatalogueService';
 import { platformTenantService } from '../platform/platformTenantService';
 import { saasPricingEngine } from '../platform/saasPricingEngine';
+import { supabase, isSupabaseEnabled } from '../../lib/supabase';
 
 export type TenantFeatureKey =
   | 'core_hr'
@@ -30,7 +31,11 @@ export type TenantFeatureKey =
   | 'biometric'
   | 'vendor_management'
   | 'client_billing'
-  | 'helpdesk';
+  | 'helpdesk'
+  | 'face_attend'
+  | 'fleet_tracking'
+  | 'system_diagnostics'
+  | 'audit_control';
 
 export type PlanTier = 'Starter' | 'Professional' | 'Business' | 'Enterprise' | 'Custom' | 'Custom_Modular';
 
@@ -54,13 +59,17 @@ export const PLAN_FEATURE_MATRIX: Record<PlanTier, Record<TenantFeatureKey, bool
     assets: false,
     recruitment: false,
     performance: false,
-    lms: true,
+    lms: false,
     analytics: false,
     travel_expense: false,
     ai_assistant: false,
     biometric: false,
     vendor_management: false,
     client_billing: false,
+    face_attend: false,
+    fleet_tracking: false,
+    system_diagnostics: false,
+    audit_control: false,
   },
   Professional: {
     core_hr: true,
@@ -77,13 +86,17 @@ export const PLAN_FEATURE_MATRIX: Record<PlanTier, Record<TenantFeatureKey, bool
     assets: true,
     recruitment: false,
     performance: false,
-    lms: true,
+    lms: false,
     analytics: false,
     travel_expense: false,
     ai_assistant: false,
     biometric: true,
-    vendor_management: true,
+    vendor_management: false,
     client_billing: false,
+    face_attend: false,
+    fleet_tracking: false,
+    system_diagnostics: false,
+    audit_control: true,
   },
   Business: {
     core_hr: true,
@@ -105,8 +118,12 @@ export const PLAN_FEATURE_MATRIX: Record<PlanTier, Record<TenantFeatureKey, bool
     travel_expense: true,
     ai_assistant: false,
     biometric: true,
-    vendor_management: true,
+    vendor_management: false,
     client_billing: false,
+    face_attend: false,
+    fleet_tracking: true,
+    system_diagnostics: false,
+    audit_control: true,
   },
   Enterprise: {
     core_hr: true,
@@ -130,6 +147,10 @@ export const PLAN_FEATURE_MATRIX: Record<PlanTier, Record<TenantFeatureKey, bool
     biometric: true,
     vendor_management: true,
     client_billing: true,
+    face_attend: true,
+    fleet_tracking: true,
+    system_diagnostics: true,
+    audit_control: true,
   },
   Custom: {
     core_hr: true,
@@ -153,6 +174,10 @@ export const PLAN_FEATURE_MATRIX: Record<PlanTier, Record<TenantFeatureKey, bool
     biometric: true,
     vendor_management: false,
     client_billing: false,
+    face_attend: false,
+    fleet_tracking: true,
+    system_diagnostics: false,
+    audit_control: true,
   },
   Custom_Modular: {
     core_hr: true,
@@ -169,13 +194,17 @@ export const PLAN_FEATURE_MATRIX: Record<PlanTier, Record<TenantFeatureKey, bool
     assets: false,
     recruitment: false,
     performance: false,
-    lms: true,
+    lms: false,
     analytics: false,
     travel_expense: false,
     ai_assistant: false,
     biometric: false,
     vendor_management: false,
     client_billing: false,
+    face_attend: false,
+    fleet_tracking: false,
+    system_diagnostics: false,
+    audit_control: false,
   },
 };
 
@@ -204,6 +233,10 @@ export const FEATURE_MIN_PLAN: Record<TenantFeatureKey, PlanTier> = {
   client_billing: 'Enterprise',
   biometric: 'Starter',
   ai_assistant: 'Enterprise',
+  face_attend: 'Enterprise',
+  fleet_tracking: 'Business',
+  system_diagnostics: 'Enterprise',
+  audit_control: 'Professional',
 };
 
 /**
@@ -231,6 +264,10 @@ export const FEATURE_DISPLAY_NAMES: Record<TenantFeatureKey, string> = {
   biometric: 'Biometric Push Hardware Gateway',
   vendor_management: 'Vendor Workforce & Procurement Governance',
   client_billing: 'Client Wage Billing & Margin Invoicing',
+  face_attend: 'JOY FaceAttend (AI Biometrics)',
+  fleet_tracking: 'Shift Route & Live Fleet Tracking',
+  system_diagnostics: 'System Activity Logs & Realtime Sync Health',
+  audit_control: 'Audit & Control Ledger',
 };
 
 /**
@@ -278,7 +315,94 @@ function getStorageKey(orgId: string): string {
   return `workforce_feature_entitlements_${orgId}`;
 }
 
+const dbEntitlementCache = new Map<string, Record<string, boolean>>();
+const inFlightSyncs = new Map<string, Promise<void>>();
+
+const ADDON_KEY_NORMALIZATION: Record<string, TenantFeatureKey> = {
+  vendor_management: 'vendor_management',
+  vendor_governance: 'vendor_management',
+  client_billing: 'client_billing',
+  fleet_tracking: 'fleet_tracking',
+  shift_tracking: 'fleet_tracking',
+  face_attend: 'face_attend',
+  lms: 'lms',
+  lms_learning: 'lms',
+  system_diagnostics: 'system_diagnostics',
+  audit_control: 'audit_control',
+  biometric: 'biometric',
+  biometric_hardware: 'biometric',
+  gps: 'gps',
+  geofencing: 'gps',
+  shifts: 'shifts',
+  adaptive_shifts: 'shifts',
+  payroll: 'payroll',
+  payroll_engine: 'payroll',
+  recruitment: 'recruitment',
+  performance: 'performance',
+  travel_expense: 'travel_expense',
+  analytics: 'analytics',
+  ai_assistant: 'ai_assistant',
+  ai_copilot: 'ai_assistant',
+};
+
 export const featureEntitlementService = {
+  /**
+   * Synchronizes organization plan and explicit addon entitlements from Supabase.
+   */
+  async syncFromSupabase(explicitOrgId?: string): Promise<void> {
+    const orgId = (explicitOrgId || getActiveOrgId() || '').trim();
+    if (!isSupabaseEnabled || !orgId || orgId === 'platform-root') return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) return;
+
+    const existingPromise = inFlightSyncs.get(orgId);
+    if (existingPromise) return existingPromise;
+
+    const syncPromise = (async () => {
+      try {
+        const [orgRes, entRes] = await Promise.all([
+          supabase.from('organizations').select('plan').eq('id', orgId).maybeSingle(),
+          supabase
+            .from('organization_addon_entitlements')
+            .select('addon_key, is_enabled')
+            .eq('organization_id', orgId),
+        ]);
+
+        const normalizedPlan = normalizePlanName(orgRes.data?.plan);
+        if (normalizedPlan && typeof window !== 'undefined') {
+          localStorage.setItem(`workforce_tenant_plan_${orgId}`, normalizedPlan);
+        }
+
+        const mapped: Record<string, boolean> = {};
+        if (!entRes.error && Array.isArray(entRes.data)) {
+          for (const row of entRes.data) {
+            const rawKey = String(row.addon_key || '').trim().toLowerCase();
+            const canonical = ADDON_KEY_NORMALIZATION[rawKey] || rawKey;
+            const enabled = Boolean(row.is_enabled);
+            // Explicit false takes precedence if alias keys disagree
+            if (mapped[canonical] === undefined || !enabled) {
+              mapped[canonical] = enabled;
+            }
+          }
+        }
+
+        dbEntitlementCache.set(orgId, mapped);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(getStorageKey(orgId), JSON.stringify(mapped));
+          window.dispatchEvent(new CustomEvent('tenant:features_updated', { detail: { orgId } }));
+          if (normalizedPlan) {
+            window.dispatchEvent(new CustomEvent('tenant:plan_updated', { detail: { orgId, plan: normalizedPlan } }));
+          }
+        }
+      } catch (err) {
+        console.warn('[FeatureEntitlementService] Supabase sync notice:', err);
+      } finally {
+        inFlightSyncs.delete(orgId);
+      }
+    })();
+
+    inFlightSyncs.set(orgId, syncPromise);
+    return syncPromise;
+  },
   /**
    * Resolves the authoritative subscription plan for a tenant organization.
    */
@@ -346,19 +470,24 @@ export const featureEntitlementService = {
   /**
    * Helper returning current tenant's active plan.
    */
-  getCurrentTenantPlan(): PlanTier {
-    return this.getTenantPlan();
+  getCurrentTenantPlan(explicitOrgId?: string): PlanTier {
+    return this.getTenantPlan(explicitOrgId);
   },
 
   /**
    * Evaluates if a given feature is entitled and enabled for the active tenant.
-   * Considers: Plan Baseline -> Addon Subscriptions -> Customer Overrides -> Local Admin Toggles.
+   * Considers: Explicit DB/Tenant Overrides -> Plan Baseline -> Addon Subscriptions.
    */
   canUseFeature(featureKey: TenantFeatureKey, explicitOrgId?: string): boolean {
-    if (featureKey === 'lms' || featureKey === 'biometric' || featureKey === 'vendor_management') return true;
     const orgId = explicitOrgId || getActiveOrgId();
+    const plan = this.getTenantPlan(orgId);
 
-    // 1. Direct tenant feature toggle overrides (highest precedence)
+    // 1. Explicit DB-synced & tenant feature toggle overrides (authoritative even for Enterprise)
+    const cachedMap = orgId ? dbEntitlementCache.get(orgId) : undefined;
+    if (cachedMap && typeof cachedMap[featureKey] === 'boolean') {
+      return cachedMap[featureKey];
+    }
+
     try {
       if (typeof window !== 'undefined') {
         const raw = localStorage.getItem(getStorageKey(orgId));
@@ -370,6 +499,11 @@ export const featureEntitlementService = {
         }
       }
     } catch {}
+
+    // Enterprise tier includes all platform and commercial modules natively unless explicitly disabled above
+    if (plan === 'Enterprise') {
+      return true;
+    }
 
     // 2. Customer commercial overrides in saasCatalogueService
     try {
@@ -421,7 +555,6 @@ export const featureEntitlementService = {
     } catch {}
 
     // 5. Baseline Plan Entitlement Fallback
-    const plan = this.getTenantPlan(orgId);
     return PLAN_FEATURE_MATRIX[plan]?.[featureKey] ?? false;
   },
 
@@ -431,6 +564,48 @@ export const featureEntitlementService = {
   resolveFeatureKey(navIdOrRoute: string): TenantFeatureKey | null {
     if (!navIdOrRoute) return null;
     const r = navIdOrRoute.toLowerCase().trim().replace(/^\//, '');
+
+    // JOY FaceAttend Add-On
+    if (r === 'face-attend' || r.startsWith('face-attend-') || r === 'face_attend') {
+      return 'face_attend';
+    }
+
+    // Live Fleet & Shift Route Tracking / KM Fare Config
+    if (
+      r === 'live-tracking' ||
+      r === 'live-shift-tracking' ||
+      r === 'shift-tracking' ||
+      r === 'gps-tracking-radar' ||
+      r === 'gps-travel-fare' ||
+      r === 'travel-fare' ||
+      r === 'km-fare' ||
+      r === 'fleet_tracking'
+    ) {
+      return 'fleet_tracking';
+    }
+
+    // System Activity Logs & Realtime Sync Health
+    if (
+      r === 'attendance-activity-logs' ||
+      r === 'realtime-health' ||
+      r === 'admin-realtime-health' ||
+      r === 'system_diagnostics'
+    ) {
+      return 'system_diagnostics';
+    }
+
+    // Audit & Control Ledger, Corrections, Approval History
+    if (
+      r === 'calculation-audit' ||
+      r === 'attendance-corrections' ||
+      r === 'approval-history' ||
+      r === 'audit/ledger' ||
+      r === 'audit/corrections' ||
+      r === 'audit/approvals' ||
+      r === 'audit_control'
+    ) {
+      return 'audit_control';
+    }
 
     // Recruitment & ATS
     if (r === 'recruitment' || r.startsWith('recruitment-') || r === 'career-dev' || r.includes('applicant')) {
@@ -608,6 +783,9 @@ export const featureEntitlementService = {
     }
     if (gUpper.includes('BIOMETRIC')) {
       return this.canUseFeature('biometric', explicitOrgId);
+    }
+    if (gUpper.includes('AUDIT') && gUpper.includes('CONTROL')) {
+      return this.canUseFeature('audit_control', explicitOrgId);
     }
 
     return true;

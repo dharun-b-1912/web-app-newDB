@@ -9,18 +9,39 @@ import { Cookie, ShieldCheck, Settings2, X, Check } from 'lucide-react';
 import { CookiePreferencesModal } from '../../features/legal/CookiePreferencesModal';
 
 const STORAGE_KEY = 'wf_cookie_preferences';
+const COOKIE_NAME = 'wf_cookie_consent';
+
+function hasStoredConsent(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage.getItem(STORAGE_KEY)) {
+      return true;
+    }
+  } catch {}
+  try {
+    if (typeof document !== 'undefined' && document.cookie.split(';').some(c => c.trim().startsWith(`${COOKIE_NAME}=`))) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function persistConsentCookie(val: string) {
+  try {
+    const maxAge = 365 * 24 * 60 * 60;
+    const secure = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${COOKIE_NAME}=${val}; max-age=${maxAge}; path=/; SameSite=Lax${secure}`;
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('joypeoplehr.com')) {
+      document.cookie = `${COOKIE_NAME}=${val}; max-age=${maxAge}; path=/; domain=.joypeoplehr.com; SameSite=Lax${secure}`;
+    }
+  } catch {}
+}
 
 export const CookieConsentBanner: React.FC = () => {
-  const [hasPreferences, setHasPreferences] = useState(true);
+  const [hasPreferences, setHasPreferences] = useState<boolean>(() => hasStoredConsent());
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (!stored) {
-        setHasPreferences(false);
-      }
-    } catch {
+    if (hasStoredConsent()) {
       setHasPreferences(true);
     }
   }, []);
@@ -38,6 +59,7 @@ export const CookieConsentBanner: React.FC = () => {
         })
       );
     } catch {}
+    persistConsentCookie('all');
     setHasPreferences(true);
   };
 
@@ -54,6 +76,7 @@ export const CookieConsentBanner: React.FC = () => {
         })
       );
     } catch {}
+    persistConsentCookie('essential');
     setHasPreferences(true);
   };
 

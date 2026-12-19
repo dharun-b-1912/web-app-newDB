@@ -24,10 +24,10 @@ export async function exportOriginalFormat3SheetsXLSX(
   options: Original3SheetExportOptions = {}
 ): Promise<{ success: boolean; filename: string; buffer: Uint8Array }> {
   const master = AttendanceMasterService.getActiveMaster();
-  const companyName = options.companyName || master.companyInfo.companyName || 'WATERTEC (INDIA) PRIVATE LIMITED';
-  const location = options.location || master.companyInfo.location || 'Coimbatore';
-  const periodLabel = options.periodLabel || master.reportingPeriod.label || '26-Aug-2026 - To 25-Sep-2026';
-  const vendorName = options.vendorName || master.vendorInfo.vendorName || 'JOY MANPOWER SERVICES';
+  const companyName = options.companyName || master.companyInfo.companyName || 'Electra EV';
+  const location = options.location || master.companyInfo.location || 'Coimbatore Assembly Plant';
+  const periodLabel = options.periodLabel || master.reportingPeriod.label || '21-Nov-2026 - To 20-Dec-2026';
+  const vendorName = options.vendorName || master.vendorInfo.vendorName || 'Joy Corporate Solutions Private Limited';
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Joy PeopleHR Universal Attendance Engine';

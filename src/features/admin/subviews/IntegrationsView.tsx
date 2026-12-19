@@ -22,7 +22,7 @@ export const IntegrationsView: React.FC = () => {
             <GitFork className="w-5 h-5 text-[#07563D]" />
             <span>Integration Marketplace & Connected Adapters</span>
           </h2>
-          <p className="text-xs text-gray-500 mt-0.5">Connect external biometric hardware, banking payroll rails, Communication Hub providers, and Supabase Storage</p>
+          <p className="text-xs text-gray-500 mt-0.5">Connect external biometric hardware, banking payroll rails, communication hub providers, and enterprise secure cloud storage</p>
         </div>
 
         <Button size="sm" leftIcon={<Plus className="w-4 h-4" />} onClick={() => showToast('Browse Integration Marketplace modal opened')}>

@@ -40,6 +40,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { usePermission } from '../../hooks/usePermission';
 import { enterpriseStorageService } from '../../services/document/enterpriseStorageService';
 import { api } from '../../services/api';
+import { supabase } from '../../lib/supabase';
 import {
   StorageDocumentRecord,
   StorageDocumentCategory,
@@ -53,6 +54,8 @@ export function StorageAdministrationView() {
 
   // State
   const [documents, setDocuments] = useState<StorageDocumentRecord[]>([]);
+  const [orgDisplayName, setOrgDisplayName] = useState<string>('Organization');
+  const [storageQuotaGb, setStorageQuotaGb] = useState<number>(50);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedEntity, setSelectedEntity] = useState<{
     type: StorageEntityType | 'ALL';
@@ -113,6 +116,22 @@ export function StorageAdministrationView() {
       const empData = empResult.status === 'fulfilled' ? empResult.value : [];
       const allEmps = Array.isArray(empData) ? empData : (empData as any)?.data || [];
       setEmployees(allEmps);
+
+      // Load active organization's name & realtime storage quota
+      const activeOrgId = (user as any)?.organization_id || (typeof window !== 'undefined' ? localStorage.getItem('workforce_active_org_id') : null);
+      if (activeOrgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrgId)) {
+        const { data: orgInfo } = await supabase
+          .from('organizations')
+          .select('display_name, name, storage_quota_gb')
+          .eq('id', activeOrgId)
+          .maybeSingle();
+        if (orgInfo) {
+          setOrgDisplayName(orgInfo.display_name || orgInfo.name || 'Organization');
+          if (Number((orgInfo as any).storage_quota_gb) > 0) {
+            setStorageQuotaGb(Number((orgInfo as any).storage_quota_gb));
+          }
+        }
+      }
 
       const vData = vendorResult.status === 'fulfilled' ? vendorResult.value : [];
       const allVendors = Array.isArray(vData) ? vData : (vData as any)?.data || [];
@@ -277,7 +296,7 @@ export function StorageAdministrationView() {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-indigo-400 uppercase">
             <Building2 className="w-4 h-4" />
-            <span>Joy Corporate Solution</span>
+            <span>{orgDisplayName}</span>
             <span className="text-slate-600">/</span>
             <span className="text-slate-300">JOY PeopleHR Enterprise Storage</span>
           </div>
@@ -296,8 +315,10 @@ export function StorageAdministrationView() {
             <div className="text-base font-bold text-white">{documents.length}</div>
           </div>
           <div className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
-            <div className="text-slate-400">Total Encrypted Size</div>
-            <div className="text-base font-bold text-indigo-400">{formatFileSize(totalSizeBytes)}</div>
+            <div className="text-slate-400">Encrypted Usage / Quota</div>
+            <div className="text-base font-bold text-indigo-400">
+              {formatFileSize(totalSizeBytes)} <span className="text-xs font-normal text-slate-400">/ {storageQuotaGb} GB</span>
+            </div>
           </div>
           <div className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
             <div className="text-slate-400">Pending Verification</div>

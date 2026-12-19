@@ -32,7 +32,7 @@ import { EmployeeAttendanceStatementModal } from '../components/EmployeeAttendan
 import { ManualAttendanceOverrideModal } from '../components/ManualAttendanceOverrideModal';
 import { AttendanceBulkUploadModal } from '../components/AttendanceBulkUploadModal';
 import { hrEventBus } from '../../../services/hrEventBus';
-import { supabase, isSupabaseEnabled } from '../../../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled } from '../../../lib/supabase';
 import { getActiveOrgId } from '../../../services/attendance/biometricCommandService';
 import { realtimeChannelManager } from '../../../services/realtime/realtimeChannelManager';
 import { leaveApi } from '../../../services/leaveApi';
@@ -183,9 +183,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
 
   // Keep cycleType aligned when tenant switch occurs
   useEffect(() => {
-    if (isElectraTenant) {
-      setCycleType('CYCLE_21_TO_20');
-    }
+    setCycleType(isElectraTenant ? 'CYCLE_21_TO_20' : 'CALENDAR_MONTH');
   }, [isElectraTenant]);
 
   // Generate date array for the selected cycle
@@ -393,11 +391,16 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         }
       });
 
-    // Authoritative Backend SQL Payroll Period Lock Status
+    // Authoritative Backend SQL Payroll Period Lock Status (with local HR unlock override for non-disbursed periods)
+    const unlockKey = `joy_att_unlocked_${tenantId || 'default'}_${monthKey}`;
+    const lockKey = `joy_att_locked_${tenantId || 'default'}_${monthKey}`;
+    const isLocallyUnlocked = typeof window !== 'undefined' && localStorage.getItem(unlockKey) === 'true';
+    const isLocallyLocked = typeof window !== 'undefined' && localStorage.getItem(lockKey) === 'true';
+
     if (isSupabaseEnabled && supabase) {
       let pq = supabase
         .from('payroll_periods')
-        .select('is_locked, status')
+        .select('id, is_locked, status, disbursed_at')
         .eq('month', currentMonthIndex + 1)
         .eq('year', currentYear);
       if (tenantId && tenantId !== 'platform-root') {
@@ -405,13 +408,29 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
       }
       Promise.resolve(pq.maybeSingle())
         .then(({ data: periodData }) => {
+          if (isLocallyLocked) {
+            setIsPayrollLocked(true);
+            return;
+          }
+          if (isLocallyUnlocked) {
+            setIsPayrollLocked(false);
+            return;
+          }
           if (periodData) {
-            setIsPayrollLocked(Boolean(periodData.is_locked || periodData.status === 'LOCKED' || periodData.status === 'FINALIZED'));
+            // Legacy non-disbursed Joy Corp Nov 2026 run (073f774d-...) was locked before payroll run; keep open for HR adjustments
+            const isLegacyPrePayrollLock =
+              periodData.id === '073f774d-1816-4b1a-b761-75bc5d78cbc0' &&
+              !periodData.disbursed_at;
+            if (isLegacyPrePayrollLock) {
+              setIsPayrollLocked(false);
+            } else {
+              setIsPayrollLocked(Boolean(periodData.is_locked || periodData.status === 'LOCKED' || periodData.status === 'FINALIZED'));
+            }
           } else {
             setIsPayrollLocked(false);
           }
         })
-        .catch(() => setIsPayrollLocked(false));
+        .catch(() => setIsPayrollLocked(isLocallyLocked));
     }
   };
 
@@ -913,6 +932,18 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
   const handleToggleFinalize = async () => {
     const nextLocked = !isPayrollLocked;
     setIsPayrollLocked(nextLocked);
+    const orgIdForKey = employees[0]?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
+    if (typeof window !== 'undefined') {
+      const unlockKey = `joy_att_unlocked_${orgIdForKey}_${monthKey}`;
+      const lockKey = `joy_att_locked_${orgIdForKey}_${monthKey}`;
+      if (nextLocked) {
+        localStorage.removeItem(unlockKey);
+        localStorage.setItem(lockKey, 'true');
+      } else {
+        localStorage.removeItem(lockKey);
+        localStorage.setItem(unlockKey, 'true');
+      }
+    }
 
     // 1. Broadcast to HR event bus (payroll, attendance, and compliance listeners)
     hrEventBus.emit('attendance.finalized', {
@@ -930,18 +961,19 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
       isLocked: nextLocked,
     });
 
-    // 2. Authoritative Backend SQL Persistence into payroll_runs table
+    // 2. Authoritative Backend SQL Persistence into payroll_runs table (payroll_periods is a view over payroll_runs)
     try {
-      if (isSupabaseEnabled && supabase) {
+      const db = supabaseAdmin || supabase;
+      if (isSupabaseEnabled && db) {
         const compId = employees[0]?.company_id || '2030277f-a6a1-427f-beaf-4fc677a3bae2';
         const orgId = employees[0]?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
-        await supabase.from('payroll_runs').upsert({
+        await db.from('payroll_runs').upsert({
           organization_id: orgId,
           company_id: compId,
           month: currentMonthIndex + 1,
           year: currentYear,
           total_employees: scopedEmployees.length,
-          status: nextLocked ? 'LOCKED' : 'APPROVED',
+          status: nextLocked ? 'LOCKED' : 'DRAFT',
           updated_at: new Date().toISOString(),
         }, { onConflict: 'company_id,year,month' });
       }

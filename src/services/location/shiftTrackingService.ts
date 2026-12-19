@@ -5,7 +5,7 @@
 // and Supabase Realtime channel subscriptions for HR live radar.
 // ============================================================================
 
-import { supabase, isSupabaseEnabled } from '../../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled } from '../../lib/supabase';
 import { getActiveOrgId } from '../attendance/biometricCommandService';
 import { hrEventBus } from '../hrEventBus';
 
@@ -83,37 +83,40 @@ class ShiftTrackingService {
       // 4. Fetch authoritative GPS marks from attendance_punches (mobile GPS punches)
       // 5. Fetch approved & pending leave requests covering today (to honor employee leave privacy)
       // 6. Fetch canonical daily attendance records for today (to detect leave / clock-out states)
+      const db = supabaseAdmin || supabase;
       const [liveRes, empRes, deptRes, locRes, punchRes, leaveRes, dailyRes] = await Promise.all([
-        supabase
+        db
           .from('employee_live_locations')
           .select('*')
           .eq('organization_id', orgId)
           .neq('employee_code', 'JCS-099')
+          .not('employee_code', 'ilike', 'EMP-%')
           .not('employee_name', 'ilike', '%DEMO%'),
-        supabase
+        db
           .from('employees')
           .select('id, user_id, employee_code, display_name, first_name, last_name, avatar_url, department_id, organization_id, gender')
           .eq('organization_id', orgId)
           .eq('employment_status', 'ACTIVE')
+          .is('deleted_at', null)
           .neq('employee_code', 'JCS-099')
           .not('employee_code', 'ilike', '%DEMO%')
           .order('employee_code'),
-        supabase
+        db
           .from('departments')
           .select('id, name')
           .eq('organization_id', orgId),
-        supabase
+        db
           .from('work_locations')
           .select('id, name, latitude, longitude, address_line1')
           .eq('organization_id', orgId)
           .eq('is_active', true),
-        supabase
+        db
           .from('attendance_punches')
           .select('id, employee_id, punch_time, punch_type, latitude, longitude, accuracy_meters, punch_source, created_at, location_authorized')
           .eq('organization_id', orgId)
           .order('created_at', { ascending: false })
           .limit(250),
-        supabase
+        db
           .from('leave_requests')
           .select('id, employee_id, start_date, end_date, status, reason')
           .eq('organization_id', orgId)
@@ -121,7 +124,7 @@ class ShiftTrackingService {
           .gte('end_date', todayStr)
           .neq('status', 'REJECTED')
           .neq('status', 'CANCELLED'),
-        supabase
+        db
           .from('attendance_daily')
           .select('id, employee_id, status, attendance_date, first_check_in, last_check_out')
           .eq('organization_id', orgId)
@@ -182,7 +185,7 @@ class ShiftTrackingService {
 
       const allEmployees = empRes.data || [];
       if (allEmployees.length === 0) {
-        return (liveRes.data || []) as EmployeeLiveLocation[];
+        return [];
       }
 
       const mergedList: EmployeeLiveLocation[] = allEmployees.map((emp: any) => {

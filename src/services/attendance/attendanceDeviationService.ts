@@ -225,17 +225,22 @@ class AttendanceDeviationService {
         const abortCtrl = new AbortController();
         const timeoutId = setTimeout(() => abortCtrl.abort(), 15000);
 
+        const isUuidTenant = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId);
+        let dailyQ = supabase
+          .from('attendance_daily')
+          .select('*')
+          .order('attendance_date', { ascending: false })
+          .limit(50);
+        let empQ = supabase
+          .from('employees')
+          .select('id, employee_code, first_name, last_name, display_name');
+        if (isUuidTenant) {
+          dailyQ = dailyQ.eq('organization_id', tenantId);
+          empQ = empQ.eq('organization_id', tenantId);
+        }
         const [{ data: dailyRows }, { data: empList }] = await Promise.all([
-          supabase
-            .from('attendance_daily')
-            .select('*')
-            .order('attendance_date', { ascending: false })
-            .limit(50)
-            .abortSignal(abortCtrl.signal),
-          supabase
-            .from('employees')
-            .select('id, employee_code, first_name, last_name, display_name')
-            .abortSignal(abortCtrl.signal),
+          dailyQ.abortSignal(abortCtrl.signal),
+          empQ.abortSignal(abortCtrl.signal),
         ]);
 
         clearTimeout(timeoutId);

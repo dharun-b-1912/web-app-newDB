@@ -12,8 +12,8 @@ import {
 
 export const JOY_MANPOWER_SEP_2026_POLICY: PayrollPolicy = {
   policyId: 'POL-JOY-SEP2026-V2',
-  policyName: 'Joy Manpower Services — Sept 2026 Standard Plant Wage Policy',
-  vendorId: 'VND-JOY-01',
+  policyName: 'Joy Corporate Solutions — Electra EV Plant Wage Policy',
+  vendorId: 'VND-JMS-EEV',
   effectiveFrom: '2026-08-26',
   effectiveTo: '2026-09-25',
   version: '2.1',
@@ -233,7 +233,6 @@ export const BULL_MACHINES_PLANT_1_POLICY: PayrollPolicy = {
 export class WagePolicyService {
   private static policies: Map<string, PayrollPolicy> = new Map([
     [JOY_MANPOWER_SEP_2026_POLICY.policyId, JOY_MANPOWER_SEP_2026_POLICY],
-    [BULL_MACHINES_PLANT_1_POLICY.policyId, BULL_MACHINES_PLANT_1_POLICY],
   ]);
 
   private static snapshots: Map<string, PayrollPolicySnapshot> = new Map();

@@ -3,6 +3,7 @@ import { PayrollDashboardView } from './subviews/PayrollDashboardView';
 import { SalaryManagementView } from './subviews/SalaryManagementView';
 import { PayrollProcessingView } from './subviews/PayrollProcessingView';
 import { EarningsView } from './subviews/EarningsView';
+import { IncentivesView } from './subviews/IncentivesView';
 import { DeductionsView } from './subviews/DeductionsView';
 import { StatutoryView } from './subviews/StatutoryView';
 import { EmployeeDocumentsView } from './subviews/EmployeeDocumentsView';
@@ -21,8 +22,10 @@ import { PayrollStatusBadge } from './components/PayrollStatusBadge';
 import { payrollApi } from '../../services/payrollApi';
 import { attendanceApi } from '../../services/attendanceApi';
 import { payrollPeriodService, PayrollPeriod } from '../../services/payroll/payrollPeriodService';
+import { incentiveService } from '../../services/payroll/incentiveService';
 import { Payslip } from '../../types/payroll';
 import { cn } from '../../lib/utils';
+import { api, getActiveOrgId } from '../../services/api';
 
 import {
   LayoutDashboard,
@@ -39,8 +42,6 @@ import {
   Receipt,
   Zap,
 } from 'lucide-react';
-
-import { api } from '../../services/api';
 
 import { ClientBillingMasterModule } from '../clientBilling/ClientBillingMasterModule';
 
@@ -59,7 +60,8 @@ const resolveTabId = (route?: string): string => {
   if (clean === 'claims' || clean === 'expense-claims' || clean === 'reimbursements' || clean === 'expenses') return 'claims';
   if (clean === 'salary' || clean === 'structures' || clean === 'components' || clean === 'employee-salary' || clean === 'revisions' || clean === 'salary-structures') return 'salary';
   if (clean === 'runs' || clean === 'processing' || clean === 'calendar' || clean === 'input' || clean === 'preview' || clean === 'approval' || clean === 'finalization') return 'processing';
-  if (clean === 'earnings' || clean === 'overtime' || clean === 'incentives' || clean === 'bonus') return 'earnings';
+  if (clean === 'earnings' || clean === 'overtime' || clean === 'bonus') return 'earnings';
+  if (clean === 'incentives' || clean === 'incentive' || clean === 'commissions') return 'incentives';
   if (clean === 'deductions' || clean === 'lop' || clean === 'loans' || clean === 'advance') return 'deductions';
   if (clean === 'statutory' || clean === 'pt' || clean === 'tds' || clean === 'lwf' || clean === 'gratuity') return 'statutory';
   if (clean === 'documents' || clean === 'payslips' || clean === 'tax-docs' || clean === 'form16') return 'documents';
@@ -90,6 +92,7 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
         'claims': 'payroll-claims',
         'processing': 'payroll-processing',
         'earnings': 'payroll-earnings',
+        'incentives': 'payroll-incentives',
         'deductions': 'payroll-deductions',
         'statutory': 'payroll-statutory',
         'documents': 'payroll-documents',
@@ -134,6 +137,7 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
     { id: 'salary', label: 'Salary Structures & Staff', icon: Building2, category: 'rules' as TabCategory },
     { id: 'statutory', label: 'Statutory & Tax Rules', icon: ShieldCheck, category: 'rules' as TabCategory },
     { id: 'earnings', label: 'Earnings & Overtime', icon: TrendingUp, category: 'rules' as TabCategory },
+    { id: 'incentives', label: 'Incentives & Commissions', icon: Zap, category: 'rules' as TabCategory },
     { id: 'deductions', label: 'Deductions, Loans & LOP', icon: Minus, category: 'rules' as TabCategory },
     { id: 'claims', label: 'Expense Claims & Approvals', icon: Receipt, category: 'rules' as TabCategory },
     { id: 'settings', label: 'Payroll Settings', icon: Settings, category: 'rules' as TabCategory },
@@ -145,6 +149,7 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
 
   const handleOpenPayslip = async (employeeId: string, customPeriod?: string) => {
     const periodToUse = customPeriod || activePeriod || 'August 2026';
+    await payrollApi.getPayrollRunsAsync().catch(() => {});
     const pObj = payrollPeriods.find(p => p.period_name === periodToUse);
     if (pObj) {
       await attendanceApi.getDailyAttendanceForPeriodAsync(pObj.start_date, pObj.end_date).catch(() => {});
@@ -158,7 +163,7 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
 
   const getStageFromTab = (tab: string): PayrollStageKey => {
     if (tab === 'dashboard') return 'prepare';
-    if (tab === 'salary' || tab === 'statutory' || tab === 'earnings' || tab === 'deductions' || tab === 'claims') return 'validate';
+    if (tab === 'salary' || tab === 'statutory' || tab === 'earnings' || tab === 'incentives' || tab === 'deductions' || tab === 'claims') return 'validate';
     if (tab === 'processing') return 'calculate';
     if (tab === 'disbursement') return 'disburse';
     if (tab === 'documents') return 'publish';
@@ -166,26 +171,40 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
     return 'calculate';
   };
 
+  const getDynamicDefaultPeriod = () => {
+    const now = new Date();
+    const target = now.getDate() <= 15
+      ? new Date(now.getFullYear(), now.getMonth() - 1, 1)
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    return target.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  };
+
   const [payrollPeriods, setPayrollPeriods] = useState<PayrollPeriod[]>([]);
-  const [activePeriod, setActivePeriod] = useState<string>('September 2026');
+  const [activePeriod, setActivePeriod] = useState<string>(() => getDynamicDefaultPeriod());
+  const orgId = getActiveOrgId();
+  const activeCompany = api.getActiveCompany();
 
   useEffect(() => {
-    payrollPeriodService.getPayrollPeriods().then((periods) => {
+    incentiveService.fetchPlansFromSupabase(orgId).catch(() => {});
+    payrollPeriodService.getPayrollPeriods(orgId).then((periods) => {
       setPayrollPeriods(periods);
-      const todayStr = new Date().toISOString().split('T')[0];
-      const cur = periods.find(p => todayStr >= p.start_date && todayStr <= p.end_date) || periods[0];
+      const now = new Date();
+      const todayStr = now.toISOString().split('T')[0];
+      const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 15).toISOString().split('T')[0];
+      const prevOpen = now.getDate() <= 15
+        ? periods.find(p => prevMonthDate >= p.start_date && prevMonthDate <= p.end_date && p.status !== 'LOCKED' && p.status !== 'FINALIZED')
+        : undefined;
+      const cur = prevOpen || periods.find(p => todayStr >= p.start_date && todayStr <= p.end_date) || periods[0];
       if (cur) {
         setActivePeriod(cur.period_name);
         attendanceApi.getDailyAttendanceForPeriodAsync(cur.start_date, cur.end_date).catch(() => {});
       }
     });
-  }, []);
+  }, [orgId]);
 
   const selectedPeriodObj = useMemo(() => {
     return payrollPeriods.find(p => p.period_name === activePeriod);
   }, [payrollPeriods, activePeriod]);
-
-  const activeCompany = api.getActiveCompany();
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-[1600px] mx-auto min-h-screen pb-20 select-none">
@@ -319,6 +338,7 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
           />
         )}
         {activeTab === 'earnings' && <EarningsView />}
+        {activeTab === 'incentives' && <IncentivesView />}
         {activeTab === 'deductions' && <DeductionsView />}
         {activeTab === 'statutory' && <StatutoryView />}
         {activeTab === 'epfo' && <EPFOComplianceView />}
@@ -349,7 +369,12 @@ export const PayrollMasterModule: React.FC<PayrollMasterModuleProps> = ({ initia
       <AutoPayrollAndReportsModal
         isOpen={isAutoModalOpen}
         onClose={() => setIsAutoModalOpen(false)}
-        onRunCompleted={() => {
+        defaultPeriod={activePeriod}
+        periodStart={selectedPeriodObj?.start_date}
+        periodEnd={selectedPeriodObj?.end_date}
+        periods={payrollPeriods}
+        onRunCompleted={(run) => {
+          if (run?.pay_period) setActivePeriod(run.pay_period);
           handleSelectTab('processing');
         }}
         onNavigateTab={tabKey => handleSelectTab(tabKey)}

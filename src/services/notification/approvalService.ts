@@ -3,10 +3,12 @@
 // Joy PeopleHR — Server-Authoritative Approval Execution Engine
 // ============================================================
 
-import { supabase, isSupabaseEnabled } from '../../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled, ensureSupabaseSession } from '../../lib/supabase';
 import { ApprovalRequestItem, ApprovalStatus, WorkForceEvent } from '../../types/notification';
 import { notificationService } from './notificationService';
 import { platformAuditService } from '../platform/platformAuditService';
+import { leaveApi } from '../leaveApi';
+import { attendanceRegularizationService } from '../attendance/attendanceRegularizationService';
 
 const STORAGE_KEY_APPROVALS = 'workforceos_approval_requests_v2';
 
@@ -75,8 +77,63 @@ export const approvalService = {
 
     if (isSupabaseEnabled) {
       try {
+        await ensureSupabaseSession();
+        const db = supabaseAdmin || supabase;
+
+        // 0. Build organization-scoped employee & department lookup so names/departments resolve reliably
+        const empLookup = new Map<string, { name: string; email: string; avatar: string; department: string }>();
+        const deptLookup = new Map<string, string>();
+        try {
+          const [{ data: deptRows }, { data: empRows }] = await Promise.all([
+            db.from('departments').select('id, name').eq('organization_id', targetOrgId),
+            db
+              .from('employees')
+              .select('id, employee_code, user_id, first_name, middle_name, last_name, display_name, work_email, avatar_url, department_id')
+              .eq('organization_id', targetOrgId),
+          ]);
+
+          if (Array.isArray(deptRows)) {
+            for (const d of deptRows as any[]) {
+              if (d.id && d.name) deptLookup.set(d.id, d.name);
+            }
+          }
+
+          if (Array.isArray(empRows)) {
+            for (const e of empRows as any[]) {
+              const partsName = [e.first_name, e.middle_name, e.last_name].filter(Boolean).join(' ').trim();
+              const name = partsName || e.display_name || e.employee_code || 'Employee';
+              const entry = {
+                name,
+                email: e.work_email || '',
+                avatar: e.avatar_url || '',
+                department: (e.department_id && deptLookup.get(e.department_id)) || '',
+              };
+              if (e.id) empLookup.set(e.id, entry);
+              if (e.employee_code) empLookup.set(e.employee_code, entry);
+              if (e.user_id) empLookup.set(e.user_id, entry);
+            }
+          }
+        } catch (_) {}
+
+        const resolveEmp = (joined: any, empId?: string, fallbackName?: string) => {
+          const fromJoin = joined
+            ? `${joined.first_name || ''} ${joined.last_name || ''}`.trim() || joined.display_name || ''
+            : '';
+          const fromMap = empId ? empLookup.get(empId) : undefined;
+          return {
+            name: fromJoin || fromMap?.name || fallbackName || 'Employee',
+            email: joined?.work_email || fromMap?.email || '',
+            avatar: joined?.avatar_url || fromMap?.avatar || '',
+            department:
+              joined?.departments?.name ||
+              (joined?.department_id && deptLookup.get(joined.department_id)) ||
+              fromMap?.department ||
+              '',
+          };
+        };
+
         // 1. Fetch from approval_instances scoped to target organization
-        let query = supabase
+        let query = db
           .from('approval_instances')
           .select('*')
           .order('created_at', { ascending: false });
@@ -92,34 +149,37 @@ export const approvalService = {
 
         const { data: instData } = await query;
         if (instData && instData.length > 0) {
-          const instList: ApprovalRequestItem[] = instData.map((d: any) => ({
-            id: d.id,
-            organization_id: d.organization_id,
-            type: d.target_entity_type || 'General',
-            title: `Approval for ${d.target_entity_type || 'Request'}`,
-            details: `Target ID: ${d.target_entity_id || d.id}`,
-            amount_or_duration: '',
-            status: d.status === 'APPROVED' ? 'Approved' : d.status === 'REJECTED' ? 'Rejected' : 'Pending',
-            requested_by_id: d.requester_employee_id,
-            requested_by_name: 'Employee',
-            requested_by_email: '',
-            requested_by_avatar: '',
-            department: '',
-            assigned_approver_id: undefined,
-            assigned_approver_role: undefined,
-            decision_comment: undefined,
-            decided_at: d.status !== 'IN_PROGRESS' ? d.updated_at : undefined,
-            decided_by_id: undefined,
-            resource_type: d.target_entity_type || 'approval_instance',
-            resource_id: d.target_entity_id,
-            created_at: d.created_at,
-            updated_at: d.updated_at,
-          }));
+          const instList: ApprovalRequestItem[] = instData.map((d: any) => {
+            const empInfo = resolveEmp(null, d.requester_employee_id);
+            return {
+              id: d.id,
+              organization_id: d.organization_id,
+              type: d.target_entity_type || 'General',
+              title: `Approval for ${d.target_entity_type || 'Request'}`,
+              details: `Target ID: ${d.target_entity_id || d.id}`,
+              amount_or_duration: '',
+              status: d.status === 'APPROVED' ? 'Approved' : d.status === 'REJECTED' ? 'Rejected' : 'Pending',
+              requested_by_id: d.requester_employee_id,
+              requested_by_name: empInfo.name,
+              requested_by_email: empInfo.email,
+              requested_by_avatar: empInfo.avatar,
+              department: empInfo.department,
+              assigned_approver_id: undefined,
+              assigned_approver_role: undefined,
+              decision_comment: undefined,
+              decided_at: d.status !== 'IN_PROGRESS' ? d.updated_at : undefined,
+              decided_by_id: undefined,
+              resource_type: d.target_entity_type || 'approval_instance',
+              resource_id: d.target_entity_id,
+              created_at: d.created_at,
+              updated_at: d.updated_at,
+            };
+          });
           list.push(...instList);
         }
 
         // 2. Fetch live pending leave requests scoped to target organization
-        let leaveQuery = supabase
+        let leaveQuery = db
           .from('leave_requests')
           .select(`
             id,
@@ -136,6 +196,7 @@ export const approvalService = {
               first_name,
               last_name,
               work_email,
+              avatar_url,
               employee_code,
               department_id,
               departments:department_id (name)
@@ -154,9 +215,7 @@ export const approvalService = {
         const { data: leaveData } = await leaveQuery;
         if (leaveData && leaveData.length > 0) {
           const leaveList: ApprovalRequestItem[] = leaveData.map((l: any) => {
-            const emp = l.employees;
-            const empName = emp ? `${emp.first_name || ''} ${emp.last_name || ''}`.trim() : 'Employee';
-            const deptName = emp?.departments?.name || '';
+            const empInfo = resolveEmp(l.employees, l.employee_id);
             const days = l.total_days || 1;
             return {
               id: l.id,
@@ -167,10 +226,10 @@ export const approvalService = {
               amount_or_duration: `${days} Day(s) • ${l.start_date} to ${l.end_date}`,
               status: l.status === 'APPROVED' ? 'Approved' : l.status === 'REJECTED' ? 'Rejected' : 'Pending',
               requested_by_id: l.employee_id,
-              requested_by_name: empName || 'Employee',
-              requested_by_email: emp?.work_email || '',
-              requested_by_avatar: '',
-              department: deptName,
+              requested_by_name: empInfo.name,
+              requested_by_email: empInfo.email,
+              requested_by_avatar: empInfo.avatar,
+              department: empInfo.department,
               decision_comment: undefined,
               decided_at: l.status !== 'PENDING' ? l.updated_at : undefined,
               resource_type: 'leave_request',
@@ -183,7 +242,7 @@ export const approvalService = {
         }
 
         // 3. Fetch live attendance regularization requests scoped to target organization
-        let regQuery = supabase
+        let regQuery = db
           .from('attendance_regularizations')
           .select(`
             id,
@@ -200,6 +259,7 @@ export const approvalService = {
               first_name,
               last_name,
               work_email,
+              avatar_url,
               employee_code,
               department_id,
               departments:department_id (name)
@@ -218,22 +278,21 @@ export const approvalService = {
         const { data: regData } = await regQuery;
         if (regData && regData.length > 0) {
           const regList: ApprovalRequestItem[] = regData.map((r: any) => {
-            const emp = r.employees;
-            const empName = emp ? `${emp.first_name || ''} ${emp.last_name || ''}`.trim() : 'Employee';
-            const deptName = emp?.departments?.name || '';
+            const empInfo = resolveEmp(r.employees, r.employee_id);
+            const isOnDuty = typeof r.reason === 'string' && r.reason.trim().startsWith('[ON_DUTY]');
             return {
               id: r.id,
               organization_id: r.organization_id,
               type: 'attendance',
-              title: `Attendance Regularization (${r.attendance_date})`,
+              title: isOnDuty ? `On-Duty Request (${r.attendance_date})` : `Attendance Regularization (${r.attendance_date})`,
               details: r.reason || 'Punch regularization request',
               amount_or_duration: `Date: ${r.attendance_date}`,
               status: r.status === 'APPROVED' ? 'Approved' : r.status === 'REJECTED' ? 'Rejected' : 'Pending',
               requested_by_id: r.employee_id,
-              requested_by_name: empName || 'Employee',
-              requested_by_email: emp?.work_email || '',
-              requested_by_avatar: '',
-              department: deptName,
+              requested_by_name: empInfo.name,
+              requested_by_email: empInfo.email,
+              requested_by_avatar: empInfo.avatar,
+              department: empInfo.department,
               decision_comment: undefined,
               decided_at: r.status !== 'PENDING' ? r.updated_at : undefined,
               resource_type: 'attendance_regularization',
@@ -249,7 +308,7 @@ export const approvalService = {
       }
     }
 
-    if (list.length === 0 && targetOrgId === '0c621892-e938-4707-9957-13534ea32c19') {
+    if (list.length === 0) {
       const local = getLocalApprovals(targetOrgId);
       if (params?.status && params.status !== 'ALL') {
         list = local.filter((a) => a.status === params.status);
@@ -257,6 +316,12 @@ export const approvalService = {
         list = local.filter((a) => a.status === 'Pending');
       }
     }
+
+    list.sort((a, b) => {
+      const ta = new Date(a.created_at || a.updated_at || 0).getTime();
+      const tb = new Date(b.created_at || b.updated_at || 0).getTime();
+      return tb - ta;
+    });
 
     return list;
   },
@@ -269,19 +334,26 @@ export const approvalService = {
     decision: 'Approved' | 'Rejected';
     comment?: string;
     decidedByName?: string;
+    organizationId?: string;
   }): Promise<ApprovalRequestItem> {
     const timestamp = new Date().toISOString();
+    const targetOrgId = params.organizationId || getActiveOrgId();
+    if (!targetOrgId || targetOrgId === 'platform-root') {
+      throw new Error('Active organization context is required to process approvals.');
+    }
 
-    // 1. Fetch current approval item from all potential sources
+    // 1. Fetch current approval item scoped strictly to targetOrgId
     let currentItem: ApprovalRequestItem | null = null;
     if (isSupabaseEnabled) {
       try {
-        // Check approval_instances
-        const { data: inst } = await supabase
+        await ensureSupabaseSession();
+        const db = supabaseAdmin || supabase;
+        let instQ = db
           .from('approval_instances')
           .select('*')
-          .eq('id', params.approvalId)
-          .maybeSingle();
+          .eq('id', params.approvalId);
+        if (isValidUUID(targetOrgId)) instQ = instQ.eq('organization_id', targetOrgId);
+        const { data: inst } = await instQ.maybeSingle();
 
         if (inst) {
           currentItem = {
@@ -299,13 +371,14 @@ export const approvalService = {
           } as ApprovalRequestItem;
         }
 
-        // Check leave_requests
+        // Check leave_requests scoped to targetOrgId
         if (!currentItem) {
-          const { data: lv } = await supabase
+          let lvQ = db
             .from('leave_requests')
             .select('*')
-            .eq('id', params.approvalId)
-            .maybeSingle();
+            .eq('id', params.approvalId);
+          if (isValidUUID(targetOrgId)) lvQ = lvQ.eq('organization_id', targetOrgId);
+          const { data: lv } = await lvQ.maybeSingle();
 
           if (lv) {
             currentItem = {
@@ -324,13 +397,14 @@ export const approvalService = {
           }
         }
 
-        // Check attendance_regularizations
+        // Check attendance_regularizations scoped to targetOrgId
         if (!currentItem) {
-          const { data: reg } = await supabase
+          let regQ = db
             .from('attendance_regularizations')
             .select('*')
-            .eq('id', params.approvalId)
-            .maybeSingle();
+            .eq('id', params.approvalId);
+          if (isValidUUID(targetOrgId)) regQ = regQ.eq('organization_id', targetOrgId);
+          const { data: reg } = await regQ.maybeSingle();
 
           if (reg) {
             currentItem = {
@@ -354,19 +428,19 @@ export const approvalService = {
     }
 
     if (!currentItem) {
-      const local = getLocalApprovals();
+      const local = getLocalApprovals(targetOrgId);
       currentItem = local.find((a) => a.id === params.approvalId) || null;
     }
 
     if (!currentItem) {
-      throw new Error(`Approval record with ID ${params.approvalId} was not found.`);
+      throw new Error(`Approval record with ID ${params.approvalId} was not found in the active organization.`);
     }
 
     if (currentItem.status !== 'Pending') {
       throw new Error(`Approval request has already been ${currentItem.status.toLowerCase()}.`);
     }
 
-    // 2. Perform Database Transaction / Mutation
+    // 2. Perform Authoritative Domain Mutation (Leave / Regularization / Approval Instance)
     const updatedRecord: ApprovalRequestItem = {
       ...currentItem,
       status: params.decision,
@@ -375,57 +449,66 @@ export const approvalService = {
       updated_at: timestamp,
     };
 
-    if (isSupabaseEnabled) {
-      try {
-        const canonicalStatus = params.decision === 'Approved' ? 'APPROVED' : 'REJECTED';
+    const actorName = params.decidedByName || 'Administrator';
+    const effectiveOrgId = currentItem.organization_id || targetOrgId;
 
-        if (currentItem.resource_type === 'leave_request') {
-          await supabase
-            .from('leave_requests')
-            .update({
-              status: canonicalStatus,
-              updated_at: timestamp,
-            })
-            .eq('id', params.approvalId);
-        } else if (currentItem.resource_type === 'attendance_regularization') {
-          await supabase
-            .from('attendance_regularizations')
-            .update({
-              status: canonicalStatus,
-              rejection_reason: params.decision === 'Rejected' ? (params.comment || 'Rejected by HR') : null,
-              updated_at: timestamp,
-            })
-            .eq('id', params.approvalId);
-        } else {
-          await supabase
-            .from('approval_instances')
-            .update({
-              status: canonicalStatus,
-              updated_at: timestamp,
-            })
-            .eq('id', params.approvalId);
+    if (currentItem.resource_type === 'leave_request') {
+      if (params.decision === 'Approved') {
+        await leaveApi.approveLeaveRequest(params.approvalId, actorName, params.comment, effectiveOrgId);
+      } else {
+        await leaveApi.rejectLeaveRequest(params.approvalId, actorName, params.comment || 'Rejected by HR', effectiveOrgId);
+      }
+    } else if (currentItem.resource_type === 'attendance_regularization') {
+      if (params.decision === 'Approved') {
+        await attendanceRegularizationService.approveRequest(
+          params.approvalId,
+          'hr-admin',
+          actorName,
+          params.comment || 'Approved after verification',
+          effectiveOrgId
+        );
+      } else {
+        await attendanceRegularizationService.rejectRequest(
+          params.approvalId,
+          'hr-admin',
+          actorName,
+          params.comment || 'Rejected by HR',
+          effectiveOrgId
+        );
+      }
+    } else if (isSupabaseEnabled) {
+      const db = supabaseAdmin || supabase;
+      const canonicalStatus = params.decision === 'Approved' ? 'APPROVED' : 'REJECTED';
+      let instUpd = db
+        .from('approval_instances')
+        .update({
+          status: canonicalStatus,
+          updated_at: timestamp,
+        })
+        .eq('id', params.approvalId);
+      if (isValidUUID(effectiveOrgId)) instUpd = instUpd.eq('organization_id', effectiveOrgId);
+      const { error: instErr } = await instUpd;
+      if (instErr) {
+        throw new Error(`Failed to update approval instance: ${instErr.message}`);
+      }
 
-          if (currentItem.organization_id && isValidUUID(params.approvalId)) {
-            await supabase.from('approval_actions').insert({
-              organization_id: currentItem.organization_id,
-              approval_instance_id: params.approvalId,
-              action: params.decision === 'Approved' ? 'APPROVE' : 'REJECT',
-              comments: updatedRecord.decision_comment,
-              action_at: timestamp,
-            });
-          }
-        }
-      } catch (err) {
-        console.warn('[ApprovalService] Supabase approval update notice:', err);
+      if (effectiveOrgId && isValidUUID(params.approvalId)) {
+        await db.from('approval_actions').insert({
+          organization_id: effectiveOrgId,
+          approval_instance_id: params.approvalId,
+          action: params.decision === 'Approved' ? 'APPROVE' : 'REJECT',
+          comments: updatedRecord.decision_comment,
+          action_at: timestamp,
+        });
       }
     }
 
-    // Update Local Storage
-    const local = getLocalApprovals();
+    // Update Local Storage scoped to effectiveOrgId
+    const local = getLocalApprovals(effectiveOrgId);
     const idx = local.findIndex((a) => a.id === params.approvalId);
     if (idx !== -1) {
       local[idx] = updatedRecord;
-      setLocalApprovals(local);
+      setLocalApprovals(local, effectiveOrgId);
     }
 
     // 3. Write Immutable Audit Event

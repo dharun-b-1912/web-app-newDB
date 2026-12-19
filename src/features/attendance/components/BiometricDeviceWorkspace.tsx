@@ -531,7 +531,7 @@ const BiometricDeviceWorkspaceComponent: React.FC<Props> = ({
     if (orgId === '0c621892-e938-4707-9957-13534ea32c19') return 'Joy Corporate Solutions';
     const currentOrg = api.getOrganizationSync?.();
     if (currentOrg && currentOrg.id === orgId && currentOrg.name) return currentOrg.name;
-    return 'Electra EV';
+    return 'Organization';
   }, [liveDevice.organization_id, device.organization_id]);
 
   const todayPunchesCount = useMemo(() => {
@@ -1785,7 +1785,7 @@ const BiometricDeviceWorkspaceComponent: React.FC<Props> = ({
                 <p className="text-base font-mono font-bold text-blue-800">
                   {new Date().toISOString().slice(11, 19)} UTC
                 </p>
-                <span className="text-[10px] text-blue-700 font-medium block">PostgreSQL Canonical Instant</span>
+                <span className="text-[10px] text-blue-700 font-medium block">Canonical Clock Instant</span>
               </div>
 
               <div className="p-4 rounded-xl border border-gray-100 bg-gray-50/50 space-y-1">
@@ -1930,7 +1930,7 @@ const BiometricDeviceWorkspaceComponent: React.FC<Props> = ({
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   <span className="font-bold text-xs text-gray-900">12. Attendance Persistence</span>
                 </div>
-                <p className="text-[11px] text-gray-600">PostgreSQL ledger records verified.</p>
+                <p className="text-[11px] text-gray-600">Canonical ledger records verified.</p>
               </div>
 
               {/* Check 13 */}

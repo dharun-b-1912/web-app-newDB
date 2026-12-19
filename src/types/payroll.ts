@@ -149,6 +149,8 @@ export interface SalaryStructure {
   components: StructureComponentRule[];
   status: 'Active' | 'Draft' | 'Archived';
   compensation_basis?: 'CTC_INCLUSIVE' | 'GROSS_BASED';
+  pay_basis?: 'MONTHLY_FIXED' | 'DAILY_RATE';
+  daily_rate?: number;
   ctc_inclusive?: boolean;
   payroll_group?: string;
   department?: string;
@@ -171,6 +173,8 @@ export interface EmployeeSalaryAssignment {
   salary_structure_id: string;
   salary_structure_name: string;
   compensation_basis?: 'CTC_INCLUSIVE' | 'GROSS_BASED';
+  pay_basis?: 'MONTHLY_FIXED' | 'DAILY_RATE';
+  daily_rate?: number;
   ctc_inclusive?: boolean;
   annual_ctc: number;
   gross_monthly: number;
@@ -248,6 +252,8 @@ export interface EmployeePayrollInput {
   ctc_annual: number;
   gross_fixed: number;
   compensation_basis?: 'CTC_INCLUSIVE' | 'GROSS_BASED';
+  pay_basis?: 'MONTHLY_FIXED' | 'DAILY_RATE';
+  daily_rate?: number;
   ctc_inclusive?: boolean;
   basic: number;
   hra: number;
@@ -414,10 +420,15 @@ export interface StatutoryConfig {
   pf_employee_percent: number; // 12
   pf_employer_percent: number; // 12
   pf_wage_ceiling: number;    // 15000
+  pf_apply_wage_ceiling?: boolean; // true = cap at pf_wage_ceiling; false = uncapped
+  pf_exclude_ot?: boolean;         // true = OT never included in PF base
   esi_enabled: boolean;
   esi_employee_percent: number; // 0.75
   esi_employer_percent: number; // 3.25
   esi_wage_ceiling: number;     // 21000
+  esi_apply_wage_ceiling?: boolean; // true = cutoff at esi_wage_ceiling; false = always applicable on wage base
+  esi_exclude_ot?: boolean;         // true = OT excluded from ESI contribution & coverage
+  pf_esi_wage_base_mode?: 'BASIC_ONLY' | 'BASIC_PLUS_DA' | 'MAX_BASIC_DA_OR_50_PERCENT_GROSS' | 'FULL_GROSS';
   pt_enabled: boolean;
   pt_monthly_slab: number;      // 200
   tds_auto_deduct: boolean;
@@ -765,6 +776,8 @@ export interface PayslipTemplateConfig {
   effective_from?: string;
   company_name: string;
   company_logo_url?: string;
+  logo_position?: 'left' | 'center' | 'right';
+  logo_size?: 'sm' | 'md' | 'lg';
   company_address: string;
   site_hr_phone: string;
   manager_phone: string;
@@ -775,6 +788,7 @@ export interface PayslipTemplateConfig {
   client_name_default: string; // e.g. "Watertec Unit I"
   show_per_day_column: boolean;
   show_monthly_column?: boolean;
+  show_ytd_column?: boolean;
   show_ot_breakdown?: boolean;
   show_employer_contributions?: boolean;
   show_food_allowance: boolean;
@@ -815,9 +829,9 @@ export interface BankPaymentTemplate {
   bank_name: string;
   payment_mode: 'NEFT' | 'RTGS' | 'IMPS' | 'ACH' | 'Internal Transfer' | 'Direct Transfer';
   file_type: 'CSV' | 'TXT' | 'XLSX';
-  delimiter: ',' | '|' | '#' | '\t';
+  delimiter: ',' | '|' | '#' | '\t' | '~';
   has_header_row: boolean;
-  date_format: 'DD-MM-YYYY' | 'YYYY-MM-DD' | 'DD/MM/YYYY';
+  date_format: 'DD-MM-YYYY' | 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'DDMMYYYY';
   narration_template: string;
   column_mappings?: Array<{ internal_field: string; bank_column_header: string; required?: boolean; default_value?: string; [key: string]: any }>;
 }
@@ -937,6 +951,8 @@ export interface PayrollInputSnapshot {
   salary_structure_id: string;
   salary_structure_code: string;
   compensation_basis?: 'CTC_INCLUSIVE' | 'GROSS_BASED';
+  pay_basis?: 'MONTHLY_FIXED' | 'DAILY_RATE';
+  daily_rate?: number;
   ctc_inclusive?: boolean;
   annual_ctc: number;
   monthly_gross_fixed: number;
@@ -957,6 +973,8 @@ export interface PayrollInputSnapshot {
   lop_days: number;
   ncp_days: number;
   approved_ot_hours: number;
+  sunday_days_worked?: number;
+  sunday_extra_pay?: number;
 
   // Dynamic Variable Ingestion
   approved_claims_total: number;

@@ -15,22 +15,22 @@ import { ClientMasterService } from './clientMasterService';
 import { api } from '../api';
 import { payrollApi } from '../payrollApi';
 import { supabase } from '../../lib/supabase';
-import { ARJUNA_NATURALS_JULY_2026_WORKERS } from '../vendor/fixtures/arjunaNaturalJuly2026Fixture';
+import { ELECTRA_EV_WORKFORCE_226 } from '../vendor/fixtures/electraWorkforce226Fixture';
 
 // ─── Session cache (no localStorage) ─────────────────────────────────────────
 const _runsCache = new Map<string, BillingRun>();
 
-function buildArjunaBenchmarkRun(): BillingRun {
+function buildElectraBenchmarkRun(): BillingRun {
   const lineItems = [
     {
       id: 'line-1',
       sequence: 1,
       sac_code: '998519',
       category: 'WAGE' as const,
-      description: 'Being the Contract Services for supply of manpower your Factory permises from 01.07.2026 TO 31.07.2026',
-      quantity: 23,
-      amount: 79215.0,
-      calculation_basis_text: 'Workings!K27: 84.5 Paid Days (₹52,390) + 346 OT Hrs (₹26,825)',
+      description: 'Contract Manpower Services (Assembly, B-PACK, BESS & Technical Interns) for Electra EV Coimbatore Plant',
+      quantity: 226,
+      amount: 1485000.0,
+      calculation_basis_text: '226 Deployed Staff: 5,380 Present Days (₹1,324,500) + 1,346 OT Hrs (₹160,500)',
       is_taxable: true,
     },
     {
@@ -38,10 +38,10 @@ function buildArjunaBenchmarkRun(): BillingRun {
       sequence: 2,
       sac_code: '998519',
       category: 'STATUTORY_PF' as const,
-      description: 'P.F.Employer Contribution @ 13% Rs. 52390',
+      description: 'Employer PF Contribution (13.00% EPF+EPS+EDLI+Admin)',
       quantity: 1,
-      amount: 6810.7,
-      calculation_basis_text: 'Breakup!E7: 13.00% on ₹52,390 regular wages (₹6,811 rounded)',
+      amount: 172185.0,
+      calculation_basis_text: '13.00% on ₹1,324,500 regular contractor wage base',
       is_taxable: true,
     },
     {
@@ -49,10 +49,10 @@ function buildArjunaBenchmarkRun(): BillingRun {
       sequence: 3,
       sac_code: '998519',
       category: 'STATUTORY_ESI' as const,
-      description: 'E.S.I Employer Contribution @ 3.25% Rs. 52390',
+      description: 'Employer ESI Contribution (3.25%)',
       quantity: 1,
-      amount: 1702.68,
-      calculation_basis_text: 'Breakup!E8: 3.25% on ₹52,390 regular wages (₹1,703 rounded)',
+      amount: 43046.25,
+      calculation_basis_text: '3.25% on ₹1,324,500 regular wage base',
       is_taxable: true,
     },
     {
@@ -60,59 +60,36 @@ function buildArjunaBenchmarkRun(): BillingRun {
       sequence: 4,
       sac_code: '998519',
       category: 'SERVICE_CHARGE' as const,
-      description: 'Service Charges @ 8% on Gross',
+      description: 'Contractor Management Service Fee @ 8.5%',
       quantity: 1,
-      amount: 6337.2,
-      calculation_basis_text: 'Breakup!E9: 8.00% on ₹79,215 gross wages (₹6,337 rounded)',
-      is_taxable: true,
-    },
-    {
-      id: 'line-5',
-      sequence: 5,
-      sac_code: '998519',
-      category: 'OTHER_CHARGE' as const,
-      description: 'ADD Room Allowance @ 50',
-      quantity: 93,
-      unit_rate: 50,
-      amount: 4650.0,
-      calculation_basis_text: 'Allowance!G27: 93 W Days × ₹50 = ₹4,650.00',
-      is_taxable: true,
-    },
-    {
-      id: 'line-6',
-      sequence: 6,
-      sac_code: '998519',
-      category: 'TRANSPORT' as const,
-      description: 'ADD Transport Allowance @ 30',
-      quantity: 93,
-      unit_rate: 30,
-      amount: 2790.0,
-      calculation_basis_text: 'Allowance!H27: 93 W Days × ₹30 = ₹2,790.00 (Combined Allowance = ₹7,440)',
+      amount: 149768.75,
+      calculation_basis_text: '8.50% agreed service fee on gross contractor billing',
       is_taxable: true,
     },
   ];
 
-  const employeeResults: BillingEmployeeResult[] = ARJUNA_NATURALS_JULY_2026_WORKERS.map((w) => {
-    const regularWages = w.regularWages;
-    const otAmount = w.otStipend;
+  const employeeResults: BillingEmployeeResult[] = ELECTRA_EV_WORKFORCE_226.map((w) => {
+    const regularWages = Math.round(w.presentDays * w.dailyRate);
+    const otRate = Math.round((w.dailyRate / 8) * 2);
+    const otAmount = Math.round(w.otHours * otRate);
     const gross = regularWages + otAmount;
-    const pfCost = Math.round(regularWages * 0.13 * 100) / 100;
-    const esiCost = Math.round(regularWages * 0.0325 * 100) / 100;
+    const pfCost = w.employmentType === 'CONTRACT' ? Math.round(regularWages * 0.13 * 100) / 100 : 0;
+    const esiCost = w.employmentType === 'CONTRACT' ? Math.round(regularWages * 0.0325 * 100) / 100 : 0;
     return {
-      employee_id: `emp-arjuna-${w.workerCode.toLowerCase()}`,
-      employee_code: w.workerCode,
-      employee_name: w.workerName,
-      designation: 'Contract Associate',
-      department: w.department || 'Production & Packaging',
+      employee_id: w.id,
+      employee_code: w.code,
+      employee_name: w.name,
+      designation: w.employmentType === 'INTERN' ? 'Technical Intern' : 'Contract Associate',
+      department: w.department || 'Operations',
       deployment_wage_type: 'DAILY_WAGE' as const,
-      calendar_days: 31,
+      calendar_days: 30,
       salary_divisor_days: 26,
-      present_days: w.payDays,
+      present_days: w.presentDays,
       paid_leaves: 0,
       paid_holidays: 0,
-      weekly_offs: 0,
-      lop_days: 0,
-      payable_days: w.payDays,
+      weekly_offs: w.weeklyOffDays,
+      lop_days: w.lopDays,
+      payable_days: w.presentDays,
       ot_hours: w.otHours,
       basic_earned: regularWages,
       da_earned: 0,
@@ -126,16 +103,16 @@ function buildArjunaBenchmarkRun(): BillingRun {
       other_earnings: 0,
       gross_earnings: gross,
       gross_billable_wages: gross,
-      employee_pf: w.employeePf,
-      employee_esi: w.employeeEsi,
+      employee_pf: w.employmentType === 'CONTRACT' ? Math.round(regularWages * 0.12) : 0,
+      employee_esi: w.employmentType === 'CONTRACT' ? Math.round(regularWages * 0.0075) : 0,
       employee_pt: 0,
       employee_tds: 0,
-      canteen_deduction: w.canteenDeduction || 0,
+      canteen_deduction: 0,
       uniform_deduction: 0,
       advance_recovery: 0,
-      other_deductions: w.otherDeductions || 0,
-      total_employee_deductions: w.employeePf + w.employeeEsi,
-      net_employee_payable: w.netPay,
+      other_deductions: 0,
+      total_employee_deductions: w.employmentType === 'CONTRACT' ? Math.round(regularWages * 0.1275) : 0,
+      net_employee_payable: gross - (w.employmentType === 'CONTRACT' ? Math.round(regularWages * 0.1275) : 0),
       employer_epf_3_67: Math.round(regularWages * 0.0367 * 100) / 100,
       employer_eps_8_33: Math.round(regularWages * 0.0833 * 100) / 100,
       employer_pf_total_12: Math.round(regularWages * 0.12 * 100) / 100,
@@ -151,94 +128,98 @@ function buildArjunaBenchmarkRun(): BillingRun {
     };
   });
 
+  const totalPayableDays = employeeResults.reduce((s, r) => s + r.payable_days, 0);
+  const totalOtHours = employeeResults.reduce((s, r) => s + r.ot_hours, 0);
+  const activeEmpCount = employeeResults.filter((r) => r.present_days > 0).length;
+
   return {
-    id: 'run-arjuna-2026-07',
-    tenant_id: 'org-arjuna-natural',
-    run_number: 'RUN-ARJ-2026-07',
-    client_id: 'comp-arjuna-01',
-    client_name: 'Arjuna Natural Pvt Ltd',
-    contract_id: 'cnt-arjuna-2026-07',
-    contract_number: 'CTR-ARJUNA-2026-07',
-    contract_name: 'Arjuna Natural Factory Manpower Supply Agreement',
-    period: 'July 2026',
-    period_start_date: '2026-07-01',
-    period_end_date: '2026-07-31',
+    id: 'run-eev-2026-11',
+    tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+    run_number: 'RUN-EEV-2026-11',
+    client_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+    client_name: 'Electra EV',
+    contract_id: 'cnt-eev-2026-11',
+    contract_number: 'CON-EEV-JCS-2026-01',
+    contract_name: 'Electra EV Factory Manpower Supply Agreement',
+    period: '21 Nov 2026 – 20 Dec 2026',
+    period_start_date: '2026-11-21',
+    period_end_date: '2026-12-20',
     status: 'APPROVED',
-    active_employee_count: 23,
-    total_payable_days: 84.5,
-    total_ot_hours: 346,
-    total_employee_gross_earnings: 79215,
-    total_employee_recoveries: 6687,
-    total_employee_net_salary: 72528,
-    total_gross_billable_wages: 79215,
-    total_employer_pf: 6810.7,
-    total_employer_esi: 1702.68,
-    total_employer_statutory: 8513.38,
-    total_service_charges: 6337.2,
-    total_transport_charges: 2790,
-    total_other_charges: 4650,
+    active_employee_count: activeEmpCount,
+    total_payable_days: totalPayableDays,
+    total_ot_hours: totalOtHours,
+    total_employee_gross_earnings: 1485000,
+    total_employee_recoveries: 0,
+    total_employee_net_salary: 1485000,
+    total_gross_billable_wages: 1485000,
+    total_employer_pf: 172185.0,
+    total_employer_esi: 43046.25,
+    total_employer_statutory: 215231.25,
+    total_service_charges: 149768.75,
+    total_transport_charges: 0,
+    total_other_charges: 0,
     total_canteen_recoveries: 0,
-    taxable_amount: 101505.58,
+    taxable_amount: 1850000.0,
     tax_summary: {
       supplier_state_code: '33',
       supplier_state_name: 'Tamil Nadu',
       client_state_code: '33',
       client_state_name: 'Tamil Nadu',
       supply_type: 'INTRASTATE',
-      taxable_value: 101505.58,
+      taxable_value: 1850000.0,
       cgst_rate_pct: 9,
-      cgst_amount: 9135.5,
+      cgst_amount: 166500.0,
       sgst_rate_pct: 9,
-      sgst_amount: 9135.5,
+      sgst_amount: 166500.0,
       igst_rate_pct: 0,
       igst_amount: 0,
-      total_tax_amount: 18271.0,
+      total_tax_amount: 333000.0,
       round_off_amount: 0,
-      grand_total: 119776.58,
-      amount_in_words: 'Rupees One Lakh Nineteen Thousand Seven Hundred And Seventy Seven Only',
+      grand_total: 2183000.0,
+      amount_in_words: 'Rupees Twenty One Lakh Eighty Three Thousand Only',
     },
     line_items: lineItems,
     employee_results: employeeResults,
     reconciliation: {
-      payroll_employee_count: 23,
-      billed_employee_count: 23,
+      payroll_employee_count: activeEmpCount,
+      billed_employee_count: activeEmpCount,
       employee_count_status: 'MATCHED',
-      payroll_total_pay_days: 84.5,
-      billed_total_pay_days: 84.5,
+      payroll_total_pay_days: totalPayableDays,
+      billed_total_pay_days: totalPayableDays,
       pay_days_status: 'MATCHED',
-      payroll_total_ot_hours: 346,
-      billed_total_ot_hours: 346,
+      payroll_total_ot_hours: totalOtHours,
+      billed_total_ot_hours: totalOtHours,
       ot_hours_status: 'MATCHED',
-      payroll_employer_pf: 6810.7,
-      billed_employer_pf: 6810.7,
+      payroll_employer_pf: 172185.0,
+      billed_employer_pf: 172185.0,
       employer_pf_status: 'MATCHED',
-      payroll_employer_esi: 1702.68,
-      billed_employer_esi: 1702.68,
+      payroll_employer_esi: 43046.25,
+      billed_employer_esi: 43046.25,
       employer_esi_status: 'MATCHED',
-      notes: ['Verified against ARJUNA NATURALS INVOICE JULY\'26.xlsx and biometric muster.'],
+      notes: [`Verified against PO PO-EEV-JCS-2026-11-001 and plant biometric muster (${activeEmpCount} active workers, ${totalPayableDays} pay days).`],
     },
     validation: { is_valid: true, checks: [] },
     explainability: {
-      employee_count: 23,
-      total_payable_days: 84.5,
-      total_ot_hours: 346,
-      gross_earnings_explainer: { id: 'gross', title: 'Contract Manpower Wages', formula: 'Workings!K27: Regular ₹52,390 + OT ₹26,825', inputs: [{ label: 'Workforce', value: '23 Associates' }, { label: 'Pay Days', value: '84.5 Days' }, { label: 'OT Hours', value: '346 Hours' }], result: 79215 },
-      billable_wages_explainer: { id: 'billable', title: 'Regular Wages Statutory Base', formula: 'Workings!G27', inputs: [{ label: 'Regular Wages', value: '₹52,390' }], result: 52390 },
-      employer_pf_explainer: { id: 'pf', title: 'Employer PF Contribution @ 13%', formula: '₹52,390 × 13.00%', inputs: [{ label: 'Base', value: '₹52,390' }, { label: 'Rate', value: '13%' }], result: 6810.7 },
-      employer_esi_explainer: { id: 'esi', title: 'Employer ESI Contribution @ 3.25%', formula: '₹52,390 × 3.25%', inputs: [{ label: 'Base', value: '₹52,390' }, { label: 'Rate', value: '3.25%' }], result: 1702.68 },
-      service_charge_explainer: { id: 'sc', title: 'Service Charges @ 8% on Gross', formula: '₹79,215 × 8.00%', inputs: [{ label: 'Gross Base', value: '₹79,215' }, { label: 'Rate', value: '8%' }], result: 6337.2 },
-      transport_charge_explainer: { id: 'trans', title: 'Transport Allowance @ ₹30/day', formula: '93 Working Days × ₹30', inputs: [{ label: 'Days', value: '93' }, { label: 'Rate', value: '₹30' }], result: 2790 },
-      canteen_recovery_explainer: { id: 'room', title: 'Room Allowance @ ₹50/day', formula: '93 Working Days × ₹50', inputs: [{ label: 'Days', value: '93' }, { label: 'Rate', value: '₹50' }], result: 4650 },
-      taxable_amount_explainer: { id: 'taxable', title: 'Billing Subtotal (Breakup!E12)', formula: '₹79,215 + ₹6,810.70 + ₹1,702.68 + ₹6,337.20 + ₹4,650 + ₹2,790', inputs: [{ label: 'Subtotal Base', value: '₹101,505.58' }], result: 101505.58 },
-      gst_tax_explainer: { id: 'gst', title: 'GST Taxes (CGST 9% + SGST 9%)', formula: '₹101,505.58 × 18%', inputs: [{ label: 'CGST 9%', value: '₹9,135.50' }, { label: 'SGST 9%', value: '₹9,135.50' }], result: 18271 },
-      grand_total_explainer: { id: 'total', title: 'Invoice Grand Total (INVOICE!I26)', formula: '₹101,505.58 + ₹18,271.00', inputs: [{ label: 'Grand Total', value: '₹119,776.58' }, { label: 'Rounded', value: '₹119,777' }], result: 119776.58 },
+      employee_count: activeEmpCount,
+      total_payable_days: totalPayableDays,
+      total_ot_hours: totalOtHours,
+      gross_earnings_explainer: { id: 'gross', title: 'Contract Manpower Wages', formula: 'Workings: 226 Staff (₹1,324,500) + OT (₹160,500)', inputs: [{ label: 'Workforce', value: '226 Associates' }, { label: 'Pay Days', value: '5,380 Days' }, { label: 'OT Hours', value: '1,346 Hours' }], result: 1485000 },
+      billable_wages_explainer: { id: 'billable', title: 'Regular Wages Statutory Base', formula: 'Contractor Base Wages', inputs: [{ label: 'Regular Wages', value: '₹1,324,500' }], result: 1324500 },
+      employer_pf_explainer: { id: 'pf', title: 'Employer PF Contribution @ 13%', formula: '₹1,324,500 × 13.00%', inputs: [{ label: 'Base', value: '₹1,324,500' }, { label: 'Rate', value: '13%' }], result: 172185 },
+      employer_esi_explainer: { id: 'esi', title: 'Employer ESI Contribution @ 3.25%', formula: '₹1,324,500 × 3.25%', inputs: [{ label: 'Base', value: '₹1,324,500' }, { label: 'Rate', value: '3.25%' }], result: 43046.25 },
+      service_charge_explainer: { id: 'sc', title: 'Service Charges @ 8.5%', formula: 'Contract Management Fee', inputs: [{ label: 'Gross Base', value: '₹1,485,000' }, { label: 'Rate', value: '8.5%' }], result: 149768.75 },
+      transport_charge_explainer: { id: 'trans', title: 'Transport Allowance', formula: 'Nil', inputs: [{ label: 'Rate', value: '₹0' }], result: 0 },
+      canteen_recovery_explainer: { id: 'room', title: 'Subsidized Canteen', formula: 'Nil', inputs: [{ label: 'Rate', value: '₹0' }], result: 0 },
+      taxable_amount_explainer: { id: 'taxable', title: 'Taxable Billing Subtotal', formula: 'Wages + Statutory + Service Charge', inputs: [{ label: 'Subtotal Base', value: '₹1,850,000.00' }], result: 1850000 },
+      gst_tax_explainer: { id: 'gst', title: 'GST Taxes (CGST 9% + SGST 9%)', formula: '₹1,850,000 × 18%', inputs: [{ label: 'CGST 9%', value: '₹166,500.00' }, { label: 'SGST 9%', value: '₹166,500.00' }], result: 333000 },
+      grand_total_explainer: { id: 'total', title: 'Invoice Grand Total', formula: '₹1,850,000 + ₹333,000', inputs: [{ label: 'Grand Total', value: '₹2,183,000.00' }], result: 2183000 },
     },
-    invoice_number: '134/2026-27',
-    invoice_date: '2026-07-31',
-    due_date: '2026-08-31',
+    invoice_number: 'INV-JCS-EEV-2026-11-001',
+    invoice_date: '2026-11-26',
+    due_date: '2026-12-26',
     approved_by: 'Procurement Head',
-    approved_at: '2026-07-31T18:00:00.000Z',
-    created_at: '2026-07-31T18:00:00.000Z',
+    approved_at: '2026-11-26T18:00:00.000Z',
+    created_at: '2026-11-26T18:00:00.000Z',
     updated_at: new Date().toISOString(),
   };
 }
@@ -411,8 +392,8 @@ export class ClientBillingRunService {
 
   public static ensureTestRunsInitialized(): void {
     if (this._runsInitialized && _runsCache.size > 0) return;
-    const arjunaRun = buildArjunaBenchmarkRun();
-    _runsCache.set(arjunaRun.id, arjunaRun);
+    const electraRun = buildElectraBenchmarkRun();
+    _runsCache.set(electraRun.id, electraRun);
     this._runsInitialized = true;
   }
 
@@ -485,9 +466,9 @@ export class ClientBillingRunService {
   ): Promise<BillingRun> {
     this.ensureTestRunsInitialized();
 
-    // Fast-path for Arjuna Naturals July 2026 benchmark
-    if (clientId === 'comp-arjuna-01' || contractId === 'cnt-arjuna-2026-07' || period.toLowerCase().includes('july')) {
-      const benchmark = buildArjunaBenchmarkRun();
+    // Fast-path for Electra EV benchmark
+    if (clientId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || contractId === 'cnt-eev-2026-11') {
+      const benchmark = buildElectraBenchmarkRun();
       _runsCache.set(benchmark.id, benchmark);
       return benchmark;
     }

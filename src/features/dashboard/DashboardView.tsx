@@ -407,24 +407,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
 
   // Quick Approval Handlers from Attention Center / Drawer
   const handleApproveRequest = async (id: string, comment?: string) => {
-    await approvalService.executeApproval({
-      approvalId: id,
-      decision: 'Approved',
-      comment,
-      decidedByName: user?.name || user?.email || 'Administrator',
-    });
-    // Immediately reload dashboard state
-    await loadDashboardData();
+    try {
+      await approvalService.executeApproval({
+        approvalId: id,
+        decision: 'Approved',
+        comment,
+        decidedByName: user?.name || user?.email || 'Administrator',
+        organizationId: organization?.id || activeCompany?.organization_id,
+      });
+      showToast('Request approved successfully.', 'success');
+      await loadDashboardData();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to approve request.', 'error');
+    }
   };
 
   const handleRejectRequest = async (id: string, comment?: string) => {
-    await approvalService.executeApproval({
-      approvalId: id,
-      decision: 'Rejected',
-      comment,
-      decidedByName: user?.name || user?.email || 'Administrator',
-    });
-    await loadDashboardData();
+    try {
+      await approvalService.executeApproval({
+        approvalId: id,
+        decision: 'Rejected',
+        comment,
+        decidedByName: user?.name || user?.email || 'Administrator',
+        organizationId: organization?.id || activeCompany?.organization_id,
+      });
+      showToast('Request rejected.', 'info');
+      await loadDashboardData();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to reject request.', 'error');
+    }
   };
 
   // Review item from Attention Center

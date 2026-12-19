@@ -161,6 +161,7 @@ const isItemActive = (itemId: string, currentNav: string): boolean => {
   if (itemId === 'payroll-processing' && (currentNav === 'payroll-processing' || currentNav === 'processing' || currentNav === 'payroll-runs')) return true;
   if (itemId === 'payroll-salary' && (currentNav === 'payroll-salary' || currentNav === 'salary')) return true;
   if (itemId === 'payroll-earnings' && (currentNav === 'payroll-earnings' || currentNav === 'earnings')) return true;
+  if (itemId === 'payroll-incentives' && (currentNav === 'payroll-incentives' || currentNav === 'incentives')) return true;
   if (itemId === 'payroll-deductions' && (currentNav === 'payroll-deductions' || currentNav === 'deductions')) return true;
   if (itemId === 'payroll-statutory' && (currentNav === 'payroll-statutory' || currentNav === 'statutory')) return true;
   if (itemId === 'payroll-claims' && (currentNav === 'payroll-claims' || currentNav === 'claims' || currentNav === 'expense-desk' || currentNav === 'payroll-expenses')) return true;
@@ -225,6 +226,7 @@ const isItemActive = (itemId: string, currentNav: string): boolean => {
       currentNav === '/enrolment'
     ) return true;
   }
+  if (itemId === 'sunday-leave-rules' && (currentNav === 'sunday-leave-rules')) return true;
   if (itemId === 'attendance-rules') {
     if (currentNav === 'biometric' || currentNav === '/biometric' || currentNav === 'biometric-devices' || currentNav === '/biometric/devices') return false;
     if (currentNav === 'attendance-rules' || currentNav === 'rules' || currentNav === 'biometric-rules' || currentNav === 'rules-engine' || currentNav === 'biometric/rules' || currentNav === '/biometric/rules' || currentNav === '/attendance-rules') return true;
@@ -364,7 +366,6 @@ const isItemActive = (itemId: string, currentNav: string): boolean => {
   if (itemId === 'vendor-compliance' && (currentNav === 'vendor-compliance' || currentNav === 'vendor/compliance')) return true;
   if (itemId === 'vendor-leaderboard' && (currentNav === 'vendor-leaderboard' || currentNav === 'vendor/leaderboard')) return true;
   if (itemId === 'vendor-assets' && (currentNav === 'vendor-assets' || currentNav === 'vendor/assets')) return true;
-  if (itemId === 'vendor-communication' && (currentNav === 'vendor-communication' || currentNav === 'vendor/communication')) return true;
   if (itemId === 'vendor-reports' && (currentNav === 'vendor-reports' || currentNav === 'vendor/reports')) return true;
   if (itemId === 'vendor-storage' && (currentNav === 'vendor-storage' || currentNav === 'vendor/storage')) return true;
   if (itemId === 'vendor-audit' && (currentNav === 'vendor-audit' || currentNav === 'vendor/audit')) return true;
@@ -479,6 +480,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
 
   // Subscribe to live tenant plan and feature entitlement updates
   useEffect(() => {
+    const activeOrgId = user?.organization_id;
+    if (activeOrgId && activeOrgId !== 'platform-root') {
+      void featureEntitlementService.syncFromSupabase(activeOrgId);
+    }
+
     const handleEntitlementChange = () => {
       setEntitlementVersion((v) => v + 1);
     };
@@ -493,7 +499,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
       window.removeEventListener('tenant:addons_updated', handleEntitlementChange);
       window.removeEventListener('organization:context_updated', handleEntitlementChange);
     };
-  }, []);
+  }, [user?.organization_id]);
 
   const isRefreshingRef = useRef(false);
   const refreshCountsDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -662,7 +668,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
       items: [
         { id: 'dashboard', label: 'HR Dashboard', icon: LayoutDashboard },
         { id: 'workforce-overview', label: 'Workforce Overview', icon: LineChart },
-        { id: 'executive-overview', label: 'Executive HR Overview', icon: BarChart3 },
+        { id: 'executive-overview', label: 'Executive HR Overview', icon: PieChart },
       ],
     },
     {
@@ -671,24 +677,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'onboarding', label: 'Onboarding Engine', icon: UserPlus, badge: onboardingCount > 0 ? onboardingCount : undefined },
         { id: 'people', label: 'Employee Management', icon: Users, badge: employeeCount > 0 ? employeeCount : undefined },
         { id: 'id-cards', label: 'ID Card Press', icon: CreditCard, badge: 'CMYK' },
-        { id: 'organization', label: 'Organization Architecture', icon: Building2 },
+        { id: 'organization', label: 'Organization Architecture', icon: GitFork },
         { id: 'storage-admin', label: 'Document Vault & Storage', icon: Lock, badge: 'Vault' },
-        { id: 'documents', label: 'Documents & E-Sign', icon: FileText },
-        { id: 'assets', label: 'Asset Management', icon: Package },
+        { id: 'documents', label: 'Documents & E-Sign', icon: FileCheck2 },
+        { id: 'assets', label: 'Asset Management', icon: Laptop },
         { id: 'offboarding', label: 'Offboarding & Exit', icon: UserMinus },
       ],
     },
     {
       groupName: 'CORE ATTENDANCE',
       items: [
-        { id: 'attendance', label: 'Attendance Dashboard', icon: LayoutDashboard },
-        { id: 'attendance-employees', label: 'Employee Attendance', icon: Users, badge: employeeCount > 0 ? employeeCount : undefined },
-        { id: 'attendance-manual', label: 'Manual Punch & Audit', icon: Clock },
+        { id: 'attendance', label: 'Attendance Dashboard', icon: CalendarCheck },
+        { id: 'attendance-employees', label: 'Employee Attendance', icon: UserCheck, badge: employeeCount > 0 ? employeeCount : undefined },
+        { id: 'attendance-manual', label: 'Manual Punch & Audit', icon: Fingerprint },
         { id: 'history', label: 'Attendance History & Ledger', icon: History },
         { id: 'late-early', label: 'Late / Early Tracking', icon: Timer },
-        { id: 'regularization', label: 'Regularization Desk', icon: FileText },
+        { id: 'regularization', label: 'Regularization Desk', icon: FileEdit },
         { id: 'exceptions', label: 'Exceptions Queue', icon: ShieldAlert },
-        { id: 'attendance-reports', label: 'Reports & Scope MIS', icon: BarChart3 },
+        { id: 'attendance-reports', label: 'Reports & Scope MIS', icon: FileSpreadsheet },
       ],
     },
     {
@@ -710,7 +716,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'vendor-attendance', label: 'Attendance & Ingestion', icon: Clock },
         { id: 'vendor-leaderboard', label: 'Performance Analytics', icon: Award },
         { id: 'vendor-assets', label: 'Asset Allocation', icon: Package },
-        { id: 'vendor-communication', label: 'Communication Desk', icon: MessageSquare },
         { id: 'vendor-reports', label: 'Reports & Audit', icon: BarChart3 },
       ],
     },
@@ -738,8 +743,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     {
       groupName: 'WORK & OVERTIME',
       items: [
-        { id: 'overtime', label: 'Overtime Engine', icon: TrendingUp },
-        { id: 'overtime-requests', label: 'Overtime Requests', icon: Clock },
+        { id: 'overtime', label: 'Overtime Engine', icon: Zap },
+        { id: 'overtime-requests', label: 'Overtime Requests', icon: Hourglass },
         { id: 'wfh', label: 'WFH Requests', icon: Laptop },
         { id: 'breaks-workhours', label: 'Breaks & Work Hours', icon: Coffee },
       ],
@@ -758,27 +763,29 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     {
       groupName: 'PAYROLL',
       items: [
-        { id: 'payroll-dashboard', label: 'Payroll Dashboard', icon: LayoutDashboard },
+        { id: 'payroll-dashboard', label: 'Payroll Dashboard', icon: Wallet },
         { id: 'payroll-settings', label: 'Payroll Settings', icon: Settings },
-        { id: 'payroll-statutory', label: 'Statutory & Tax Rules', icon: ShieldCheck },
-        { id: 'payroll-salary', label: 'Salary Structures & Staff', icon: Building2 },
+        { id: 'payroll-statutory', label: 'Statutory & Tax Rules', icon: Scale },
+        { id: 'payroll-salary', label: 'Salary Structures & Staff', icon: Coins },
         { id: 'payroll-earnings', label: 'Earnings & Overtime', icon: TrendingUp },
-        { id: 'payroll-deductions', label: 'Deductions, Loans & LOP', icon: Minus },
+        { id: 'payroll-incentives', label: 'Incentives & Commissions', icon: Award },
+        { id: 'payroll-deductions', label: 'Deductions, Loans & LOP', icon: MinusCircle },
         { id: 'payroll-claims', label: 'Expense Claims & Approvals', icon: Receipt },
         { id: 'payroll-processing', label: 'Payroll Processing & Runs', icon: Play },
         { id: 'payroll-reports', label: 'Payroll Reports & ECR', icon: FileSpreadsheet },
         { id: 'payroll-disbursement', label: 'Bank Disbursement', icon: CreditCard },
         { id: 'payroll-documents', label: 'Digital Payslips & Docs', icon: FileText },
-        { id: 'payroll-fnf', label: 'Full & Final (F&F)', icon: UserMinus },
+        { id: 'payroll-fnf', label: 'Full & Final (F&F)', icon: CheckCircle2 },
       ],
     },
     garmentAdminGroup,
     {
       groupName: 'CLOCKING & DEVICES',
       items: [
-        { id: 'face-attend-dashboard', label: 'JOY FaceAttend', icon: Camera, badge: 'Add-On', badgeVariant: 'info' },
+        { id: 'face-attend-dashboard', label: 'JOY FaceAttend', icon: ScanFace, badge: 'Add-On', badgeVariant: 'info' },
         { id: 'biometric', label: 'Biometric Devices', icon: Cpu },
-        { id: 'attendance-rules', label: 'Biometric Rules & Automation', icon: SlidersHorizontal },
+        { id: 'attendance-rules', label: 'Biometric Rules & Automation', icon: Workflow },
+        { id: 'sunday-leave-rules', label: 'Sunday, CL & LOP Rules', icon: CalendarRange, badge: 'HR' },
         { id: 'mobile-punch-policy', label: 'Mobile Punch Controls', icon: Smartphone, badge: 'Policy' },
         { id: 'gps', label: 'GPS & Mobile Clocking', icon: MapPin },
         { id: 'geofences', label: 'Geofence Boundaries', icon: Crosshair },
@@ -789,9 +796,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     {
       groupName: 'AUDIT & CONTROL',
       items: [
-        { id: 'calculation-audit', label: 'Ledger & Audits', icon: ShieldCheck },
-        { id: 'attendance-corrections', label: 'Attendance Corrections', icon: FileEdit },
-        { id: 'approval-history', label: 'Approval History', icon: History },
+        { id: 'calculation-audit', label: 'Ledger & Audits', icon: BookOpen },
+        { id: 'attendance-corrections', label: 'Attendance Corrections', icon: ArrowRightLeft },
+        { id: 'approval-history', label: 'Approval History', icon: CheckSquare },
         { id: 'attendance-activity-logs', label: 'System Activity Logs', icon: Terminal },
       ],
     },
@@ -902,6 +909,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'history', label: 'Attendance Ledger', icon: Clock },
         { id: 'shifts', label: 'Shifts & Rosters', icon: CalendarRange },
         { id: 'attendance-rules', label: 'Biometric Rules & Automation', icon: SlidersHorizontal },
+        { id: 'sunday-leave-rules', label: 'Sunday, CL & LOP Rules', icon: CalendarRange, badge: 'HR' },
         { id: 'biometric', label: 'Biometric Devices', icon: Cpu },
         { id: 'regularization', label: 'Exceptions & Regularization', icon: AlertTriangle },
         { id: 'overtime', label: 'Overtime Governance', icon: TrendingUp },
@@ -961,7 +969,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
       items: [
         { id: 'dashboard', label: 'HR Dashboard', icon: LayoutDashboard },
         { id: 'workforce-overview', label: 'Workforce Overview', icon: LineChart },
-        { id: 'executive-overview', label: 'Executive HR Overview', icon: BarChart3 },
+        { id: 'executive-overview', label: 'Executive HR Overview', icon: PieChart },
       ],
     },
     {
@@ -970,23 +978,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'onboarding', label: 'Onboarding Engine', icon: UserPlus, badge: onboardingCount > 0 ? onboardingCount : undefined },
         { id: 'people', label: 'Employee Management', icon: Users, badge: employeeCount > 0 ? employeeCount : undefined },
         { id: 'id-cards', label: 'ID Card Press', icon: CreditCard, badge: 'CMYK' },
-        { id: 'organization', label: 'Organization Architecture', icon: Building2 },
-        { id: 'documents', label: 'Documents & E-Sign', icon: FileText },
-        { id: 'assets', label: 'Asset Management', icon: Package },
+        { id: 'organization', label: 'Organization Architecture', icon: GitFork },
+        { id: 'documents', label: 'Documents & E-Sign', icon: FileCheck2 },
+        { id: 'assets', label: 'Asset Management', icon: Laptop },
         { id: 'offboarding', label: 'Offboarding & Exit', icon: UserMinus },
       ],
     },
     {
       groupName: 'CORE ATTENDANCE',
       items: [
-        { id: 'attendance', label: 'Attendance Dashboard', icon: LayoutDashboard },
-        { id: 'attendance-employees', label: 'Employee Attendance', icon: Users, badge: employeeCount > 0 ? employeeCount : undefined },
-        { id: 'attendance-manual', label: 'Manual Punch & Audit', icon: Clock },
+        { id: 'attendance', label: 'Attendance Dashboard', icon: CalendarCheck },
+        { id: 'attendance-employees', label: 'Employee Attendance', icon: UserCheck, badge: employeeCount > 0 ? employeeCount : undefined },
+        { id: 'attendance-manual', label: 'Manual Punch & Audit', icon: Fingerprint },
         { id: 'history', label: 'Attendance History & Ledger', icon: History },
         { id: 'late-early', label: 'Late / Early Tracking', icon: Timer },
-        { id: 'regularization', label: 'Regularization Desk', icon: FileText },
+        { id: 'regularization', label: 'Regularization Desk', icon: FileEdit },
         { id: 'exceptions', label: 'Exceptions Queue', icon: ShieldAlert },
-        { id: 'attendance-reports', label: 'Reports & Scope MIS', icon: BarChart3 },
+        { id: 'attendance-reports', label: 'Reports & Scope MIS', icon: FileSpreadsheet },
       ],
     },
     {
@@ -1008,7 +1016,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'vendor-attendance', label: 'Attendance & Ingestion', icon: Clock },
         { id: 'vendor-leaderboard', label: 'Performance Analytics', icon: Award },
         { id: 'vendor-assets', label: 'Asset Allocation', icon: Package },
-        { id: 'vendor-communication', label: 'Communication Desk', icon: MessageSquare },
         { id: 'vendor-reports', label: 'Reports & Audit', icon: BarChart3 },
       ],
     },
@@ -1028,8 +1035,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     {
       groupName: 'WORK & OVERTIME',
       items: [
-        { id: 'overtime', label: 'Overtime Engine', icon: TrendingUp },
-        { id: 'overtime-requests', label: 'Overtime Requests', icon: Clock },
+        { id: 'overtime', label: 'Overtime Engine', icon: Zap },
+        { id: 'overtime-requests', label: 'Overtime Requests', icon: Hourglass },
         { id: 'wfh', label: 'WFH Requests', icon: Laptop },
         { id: 'breaks-workhours', label: 'Breaks & Work Hours', icon: Coffee },
       ],
@@ -1048,27 +1055,29 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     {
       groupName: 'PAYROLL',
       items: [
-        { id: 'payroll-dashboard', label: 'Payroll Dashboard', icon: LayoutDashboard },
+        { id: 'payroll-dashboard', label: 'Payroll Dashboard', icon: Wallet },
         { id: 'payroll-settings', label: 'Payroll Settings', icon: Settings },
-        { id: 'payroll-statutory', label: 'Statutory & Tax Rules', icon: ShieldCheck },
-        { id: 'payroll-salary', label: 'Salary Structures & Staff', icon: Building2 },
+        { id: 'payroll-statutory', label: 'Statutory & Tax Rules', icon: Scale },
+        { id: 'payroll-salary', label: 'Salary Structures & Staff', icon: Coins },
         { id: 'payroll-earnings', label: 'Earnings & Overtime', icon: TrendingUp },
-        { id: 'payroll-deductions', label: 'Deductions, Loans & LOP', icon: Minus },
+        { id: 'payroll-incentives', label: 'Incentives & Commissions', icon: Award },
+        { id: 'payroll-deductions', label: 'Deductions, Loans & LOP', icon: MinusCircle },
         { id: 'payroll-claims', label: 'Expense Claims & Approvals', icon: Receipt },
         { id: 'payroll-processing', label: 'Payroll Processing & Runs', icon: Play },
         { id: 'payroll-disbursement', label: 'Bank Disbursement', icon: CreditCard },
         { id: 'payroll-reports', label: 'Payroll Reports & ECR', icon: FileSpreadsheet },
         { id: 'payroll-documents', label: 'Digital Payslips & Docs', icon: FileText },
-        { id: 'payroll-fnf', label: 'Full & Final (F&F)', icon: UserMinus },
+        { id: 'payroll-fnf', label: 'Full & Final (F&F)', icon: CheckCircle2 },
       ],
     },
     garmentAdminGroup,
     {
       groupName: 'CLOCKING & DEVICES',
       items: [
-        { id: 'face-attend-dashboard', label: 'JOY FaceAttend', icon: Camera, badge: 'Add-On', badgeVariant: 'info' },
+        { id: 'face-attend-dashboard', label: 'JOY FaceAttend', icon: ScanFace, badge: 'Add-On', badgeVariant: 'info' },
         { id: 'biometric', label: 'Biometric Devices', icon: Cpu },
-        { id: 'attendance-rules', label: 'Biometric Rules & Automation', icon: SlidersHorizontal },
+        { id: 'attendance-rules', label: 'Biometric Rules & Automation', icon: Workflow },
+        { id: 'sunday-leave-rules', label: 'Sunday, CL & LOP Rules', icon: CalendarRange, badge: 'HR' },
         { id: 'mobile-punch-policy', label: 'Mobile Punch Controls', icon: Smartphone, badge: 'Policy' },
         { id: 'gps', label: 'GPS & Mobile Clocking', icon: MapPin },
         { id: 'geofences', label: 'Geofence Boundaries', icon: Crosshair },
@@ -1079,9 +1088,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     {
       groupName: 'AUDIT & CONTROL',
       items: [
-        { id: 'calculation-audit', label: 'Ledger & Audits', icon: ShieldCheck },
-        { id: 'attendance-corrections', label: 'Attendance Corrections', icon: FileEdit },
-        { id: 'approval-history', label: 'Approval History', icon: History },
+        { id: 'calculation-audit', label: 'Ledger & Audits', icon: BookOpen },
+        { id: 'attendance-corrections', label: 'Attendance Corrections', icon: ArrowRightLeft },
+        { id: 'approval-history', label: 'Approval History', icon: CheckSquare },
         { id: 'attendance-activity-logs', label: 'System Activity Logs', icon: Terminal },
         { id: 'realtime-health', label: 'Realtime Sync Health', icon: Activity },
       ],
@@ -1215,6 +1224,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'face-attend-dashboard', label: 'JOY FaceAttend', icon: Camera, badge: 'Add-On', badgeVariant: 'info' },
         { id: 'biometric', label: 'Biometric Devices', icon: Cpu },
         { id: 'attendance-rules', label: 'Biometric Rules & Automation', icon: SlidersHorizontal },
+        { id: 'sunday-leave-rules', label: 'Sunday, CL & LOP Rules', icon: CalendarRange, badge: 'HR' },
         { id: 'mobile-punch-policy', label: 'Mobile Punch Controls', icon: Smartphone, badge: 'Policy' },
         { id: 'gps', label: 'GPS & Mobile Clocking', icon: MapPin },
         { id: 'geofences', label: 'Geofence Boundaries', icon: Crosshair },
@@ -1351,7 +1361,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
       items: [
         { id: 'vendor-dashboard', label: 'Vendor Dashboard', icon: LayoutDashboard },
         { id: 'vendor-tasks', label: 'Tasks & Approvals', icon: CheckSquare },
-        { id: 'vendor-communication', label: 'Notifications & Desk', icon: MessageSquare },
       ],
     },
     {
@@ -1434,9 +1443,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
   })();
 
   // Dynamic tenant-level subscription and feature entitlement resolution
+  const activeOrgId =
+    (currentUser as any)?.organization_id ||
+    (typeof window !== 'undefined'
+      ? localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')
+      : null);
+  const isJawinOrg = activeOrgId === 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+
   const filteredNavGroups = navGroups
     .filter((group) => {
       if (group.groupName === 'GARMENT WORKFORCE' && !garmentEnabled) {
+        return false;
+      }
+
+      if (
+        isJawinOrg &&
+        (group.groupName === 'VENDOR & PROCUREMENT GOVERNANCE' ||
+          group.groupName === 'VENDOR WORKFORCE & FIELD OPS')
+      ) {
         return false;
       }
 
@@ -1456,6 +1480,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => {
+        if (isJawinOrg && (item.id === 'client-billing' || item.id.startsWith('vendor'))) {
+          return false;
+        }
+
         // 1. Centralized Module Registry Item Visibility & Dependency Check
         if (!moduleRegistryService.isNavItemVisible(item.id, primaryRole)) {
           return false;
@@ -1562,8 +1590,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
 
                           <Icon
                             className={cn(
-                              'w-4 h-4 shrink-0 transition-colors',
-                              isActive ? 'text-[#07563D] stroke-[2.4]' : 'text-gray-400 group-hover:text-gray-600'
+                              'w-4 h-4 shrink-0 transition-all duration-200',
+                              item.id.includes('settings') || item.id.includes('policies')
+                                ? 'group-hover:rotate-45'
+                                : item.id.includes('live') || item.id.includes('adaptive') || item.id.includes('face-attend')
+                                ? 'group-hover:scale-115'
+                                : item.id.includes('dashboard') || item.id.includes('overview') || item.id.includes('reports')
+                                ? 'group-hover:scale-110 group-hover:-translate-y-0.5'
+                                : 'group-hover:scale-110 group-hover:translate-x-0.5',
+                              isActive && (item.id.includes('live') || item.id.includes('adaptive')) && 'animate-pulse',
+                              isActive ? 'text-[#07563D] stroke-[2.4]' : 'text-gray-400 group-hover:text-emerald-700'
                             )}
                           />
 

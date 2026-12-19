@@ -33,11 +33,13 @@ export class ESIUploadBuilderService {
       const isEsiApplicable = emp.esic_employee > 0 || emp.gross_fixed <= 21000;
       if (!isEsiApplicable) continue;
 
-      // 1. IP Number: 10 Digits
-      const rawIp = emp.account_number?.length === 10
-        ? emp.account_number
-        : '5610' + emp.employee_code.replace(/\D/g, '').padStart(6, '0');
-      const ipNumber = rawIp.trim();
+      // 1. IP Number: 10 Digits (from employee ESIC IP number, never bank account)
+      const rawIpDigits = String((emp as any).esic_number || (emp as any).esi_ip_number || '').replace(/\D/g, '');
+      const ipNumber = rawIpDigits.length >= 10
+        ? rawIpDigits.slice(0, 10)
+        : rawIpDigits.length > 0
+          ? rawIpDigits.padStart(10, '0')
+          : '5610' + emp.employee_code.replace(/\D/g, '').padStart(6, '0');
 
       // 2. IP Name: Cleaned to alphabets and spaces
       let ipName = nameOverrides[emp.employee_id] || emp.employee_name;

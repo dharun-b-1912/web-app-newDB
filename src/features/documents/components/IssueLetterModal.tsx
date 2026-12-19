@@ -153,7 +153,7 @@ export const IssueLetterModal: React.FC<IssueLetterModalProps> = ({
         <div className="p-3 bg-blue-50 rounded-xl border border-blue-200 text-blue-900 flex items-start gap-2">
           <FileCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
           <p>
-            Official letters published here will be securely indexed in Supabase and delivered directly to the employee's Flutter mobile app for viewing and e-signature.
+            Official letters published here will be securely indexed in the enterprise document vault and delivered directly to the employee's mobile app for viewing and e-signature.
           </p>
         </div>
 

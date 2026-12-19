@@ -57,6 +57,303 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
   const isReconciled = calculatedNet === totals.netPayable;
   const variance = Math.abs(calculatedNet - totals.netPayable);
 
+  const logoPos = company.logoPosition || 'right';
+  const logoSizeClass =
+    company.logoSize === 'sm' ? 'w-14 h-14' : company.logoSize === 'lg' ? 'w-24 h-24' : 'w-20 h-20';
+  const isMinimalModern =
+    company.templateStyle === 'ModernMinimal' || company.templateStyle === 'CorporateClean';
+
+  const fmtInr = (n: number) =>
+    `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const renderLogoBox = (_clean = true) => (
+    <div
+      className={`${logoSizeClass} flex items-center justify-center overflow-hidden shrink-0 ${
+        company.logoUrl
+          ? 'bg-transparent'
+          : 'rounded-xl border border-slate-200 bg-slate-50 p-1'
+      }`}
+    >
+      {company.logoUrl ? (
+        <img
+          src={company.logoUrl}
+          alt={company.displayName || company.legalName}
+          className="max-h-full max-w-full object-contain"
+          crossOrigin="anonymous"
+          onError={(e) => {
+            (e.target as HTMLElement).style.display = 'none';
+            const fallback = document.getElementById(`doc-logo-fallback-${employee.employeeCode}`);
+            if (fallback) fallback.style.display = 'flex';
+          }}
+        />
+      ) : null}
+      <div
+        id={`doc-logo-fallback-${employee.employeeCode}`}
+        className="font-black text-[#07563D] text-sm tracking-wider items-center justify-center"
+        style={{ display: company.logoUrl ? 'none' : 'flex' }}
+      >
+        {(company.displayName || company.legalName || 'ORG').slice(0, 3).toUpperCase()}
+      </div>
+    </div>
+  );
+
+  if (isMinimalModern) {
+    const showYtd = company.showYtdColumn === true;
+    const reimbursementItems = earnings.filter(
+      e => e.code?.toUpperCase().includes('REIMB') || e.label?.toLowerCase().includes('reimbursement')
+    );
+    const regularEarnings = earnings.filter(
+      e => !e.code?.toUpperCase().includes('REIMB') && !e.label?.toLowerCase().includes('reimbursement')
+    );
+    const totalReimbursements = reimbursementItems.reduce((sum, r) => sum + (r.amount || 0), 0);
+    const grossRegularEarnings = Math.max(0, totals.grossEarnings - totalReimbursements);
+    const maxRows = Math.max(regularEarnings.length, deductions.length, 1);
+
+    return (
+      <div
+        id={id}
+        data-payslip-ref={metadata.payslipNumber}
+        className={`payslip-page w-full max-w-[820px] min-h-[1040px] bg-white text-slate-900 font-sans relative flex flex-col justify-between p-6 sm:p-10 border border-slate-200 rounded-xl shadow-lg mx-auto box-border ${className}`}
+        style={{
+          maxWidth: '820px',
+          width: '100%',
+          minHeight: '1040px',
+          boxSizing: 'border-box',
+          backgroundColor: '#ffffff',
+          color: '#0f172a',
+          fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        }}
+      >
+        <div>
+          {/* Clean Header with Dynamic Logo Placement */}
+          <div
+            className={`pb-4 border-b border-slate-200 flex gap-4 ${
+              logoPos === 'center'
+                ? 'flex-col items-center text-center'
+                : logoPos === 'left'
+                ? 'flex-row items-center justify-start'
+                : 'flex-row items-center justify-between'
+            }`}
+          >
+            {logoPos === 'left' && renderLogoBox(true)}
+            {logoPos === 'center' && renderLogoBox(true)}
+
+            <div className={logoPos === 'center' ? 'text-center' : 'text-left'}>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                {company.legalName || company.displayName}
+              </h1>
+              {company.address && (
+                <p className="text-xs text-slate-500 mt-1 max-w-md leading-relaxed">
+                  {company.address}
+                </p>
+              )}
+              {(company.gstin || company.pan) && (
+                <p className="text-[11px] font-mono text-slate-500 mt-1">
+                  {company.gstin ? `GSTIN: ${company.gstin}` : ''}
+                  {company.gstin && company.pan ? ' · ' : ''}
+                  {company.pan ? `PAN: ${company.pan}` : ''}
+                </p>
+              )}
+            </div>
+
+            {logoPos === 'right' && renderLogoBox(true)}
+          </div>
+
+          {/* Left-Aligned Clean Period Title */}
+          <div className="pt-4 pb-2">
+            <h2 className="text-sm sm:text-base font-bold text-slate-800">
+              Payslip for the month of {payroll.payrollPeriod}
+            </h2>
+          </div>
+
+          {/* EMPLOYEE PAY SUMMARY + NET PAY HIGHLIGHT CARD */}
+          <div className="py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-start justify-between gap-6">
+            <div className="flex-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3">
+                Employee Pay Summary
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">Employee Name</span>
+                  <span className="text-slate-800 font-semibold">: {employee.employeeName}, {employee.employeeCode}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">Designation</span>
+                  <span className="text-slate-800 font-semibold">: {employee.designation}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">Date of Joining</span>
+                  <span className="text-slate-800 font-semibold">: {employee.dateOfJoining || '—'}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">Pay Period</span>
+                  <span className="text-slate-800 font-semibold">: {payroll.payrollPeriod}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">Pay Date</span>
+                  <span className="text-slate-800 font-mono font-semibold">: {payroll.payDate}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">PF A/C Number</span>
+                  <span className="text-slate-800 font-mono font-semibold">: {statutoryDetails.pfNumber || '—'}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-slate-500 w-32 shrink-0">UAN Number</span>
+                  <span className="text-slate-800 font-mono font-semibold">: {statutoryDetails.uan || '—'}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Net Pay Highlight Card */}
+            <div className="sm:w-64 bg-slate-50/80 border border-slate-200 rounded-xl p-4 text-center flex flex-col justify-center shrink-0">
+              <span className="text-[11px] font-semibold text-slate-500">Employee Net Pay</span>
+              <span className="text-2xl font-black font-mono text-[#07563D] mt-1 tracking-tight">
+                {fmtInr(totals.netPayable)}
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1.5 font-medium">
+                Paid Days : <strong className="text-slate-700">{attendance.payableDays}</strong> | LOP Days : <strong className="text-slate-700">{attendance.lopDays}</strong>
+              </span>
+            </div>
+          </div>
+
+          {/* EARNINGS & DEDUCTIONS SIDE-BY-SIDE TABLE */}
+          <div className="mt-5 border border-slate-200 rounded-lg overflow-hidden">
+            <table className="w-full text-[11px] border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-600">
+                  <th className="py-2 px-2 text-left">Earnings</th>
+                  <th className="py-2 px-2 text-right whitespace-nowrap">Amount</th>
+                  {showYtd && <th className="py-2 px-2 text-right whitespace-nowrap border-r border-slate-200">YTD</th>}
+                  <th className={`py-2 px-2 text-left ${!showYtd ? 'border-l border-slate-200' : ''}`}>Deductions</th>
+                  <th className="py-2 px-2 text-right whitespace-nowrap">Amount</th>
+                  {showYtd && <th className="py-2 px-2 text-right whitespace-nowrap">YTD</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {Array.from({ length: maxRows }).map((_, idx) => {
+                  const earn = regularEarnings[idx];
+                  const ded = deductions[idx];
+                  const isAdvanceOrLoan =
+                    ded &&
+                    (ded.code?.toUpperCase().includes('ADV') ||
+                      ded.code?.toUpperCase().includes('LOAN') ||
+                      ded.label?.toLowerCase().includes('advance'));
+                  const cleanDedLabel = ded
+                    ? ded.label
+                        .replace(/\s*\([^)]*%[^)]*\)/g, '')
+                        .replace(/\s+\d+(\.\d+)?%/g, '')
+                        .trim()
+                    : '';
+                  return (
+                    <tr key={idx} className="hover:bg-slate-50/40">
+                      <td className="py-2 px-2 text-slate-700 font-medium">{earn ? earn.label : ''}</td>
+                      <td className="py-2 px-2 text-right font-sans font-semibold tabular-nums whitespace-nowrap text-slate-900">
+                        {earn ? fmtInr(earn.amount) : ''}
+                      </td>
+                      {showYtd && (
+                        <td className="py-2 px-2 text-right font-sans tabular-nums whitespace-nowrap text-slate-500 border-r border-slate-200">
+                          {earn ? fmtInr(earn.ytdAmount ?? earn.amount) : ''}
+                        </td>
+                      )}
+                      <td className={`py-2 px-2 text-slate-700 font-medium ${!showYtd ? 'border-l border-slate-200' : ''}`}>
+                        {ded ? (
+                          <span className="inline-flex items-center gap-1 flex-wrap">
+                            <span>{cleanDedLabel}</span>
+                            {isAdvanceOrLoan && (
+                              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-amber-100 text-amber-800 uppercase">
+                                Recovery
+                              </span>
+                            )}
+                          </span>
+                        ) : ''}
+                      </td>
+                      <td className="py-2 px-2 text-right font-sans font-semibold tabular-nums whitespace-nowrap text-slate-900">
+                        {ded ? fmtInr(ded.amount) : ''}
+                      </td>
+                      {showYtd && (
+                        <td className="py-2 px-2 text-right font-sans tabular-nums whitespace-nowrap text-slate-500">
+                          {ded ? fmtInr(ded.ytdAmount ?? ded.amount) : ''}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
+                  <td className="py-2 px-2">Gross Earnings</td>
+                  <td className="py-2 px-2 text-right font-sans tabular-nums whitespace-nowrap">{fmtInr(grossRegularEarnings)}</td>
+                  {showYtd && <td className="py-2 px-2 border-r border-slate-200" />}
+                  <td className={`py-2 px-2 ${!showYtd ? 'border-l border-slate-200' : ''}`}>Total Deductions</td>
+                  <td className="py-2 px-2 text-right font-sans tabular-nums whitespace-nowrap text-rose-700">{fmtInr(totals.totalDeductions)}</td>
+                  {showYtd && <td className="py-2 px-2" />}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          {/* REIMBURSEMENTS SECTION */}
+          <div className="mt-4 border border-slate-200 rounded-lg overflow-hidden">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100/80 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
+                  <th className="py-2 px-3 text-left">Reimbursements</th>
+                  <th className="py-2 px-3 text-right">Amount</th>
+                  {showYtd && <th className="py-2 px-3 text-right">YTD</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {reimbursementItems.length > 0 ? (
+                  reimbursementItems.map((r, i) => (
+                    <tr key={i}>
+                      <td className="py-2 px-3 text-slate-700 font-medium">{r.label}</td>
+                      <td className="py-2 px-3 text-right font-mono text-slate-900">{fmtInr(r.amount)}</td>
+                      {showYtd && (
+                        <td className="py-2 px-3 text-right font-mono text-slate-500">
+                          {fmtInr(r.ytdAmount ?? r.amount)}
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td className="py-2 px-3 text-slate-500">No Reimbursements This Period</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-500">{fmtInr(0)}</td>
+                    {showYtd && <td className="py-2 px-3 text-right font-mono text-slate-400">{fmtInr(0)}</td>}
+                  </tr>
+                )}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
+                  <td className="py-2 px-3">Total Reimbursement</td>
+                  <td className="py-2 px-3 text-right font-mono text-[#07563D]">{fmtInr(totalReimbursements)}</td>
+                  {showYtd && <td className="py-2 px-3" />}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          {/* TOTAL NET PAYABLE BAR */}
+          <div className="mt-6 bg-emerald-50/40 border border-slate-200 border-l-4 border-l-[#07563D] rounded-lg p-4 space-y-1">
+            <div className="text-sm font-bold text-slate-900 flex flex-wrap items-baseline gap-2">
+              <span>Total Net Payable</span>
+              <span className="font-mono text-base text-[#07563D]">{fmtInr(totals.netPayable)}</span>
+              <span className="text-xs font-normal text-slate-600">({totals.netPayableInWords})</span>
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Total Net Payable = ((Gross Earnings - Total Deductions){totalReimbursements > 0 ? ' + Reimbursements' : ''})
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="pt-6 text-center text-[11px] text-slate-400">
+          {company.footerText || '- This is a system generated payslip -'}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       id={id}
@@ -213,7 +510,12 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
             </div>
             <div className="p-2 sm:p-2.5 bg-amber-50">
               <span className="text-[10px] font-extrabold text-amber-800 uppercase block">OVERTIME (OT)</span>
-              <strong className="text-sm sm:text-base font-black font-mono text-amber-950">{attendance.overtimeHours || 0} Hrs</strong>
+              <strong className="text-sm sm:text-base font-black font-mono text-amber-950">
+                {(() => {
+                  const otEarning = earnings.find(e => e.code === 'OT_WAGES');
+                  return otEarning?.units || `${attendance.overtimeHours || 0} Hrs`;
+                })()}
+              </strong>
             </div>
           </div>
 
@@ -241,15 +543,18 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {earnings.map((e) => (
-                    <tr key={e.code} className="hover:bg-slate-50/60">
-                      <td className="p-2 font-semibold text-slate-900 text-xs">{e.label}</td>
+                  {earnings.map((e) => {
+                    const isHighlightedOt = e.code === 'OT_WAGES' && String(e.units || '').includes('Sun');
+                    return (
+                    <tr key={e.code} className={isHighlightedOt ? 'bg-amber-50/90 border-l-4 border-l-amber-500' : 'hover:bg-slate-50/60'}>
+                      <td className={`p-2 font-semibold text-xs ${isHighlightedOt ? 'text-amber-950 font-bold' : 'text-slate-900'}`}>{e.label}</td>
                       <td className="p-2 text-center text-slate-600 text-xs font-mono">{e.units || '—'}</td>
                       <td className="p-2 text-right font-mono font-bold text-slate-950 text-xs">
                         ₹{e.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
 
@@ -304,15 +609,18 @@ export const PayslipDocument: React.FC<PayslipDocumentProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {earnings.map((e) => (
-                    <tr key={e.code} className="hover:bg-slate-50/60">
-                      <td className="p-2 font-semibold text-slate-900 text-xs">{e.label}</td>
+                  {earnings.map((e) => {
+                    const isHighlightedOt = e.code === 'OT_WAGES' && String(e.units || '').includes('Sun');
+                    return (
+                    <tr key={e.code} className={isHighlightedOt ? 'bg-amber-50/90 border-l-4 border-l-amber-500' : 'hover:bg-slate-50/60'}>
+                      <td className={`p-2 font-semibold text-xs ${isHighlightedOt ? 'text-amber-950 font-bold' : 'text-slate-900'}`}>{e.label}</td>
                       <td className="p-2 text-center text-slate-600 text-xs font-mono">{e.units || '—'}</td>
                       <td className="p-2 text-right font-mono font-bold text-slate-950 text-xs">
                         ₹{e.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               <div className="p-2 bg-emerald-50 border-t border-emerald-200 flex items-center justify-between text-xs font-black">

@@ -35,6 +35,10 @@ export interface PayslipDocumentModel {
     legalName: string;
     displayName: string;
     logoUrl?: string;
+    logoPosition?: 'left' | 'center' | 'right';
+    logoSize?: 'sm' | 'md' | 'lg';
+    templateStyle?: 'TamilNaduStandardGrid' | 'ModernMinimal' | 'CorporateClean' | 'ContractWorker' | 'DailyWage';
+    showYtdColumn?: boolean;
     address?: string;
     branch?: string;
     city?: string;

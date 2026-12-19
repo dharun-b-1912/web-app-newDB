@@ -12,7 +12,7 @@ import {
   Sparkles,
   Save,
 } from 'lucide-react';
-import { supabase, isSupabaseEnabled } from '../../../lib/supabase';
+import { supabase, supabaseAdmin, isSupabaseEnabled } from '../../../lib/supabase';
 import { useToast } from '../../../components/ui/Toast';
 import { hrEventBus } from '../../../services/hrEventBus';
 import { attendanceApi } from '../../../services/attendanceApi';
@@ -124,9 +124,14 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
         return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       }
     }
-    const match = timeStr.match(/(\d{1,2}):(\d{2})/);
+    const match = timeStr.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
     if (match) {
-      return `${match[1].padStart(2, '0')}:${match[2]}`;
+      let hh = parseInt(match[1], 10);
+      const mm = match[2];
+      const meridiem = (match[3] || '').toUpperCase();
+      if (meridiem === 'PM' && hh < 12) hh += 12;
+      if (meridiem === 'AM' && hh === 12) hh = 0;
+      return `${String(hh).padStart(2, '0')}:${mm}`;
     }
     return '09:30';
   }
@@ -182,7 +187,8 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
         ? new Date(`${dateStr}T${checkOutTime}:00+05:30`).toISOString()
         : null;
 
-      if (isSupabaseEnabled && supabase) {
+      const db = supabaseAdmin || supabase;
+      if (isSupabaseEnabled && db) {
         // 1. Upsert into attendance_daily with strict schema columns
         const dailyPayload = {
           organization_id: orgId,
@@ -197,26 +203,29 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
           late_entry_minutes: 0,
           early_exit_minutes: 0,
           overtime_minutes: 0,
-          is_regularized: true,
+          is_regularized: dbStatus !== 'ABSENT',
           unauthorized_checkout_reason: reason.trim() ? `Manual Override: ${reason.trim()}` : 'Manual Override',
           updated_at: new Date().toISOString(),
         };
 
-        const { error: dailyErr } = await supabase
+        const { error: dailyErr } = await db
           .from('attendance_daily')
           .upsert(dailyPayload, { onConflict: 'employee_id,attendance_date' });
 
         if (dailyErr) {
           console.warn('[ManualAttendanceModal] Upsert direct notice, attempting update by match:', dailyErr);
-          await supabase
+          const { error: updateErr } = await db
             .from('attendance_daily')
             .update(dailyPayload)
             .eq('employee_id', employee.id)
             .eq('attendance_date', dateStr);
+          if (updateErr) {
+            throw new Error(updateErr.message || dailyErr.message);
+          }
         }
 
         // 2. Insert compliance audit ledger in attendance_regularizations
-        await supabase.from('attendance_regularizations').insert({
+        await db.from('attendance_regularizations').insert({
           organization_id: orgId,
           employee_id: employee.id,
           attendance_date: dateStr,
@@ -230,7 +239,7 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
 
         // 3. Optional recalculation RPC trigger
         try {
-          await supabase.rpc('fn_recalculate_daily_attendance', { p_employee_id: employee.id, p_date: dateStr });
+          await db.rpc('fn_recalculate_daily_attendance', { p_employee_id: employee.id, p_date: dateStr });
         } catch {}
       }
 

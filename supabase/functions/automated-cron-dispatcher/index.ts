@@ -213,30 +213,32 @@ serve(async (req: Request) => {
     ) {
       const taskStart = Date.now();
       try {
-        const todayStr = dateParam || new Date().toISOString().split("T")[0];
+        const todayStr =
+          dateParam ||
+          new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0];
         const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
 
-        // 1. Fetch staff checked in today
+        // 1. Fetch staff checked in today (covers both Mobile 'IN' and Biometric 'CHECK_IN')
         const { data: activePunches, error: punchErr } = await supabase
           .from("attendance_punches")
           .select("employee_id, organization_id, punch_type, punch_time")
-          .gte("punch_time", `${todayStr}T00:00:00`)
+          .eq("attendance_date", todayStr)
           .order("punch_time", { ascending: true });
 
         if (punchErr) throw punchErr;
 
-        // Determine who is currently clocked in (latest punch is 'IN')
+        // Determine who is currently clocked in (latest punch is 'IN' or 'CHECK_IN')
         const empPunchMap = new Map<string, { punch_type: string; org_id: string }>();
         (activePunches || []).forEach((p: any) => {
           empPunchMap.set(p.employee_id, {
-            punch_type: p.punch_type,
+            punch_type: String(p.punch_type || "").toUpperCase(),
             org_id: p.organization_id,
           });
         });
 
         const clockedInEmpIds: string[] = [];
         empPunchMap.forEach((val, empId) => {
-          if (val.punch_type === "IN") {
+          if (val.punch_type === "IN" || val.punch_type === "CHECK_IN") {
             clockedInEmpIds.push(empId);
           }
         });

@@ -58,13 +58,13 @@ class NotificationRealtimeEngine {
       this.unsubTable = realtimeChannelManager.subscribeToTable('notification_events', (payload) => {
         if (payload.eventType === 'INSERT') {
           const row = payload.new;
-          // Filter in-memory by recipient or tenant or platform scope
-          if (
-            row.recipient_user_id === params.userId ||
-            (params.organizationId && row.organization_id === params.organizationId) ||
-            params.isSuperAdmin ||
-            params.isPlatformStaff
-          ) {
+          const isPersonalMatch = Boolean(row.recipient_user_id && row.recipient_user_id === params.userId);
+          const isOrgAnnouncement = Boolean(
+            !row.recipient_user_id &&
+            params.organizationId &&
+            row.organization_id === params.organizationId
+          );
+          if (isPersonalMatch || isOrgAnnouncement) {
             this.handleEventInsert(payload);
           }
         }

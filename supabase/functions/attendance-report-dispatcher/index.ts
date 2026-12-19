@@ -39,6 +39,12 @@ interface DispatchRequestBody {
   requesterPhone?: string;
   requesterName?: string;
   force?: boolean;
+  shift_code?: string;
+  shift_name?: string;
+  shift_phase?: "CHECK_IN" | "CHECK_OUT";
+  department?: string;
+  departments?: string[];
+  report_scope?: "OVERALL" | "DEPARTMENT";
 }
 
 // Meta WhatsApp Cloud API credentials
@@ -122,11 +128,25 @@ serve(async (req: Request) => {
     const isMorning = slot === "MORNING";
     const isWeekly = slot === "WEEKLY";
     const isMonthly = slot === "MONTHLY";
+    const shiftCode = body.shift_code && body.shift_code !== "ALL" ? String(body.shift_code).trim() : "";
+    const shiftPhase = body.shift_phase === "CHECK_OUT" ? "CHECK_OUT" : "CHECK_IN";
+    const isShiftDispatch = Boolean(shiftCode);
+    const requestedDepartments = Array.from(
+      new Set([
+        ...(Array.isArray(body.departments) ? body.departments : []),
+        ...(body.department && body.department !== "ALL" ? [body.department] : []),
+      ]
+        .map((d) => String(d || "").trim())
+        .filter((d) => d.length > 0 && d.toUpperCase() !== "ALL"))
+    );
+    const requestedDeptSet = new Set(requestedDepartments.map((d) => d.toLowerCase()));
+    const isDepartmentScoped = body.report_scope === "DEPARTMENT" || requestedDepartments.length > 0;
+    const deptScopeLabel = requestedDepartments.join(" / ");
 
     // Deduplication Guard:
     // 1. For AUTOMATED_SCHEDULE runs, skip if already ran today (in IST) or currently IN_PROGRESS
     // 2. For ANY mode (including MANUAL_DISPATCH), prevent rapid duplicate triggers within 60 seconds for the same org + slot + date
-    if (scheduleRow && (isMorning || slot === "EVENING")) {
+    if (scheduleRow && !isShiftDispatch && (isMorning || slot === "EVENING")) {
       const lastRunAt = isMorning ? scheduleRow.last_morning_run_at : scheduleRow.last_evening_run_at;
       const lastStatus = isMorning ? scheduleRow.last_morning_status : scheduleRow.last_evening_status;
 
@@ -261,28 +281,64 @@ serve(async (req: Request) => {
       waPdfFilename = `JOY_Evening_${todayStr}.pdf`;
     }
 
-    // 3. Query All Active Employees for this Tenant
-    const { data: employees, error: empErr } = await supabase
+    if (isShiftDispatch) {
+      const safeShift = shiftCode.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const phaseLabel = shiftPhase === "CHECK_OUT" ? "Check-Out & OT Reconciliation" : "Check-In & Turnout";
+      const shiftDisplay = body.shift_name ? `${shiftCode} (${body.shift_name})` : shiftCode;
+      const safeDept = isDepartmentScoped && deptScopeLabel
+        ? `_${deptScopeLabel.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+        : "_OVERALL";
+      const scopePrefix = isDepartmentScoped && deptScopeLabel
+        ? `[Dept: ${deptScopeLabel}] `
+        : "[Overall Plant MIS] ";
+      slotTag = `${safeShift}_${shiftPhase}${safeDept}`;
+      slotSheetName = `${safeShift}_${shiftPhase}`;
+      slotLabel = `${scopePrefix}${shiftDisplay} — ${phaseLabel}`;
+      waPdfFilename = `JOY_${safeShift}_${shiftPhase}${safeDept}_${todayStr}.pdf`;
+    } else if (isDepartmentScoped && deptScopeLabel) {
+      const safeDept = deptScopeLabel.replace(/[^a-zA-Z0-9_-]/g, "_");
+      slotTag = `${slotTag}_${safeDept}`;
+      slotLabel = `[Dept: ${deptScopeLabel}] ${slotLabel}`;
+      waPdfFilename = `JOY_${safeDept}_${todayStr}.pdf`;
+    }
+
+    // 3. Query All Active Employees for this Tenant (filter terminated/resigned in JS to avoid enum cast errors)
+    const { data: rawEmployees, error: empErr } = await supabase
       .from("employees")
       .select("id, employee_code, first_name, last_name, display_name, work_email, personal_email, department_id, designation_id, employment_type, employment_status, doj")
       .eq("organization_id", orgId)
-      .neq("employment_status", "TERMINATED")
+      .is("deleted_at", null)
       .order("employee_code", { ascending: true });
 
     if (empErr) {
       console.warn("[EdgeFunction] Error fetching employees:", empErr);
     }
 
-    const empList = employees || [];
-    const totalHeadcount = empList.length;
+    const excludedStatuses = new Set(["TERMINATED", "RESIGNED", "INACTIVE", "SUSPENDED", "EXIT", "LEFT"]);
+    const empList = (rawEmployees || []).filter((e: any) => {
+      const st = String(e.employment_status || "ACTIVE").trim().toUpperCase();
+      return !excludedStatuses.has(st);
+    });
+    let totalHeadcount = empList.length;
 
     // STRICT EMPTY DATA GUARD: Never dispatch empty / 0-headcount reports to executive leadership
     if (totalHeadcount === 0) {
       console.warn(`[EdgeFunction] Guard Triggered: Refusing to dispatch report for ${todayStr} because organization ${orgId} has 0 employee records. Aborting dispatch.`);
+      if (isAutomated && orgId && !isShiftDispatch) {
+        const errUpdate: any = { updated_at: new Date().toISOString() };
+        if (isMorning) {
+          errUpdate.last_morning_status = "ERROR";
+          errUpdate.last_morning_message = empErr ? `Employee query error: ${empErr.message}` : "Zero active workforce records found.";
+        } else {
+          errUpdate.last_evening_status = "ERROR";
+          errUpdate.last_evening_message = empErr ? `Employee query error: ${empErr.message}` : "Zero active workforce records found.";
+        }
+        await supabase.from("attendance_report_schedules").update(errUpdate).eq("organization_id", orgId);
+      }
       return new Response(
         JSON.stringify({
           success: false,
-          error: "Zero workforce records found for organization. Dispatch aborted to prevent empty report delivery.",
+          error: empErr ? `Employee query error: ${empErr.message}` : "Zero workforce records found for organization. Dispatch aborted to prevent empty report delivery.",
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -296,7 +352,8 @@ serve(async (req: Request) => {
       .select("*")
       .eq("organization_id", orgId)
       .eq("is_active", true)
-      .eq("is_verified", true);
+      .eq("is_verified", true)
+      .lte("verified_at", nowUtc.toISOString());
 
     if (dbRecipientsErr) {
       console.warn("[EdgeFunction] Warning reading mis_report_recipients:", dbRecipientsErr.message);
@@ -304,8 +361,21 @@ serve(async (req: Request) => {
 
     const authorizedRecipients = dbRecipients || [];
 
-    // Filter recipients matching slot/reportType
+    // Filter recipients matching slot/reportType and scope (OVERALL vs DEPARTMENT)
     const slotMatchingRecipients = authorizedRecipients.filter((r) => {
+      const recScope = String(r.workforce_scope || "ORGANIZATION").toUpperCase();
+      if (isDepartmentScoped) {
+        if (recScope !== "DEPARTMENT") return false;
+        const recDepts = Array.isArray(r.permitted_departments)
+          ? r.permitted_departments.map((d: unknown) => String(d || "").trim().toLowerCase())
+          : [];
+        if (requestedDeptSet.size > 0 && !recDepts.some((d: string) => requestedDeptSet.has(d))) {
+          return false;
+        }
+      } else {
+        if (recScope === "DEPARTMENT") return false;
+      }
+
       if (body.mode === "AUTOMATED_SCHEDULE") {
         const matchesSlot = isMorning ? r.scheduled_morning !== false : r.scheduled_evening !== false;
         const matchesReport = Array.isArray(r.permitted_report_types)
@@ -331,13 +401,13 @@ serve(async (req: Request) => {
       } else {
         targetRecipients = [];
       }
-    } else if (slotMatchingRecipients.length > 0) {
-      targetRecipients = slotMatchingRecipients
+    } else if (slotMatchingRecipients.length > 0 || (scheduleRow && Array.isArray(scheduleRow.recipients) && scheduleRow.recipients.length > 0)) {
+      const misEmails = slotMatchingRecipients
         .filter((r) => Array.isArray(r.delivery_channels) ? r.delivery_channels.includes("EMAIL") : true)
         .map((r) => r.email)
         .filter(Boolean);
-    } else if (scheduleRow && Array.isArray(scheduleRow.recipients) && scheduleRow.recipients.length > 0) {
-      targetRecipients = scheduleRow.recipients;
+      const schedEmails = (!isDepartmentScoped && scheduleRow && Array.isArray(scheduleRow.recipients)) ? scheduleRow.recipients : [];
+      targetRecipients = [...misEmails, ...schedEmails];
     } else {
       const detected = empList
         .filter((e) => {
@@ -519,7 +589,7 @@ serve(async (req: Request) => {
     };
 
     // 12. Build Rich AttendanceReportRow[]
-    const rows: AttendanceReportRow[] = empList.map((emp) => {
+    let rows: AttendanceReportRow[] = empList.map((emp) => {
       const rec = dailyMap.get(emp.id) || dailyMap.get(emp.employee_code) || {};
       const empPunches = punchMap.get(emp.id) || punchMap.get(emp.employee_code) || [];
 
@@ -700,6 +770,35 @@ serve(async (req: Request) => {
         },
       };
     });
+
+    // 12b. Apply Shift-Wise & Multi-Department Filtering
+    if (isShiftDispatch) {
+      const targetShiftUpper = shiftCode.toUpperCase();
+      rows = rows.filter((r) => {
+        const sc = String(r.shift?.shift_code || r.roster?.shift_code || "").toUpperCase();
+        return sc === targetShiftUpper;
+      });
+    }
+    if (requestedDeptSet.size > 0) {
+      rows = rows.filter((r) => {
+        const deptName = String(r.emp?.department_name || "").trim().toLowerCase();
+        const deptId = String(r.emp?.department_id || "").trim().toLowerCase();
+        return requestedDeptSet.has(deptName) || (deptId && requestedDeptSet.has(deptId));
+      });
+    }
+    if (isShiftDispatch || requestedDeptSet.size > 0) {
+      totalHeadcount = rows.length;
+      if (totalHeadcount === 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            skipped: true,
+            message: `No active employees matched ${isShiftDispatch ? `shift ${shiftCode}` : "criteria"}${deptScopeLabel ? ` / ${deptScopeLabel}` : ""} for ${todayStr}.`,
+          }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
 
     // 13. Compute Turnout Statistics
     const presentCount = rows.filter(
@@ -1223,14 +1322,14 @@ serve(async (req: Request) => {
       rawWaRecipients = body.whatsAppRecipients;
     } else if (body.mode === "BOT_SELF_SERVICE" && body.requesterPhone) {
       rawWaRecipients = [body.requesterPhone];
-    } else if (slotMatchingRecipients.length > 0) {
-      rawWaRecipients = slotMatchingRecipients
+    } else if (slotMatchingRecipients.length > 0 || (scheduleRow?.whatsapp_recipients && scheduleRow.whatsapp_recipients.length > 0)) {
+      const misPhones = slotMatchingRecipients
         .filter((r) => Array.isArray(r.delivery_channels) ? r.delivery_channels.includes("WHATSAPP") : true)
         .map((r) => r.phone)
         .filter(Boolean);
-    } else if (scheduleRow?.whatsapp_recipients && scheduleRow.whatsapp_recipients.length > 0) {
-      rawWaRecipients = scheduleRow.whatsapp_recipients;
-    } else {
+      const schedPhones = (!isDepartmentScoped && scheduleRow?.whatsapp_recipients && Array.isArray(scheduleRow.whatsapp_recipients)) ? scheduleRow.whatsapp_recipients : [];
+      rawWaRecipients = [...misPhones, ...schedPhones];
+    } else if (!isDepartmentScoped) {
       rawWaRecipients = ["919840209900", "917825906580"];
     }
 
@@ -1337,7 +1436,12 @@ serve(async (req: Request) => {
           `_JOY PeopleHR | Workforce Management_`;
       }
 
-      for (const phone of validWaRecipients) {
+      for (let waIdx = 0; waIdx < validWaRecipients.length; waIdx++) {
+        const phone = validWaRecipients[waIdx];
+        if (waIdx > 0) {
+          // Pace Meta Cloud API sends (1.5s gap) to avoid error 130429 rate limits
+          await new Promise((r) => setTimeout(r, 1500));
+        }
         try {
           const docPayload: any = {
             filename: waPdfFilename,
@@ -1353,81 +1457,120 @@ serve(async (req: Request) => {
 
           let sentMessageId: string | undefined;
           let sendError: string | undefined;
+          const isBotSelfService = body.mode === "BOT_SELF_SERVICE";
 
-          // Step B1: Send via Meta-Approved Utility Template (daily_mis_report_v1) FIRST
-          // Pre-approved Utility template guarantees delivery even when 24h conversation window is closed
-          const matchedRecipient = authorizedRecipients.find((r) => {
-            const p = String(r.phone || "").replace(/\D/g, "");
-            return p === phone || p.endsWith(phone.slice(-10)) || phone.endsWith(p.slice(-10));
-          });
-          const recipientDisplayName = matchedRecipient?.name || "Executive Leadership";
+          // Helper: Sanitize Meta HSM text parameter (no newlines/tabs/excess spaces)
+          const cleanParam = (val: unknown, fallback = "-") =>
+            String(val ?? fallback).replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim() || fallback;
 
-          try {
-            const templatePayload = {
-              messaging_product: "whatsapp",
-              recipient_type: "individual",
-              to: phone,
-              type: "template",
-              template: {
-                name: "daily_mis_report_v1",
-                language: { code: "en" },
-                components: [
-                  {
-                    type: "header",
-                    parameters: [
-                      {
-                        type: "document",
-                        document: whatsAppUploadMediaId
-                          ? { id: whatsAppUploadMediaId, filename: waPdfFilename }
-                          : { link: publicPdfDocUrl, filename: waPdfFilename },
-                      },
-                    ],
-                  },
-                  {
-                    type: "body",
-                    parameters: [
-                      { type: "text", text: recipientDisplayName },
-                      { type: "text", text: `${slotLabel}` },
-                      { type: "text", text: formattedDateForTemplate },
-                      { type: "text", text: companyName },
-                      { type: "text", text: String(totalHeadcount) },
-                      { type: "text", text: `${presentCount} Staff (${turnoutPct}% Turnout)` },
-                      { type: "text", text: String(lateCount) },
-                      { type: "text", text: String(absentCount) },
-                      { type: "text", text: shiftStatusStr },
-                    ],
-                  },
-                  {
-                    type: "button",
-                    sub_type: "quick_reply",
-                    index: 0,
-                    parameters: [
-                      { type: "payload", payload: `ACK_DAILY_MIS_${todayStr.replace(/-/g, "_")}` },
-                    ],
-                  },
-                ],
-              },
-            };
-
-            const tplResp = await fetch(msgUrl, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${META_WA_ACCESS_TOKEN}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(templatePayload),
-            });
-            const tplData = await tplResp.json();
-            if (tplResp.ok && tplData?.messages?.[0]?.id) {
-              sentMessageId = tplData.messages[0].id;
-              console.log(`[EdgeFunction] HSM Template delivered successfully to ${phone}: ${sentMessageId}`);
-            } else {
-              console.warn("[EdgeFunction] HSM Template returned notice, trying direct document fallback:", tplData);
-              sendError = JSON.stringify(tplData?.error || tplData);
+          // When inside 24h bot chat (BOT_SELF_SERVICE), send Direct Document Attachment FIRST
+          // (bypasses Meta template frequency caps & delivers full caption + PDF immediately)
+          if (isBotSelfService) {
+            try {
+              const docResp = await fetch(msgUrl, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${META_WA_ACCESS_TOKEN}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  messaging_product: "whatsapp",
+                  recipient_type: "individual",
+                  to: phone,
+                  type: "document",
+                  document: docPayload,
+                }),
+              });
+              const docData = await docResp.json();
+              if (docResp.ok && docData?.messages?.[0]?.id) {
+                sentMessageId = docData.messages[0].id;
+                console.log(`[EdgeFunction] Direct Document delivered in 24h window to ${phone}: ${sentMessageId}`);
+              } else {
+                sendError = JSON.stringify(docData?.error || docData);
+              }
+            } catch (docErr: any) {
+              sendError = docErr.message;
             }
-          } catch (tplErr: any) {
-            console.warn("[EdgeFunction] HSM Template exception, trying direct document fallback:", tplErr.message);
-            sendError = tplErr.message;
+          }
+
+          // Step B1: Send via Meta-Approved Utility Template (daily_mis_report_v1)
+          // Pre-approved Utility template guarantees delivery even when 24h conversation window is closed
+          if (!sentMessageId) {
+            const cleanTarget = String(phone || "").replace(/\D/g, "");
+            const matchedRecipient = authorizedRecipients.find((r) => {
+              const p = String(r.phone || "").replace(/\D/g, "");
+              if (p.length < 10 || cleanTarget.length < 10) return false;
+              return p === cleanTarget || p.endsWith(cleanTarget.slice(-10)) || cleanTarget.endsWith(p.slice(-10));
+            });
+            const recipientDisplayName = matchedRecipient?.name || "Executive Leadership";
+
+            try {
+              const templatePayload = {
+                messaging_product: "whatsapp",
+                recipient_type: "individual",
+                to: phone,
+                type: "template",
+                template: {
+                  name: "daily_mis_report_v1",
+                  language: { code: "en" },
+                  components: [
+                    {
+                      type: "header",
+                      parameters: [
+                        {
+                          type: "document",
+                          document: whatsAppUploadMediaId
+                            ? { id: whatsAppUploadMediaId, filename: waPdfFilename }
+                            : { link: publicPdfDocUrl, filename: waPdfFilename },
+                        },
+                      ],
+                    },
+                    {
+                      type: "body",
+                      parameters: [
+                        { type: "text", text: cleanParam(recipientDisplayName, "Executive Leadership") },
+                        { type: "text", text: cleanParam(slotLabel, "Attendance MIS Report") },
+                        { type: "text", text: cleanParam(formattedDateForTemplate) },
+                        { type: "text", text: cleanParam(companyName, "Organization") },
+                        { type: "text", text: cleanParam(totalHeadcount, "0") },
+                        { type: "text", text: cleanParam(`${presentCount} Staff (${turnoutPct}% Turnout)`) },
+                        { type: "text", text: cleanParam(lateCount, "0") },
+                        { type: "text", text: cleanParam(absentCount, "0") },
+                        { type: "text", text: cleanParam(shiftStatusStr, "Active") },
+                      ],
+                    },
+                    {
+                      type: "button",
+                      sub_type: "quick_reply",
+                      index: 0,
+                      parameters: [
+                        { type: "payload", payload: `ACK_DAILY_MIS_${todayStr.replace(/-/g, "_")}` },
+                      ],
+                    },
+                  ],
+                },
+              };
+
+              const tplResp = await fetch(msgUrl, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${META_WA_ACCESS_TOKEN}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(templatePayload),
+              });
+              const tplData = await tplResp.json();
+              if (tplResp.ok && tplData?.messages?.[0]?.id) {
+                sentMessageId = tplData.messages[0].id;
+                console.log(`[EdgeFunction] HSM Template delivered successfully to ${phone}: ${sentMessageId}`);
+              } else {
+                console.warn("[EdgeFunction] HSM Template returned notice, trying direct document fallback:", tplData);
+                sendError = JSON.stringify(tplData?.error || tplData);
+              }
+            } catch (tplErr: any) {
+              console.warn("[EdgeFunction] HSM Template exception, trying direct document fallback:", tplErr.message);
+              sendError = tplErr.message;
+            }
           }
 
           // Step B2: Fallback to Direct Document Attachment only if template dispatch was rejected
@@ -1468,6 +1611,17 @@ serve(async (req: Request) => {
               success: true,
               messageId: sentMessageId,
             });
+            try {
+              await supabase.from("communication_dispatch_logs").insert({
+                organization_id: orgId,
+                channel: "WHATSAPP",
+                provider: "META_CLOUD_API",
+                recipient_phone: phone,
+                template_key: isBotSelfService ? "direct_document" : "daily_mis_report_v1",
+                provider_message_id: sentMessageId,
+                status: "QUEUED",
+              });
+            } catch (_) {}
           } else {
             whatsAppResults.push({
               phone,
@@ -1488,7 +1642,7 @@ serve(async (req: Request) => {
     const nowIso = new Date().toISOString();
 
     // 21. Update Supabase Schedule State (for both automated & manual runs so last_*_status never stays stuck in IN_PROGRESS)
-    if (scheduleRow?.id && (isMorning || slot === "EVENING")) {
+    if (scheduleRow?.id && !isShiftDispatch && (isMorning || slot === "EVENING")) {
       const scheduleUpdate: any = {
         updated_at: nowIso,
       };
@@ -1512,7 +1666,8 @@ serve(async (req: Request) => {
     // 22. Record Detailed Channel-Specific Delivery Audit Logs in mis_delivery_audit_logs
     try {
       const auditEntries: any[] = [];
-      const runId = `RUN_${todayStr.replace(/-/g, "")}_${slot}_${Date.now().toString(36)}`;
+      const runId = `RUN_${todayStr.replace(/-/g, "")}_${isShiftDispatch ? `${shiftCode}_${shiftPhase}` : slot}_${Date.now().toString(36)}`;
+      const auditReportType = isShiftDispatch ? `${reportTypeKey}_${shiftCode}_${shiftPhase}` : reportTypeKey;
 
       for (const emailTarget of validRecipients) {
         const recipientRecord = authorizedRecipients.find((r) => r.email?.toLowerCase() === emailTarget.toLowerCase());
@@ -1520,7 +1675,7 @@ serve(async (req: Request) => {
           organization_id: orgId,
           recipient_id: recipientRecord?.id || null,
           run_id: runId,
-          report_type: reportTypeKey,
+          report_type: auditReportType,
           reporting_date: todayStr,
           cutoff_time: istTimeFormatted,
           channel: "EMAIL",
@@ -1534,7 +1689,7 @@ serve(async (req: Request) => {
           file_name: emailPdfFilename,
           document_url: publicPdfDocUrl,
           error_message: emailDispatchResult.error || null,
-          idempotency_key: `${orgId}_${reportTypeKey}_${todayStr}_EMAIL_${emailTarget}`,
+          idempotency_key: `${orgId}_${auditReportType}_${todayStr}_EMAIL_${emailTarget}`,
           metadata: {
             headcount: totalHeadcount,
             present: presentCount,
@@ -1551,7 +1706,7 @@ serve(async (req: Request) => {
           organization_id: orgId,
           recipient_id: recipientRecord?.id || null,
           run_id: runId,
-          report_type: reportTypeKey,
+          report_type: auditReportType,
           reporting_date: todayStr,
           cutoff_time: istTimeFormatted,
           channel: "WHATSAPP",
@@ -1565,7 +1720,7 @@ serve(async (req: Request) => {
           file_name: waPdfFilename,
           document_url: publicPdfDocUrl,
           error_message: waRes.error || null,
-          idempotency_key: `${orgId}_${reportTypeKey}_${todayStr}_WHATSAPP_${waRes.phone}`,
+          idempotency_key: `${orgId}_${auditReportType}_${todayStr}_WHATSAPP_${waRes.phone}`,
           metadata: {
             headcount: totalHeadcount,
             present: presentCount,

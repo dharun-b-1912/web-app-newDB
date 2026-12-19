@@ -28,6 +28,7 @@ import { cn } from '../../../lib/utils';
 import { hrEventBus } from '../../../services/hrEventBus';
 import { ExpenseClaimsView } from './ExpenseClaimsView';
 import { useTenant } from '../../../hooks/useTenant';
+import { getActiveOrgId } from '../../../services/api';
 import { OTPolicyEngine } from '../../../services/payroll/otPolicyEngine';
 import { OTPolicyRecord } from '../../../types/otPolicy';
 import { supabase, supabaseAdmin, isSupabaseEnabled } from '../../../lib/supabase';
@@ -63,7 +64,7 @@ interface IngestedOtEmployeeRow {
 export const EarningsView: React.FC<EarningsViewProps> = ({ initialSubTab }) => {
   const { showToast } = useToast();
   const { organization } = useTenant();
-  const activeOrgId = organization?.id || '0c621892-e938-4707-9957-13534ea32c19';
+  const activeOrgId = organization?.id || getActiveOrgId();
 
   const [subTab, setSubTab] = useState<string>(initialSubTab || 'overtime');
   const [salaries, setSalaries] = useState<EmployeeSalaryAssignment[]>([]);
@@ -76,7 +77,7 @@ export const EarningsView: React.FC<EarningsViewProps> = ({ initialSubTab }) => 
     return (
       OTPolicyEngine.getActivePolicy() || {
         id: '4f2e9871-bc01-4432-8812-76543210abcd',
-        organization_id: '0c621892-e938-4707-9957-13534ea32c19',
+        organization_id: getActiveOrgId(),
         policy_name: 'Standard Company Overtime Policy',
         calculation_method: 'DYNAMIC_MULTIPLIER',
         salary_basis: 'MONTHLY_GROSS',

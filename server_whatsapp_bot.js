@@ -5,6 +5,12 @@
 // ZERO Mock Data | Instant Blue Tick (mark-as-read) | Ultra-Fast Responsive Flow
 // ============================================================================
 
+import {
+  generateShiftReportPdf,
+  generateDepartmentReportPdf,
+  generateEmployeeStatementPdf
+} from './server_report_generator.js';
+
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
 const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_i_pb_iFcxX0BEJFok_XfZA_gZF3W8mj';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzaWFqZW1ycWFrZm5nYXNlaGhpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODQxNDEwOSwiZXhwIjoyMTAzOTkwMTA5fQ.D6xZ3REU8mTG9DmSufj8DnAH6qSyMvbukqyf5z9lvxc';
@@ -90,31 +96,7 @@ export async function alertDevelopers(errorCode, summary, details = '', remediat
     timeStyle: 'medium',
   });
 
-  const alertText = `🚨 *[CRITICAL DEV ALERT]* Joy PeopleHR Sentinel\n━━━━━━━━━━━━━━━━━━━━\n*Incident*: \`${incidentNumber}\` [${severity} · ${sentinelCode}]\n*Service*: Meta WhatsApp Bot Core\n*Occurrences*: ${occurrenceCount}\n*Location*: \`server_whatsapp_bot.js\`\n*Time*: ${timestamp}\n\n*Summary*:\n${summary}\n${details ? `\n*Details*:\n\`\`\`${String(details).slice(0, 300)}\`\`\`` : ''}\n${remediation ? `\n*Action Steps*:\n${remediation}` : ''}\n━━━━━━━━━━━━━━━━━━━━`;
-
-  for (const devPhone of MONITORED_DEVELOPER_PHONES) {
-    try {
-      await fetch(`https://graph.facebook.com/${API_VERSION}/${PHONE_NUMBER_ID}/messages`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${ACCESS_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: devPhone,
-          type: 'text',
-          text: { preview_url: false, body: alertText },
-        }),
-      });
-      console.log(`[WA-DEV-WATCHDOG] Dispatched alert to ${devPhone}`);
-    } catch (e) {
-      console.warn(`[WA-DEV-WATCHDOG] Alert dispatch error to ${devPhone}:`, e?.message || e);
-    }
-  }
-
-  // Also dispatch to Telegram Watchdog Group & Private Chat
+  // Developer / Sentinel alerts route strictly to Telegram Watchdog (never to WhatsApp bot)
   const tgToken = process.env.TELEGRAM_BOT_TOKEN || '9137821052:AAH40OpD041tLdmC0_fheiZbk9_AxGs2TQ0';
   const tgChats = (process.env.TELEGRAM_CHAT_ID || '-5189746331,9155594412').split(',').map(s => s.trim()).filter(Boolean);
 
@@ -192,14 +174,17 @@ export async function supabaseFetch(endpoint, options = {}) {
   }
 }
 
-// ── Upstash Redis Helper ────────────────────────────────────────────────────
+// ── Upstash Redis Helper (Multi-tenant Persistent Storage) ──────────────────
 async function redisCmd(command, ...args) {
   if (!UPSTASH_URL || !UPSTASH_TOKEN) return null;
   try {
-    const encodedArgs = args.map(a => encodeURIComponent(String(a))).join('/');
-    const url = `${UPSTASH_URL}/${command}${encodedArgs ? '/' + encodedArgs : ''}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${UPSTASH_TOKEN}` },
+    const res = await fetch(UPSTASH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${UPSTASH_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([command, ...args]),
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -208,6 +193,52 @@ async function redisCmd(command, ...args) {
     console.warn(`[Upstash Redis Error] ${command}:`, err.message);
     return null;
   }
+}
+
+// ── Multi-Tenant Session Management (survives deploys & restarts) ───────────
+export async function getSession(phone) {
+  const clean = normalizePhone(phone);
+  let session = activeSessions.get(clean);
+  if (session) return session;
+
+  try {
+    const remote = await redisCmd('get', `wa:session:${clean}`);
+    if (remote) {
+      session = typeof remote === 'string' ? JSON.parse(remote) : remote;
+      activeSessions.set(clean, session);
+      return session;
+    }
+  } catch (e) {
+    console.warn('[WA-Session] Failed to fetch session from Redis:', e.message);
+  }
+
+  session = {
+    phone: clean,
+    authStatus: 'UNAUTHENTICATED',
+    state: 'INIT',
+    lastActive: Date.now(),
+    last_inbound_timestamp: Date.now(),
+    employee: null,
+    pendingAccounts: [],
+  };
+  activeSessions.set(clean, session);
+  return session;
+}
+
+export async function saveSession(phone, session) {
+  const clean = normalizePhone(phone);
+  session.lastActive = Date.now();
+  activeSessions.set(clean, session);
+  try {
+    await redisCmd('set', `wa:session:${clean}`, JSON.stringify(session), 'EX', 172800); // 48h TTL
+  } catch (e) {
+    console.warn('[WA-Session] Failed to save session to Redis:', e.message);
+  }
+}
+
+export function isWithin24HourWindow(session) {
+  if (!session || !session.last_inbound_timestamp) return false;
+  return (Date.now() - session.last_inbound_timestamp) < 24 * 60 * 60 * 1000;
 }
 
 // ── Meta WhatsApp Cloud API: Mark-As-Read (BLUE TICK) ────────────────────────
@@ -260,6 +291,9 @@ export async function sendMetaInteractive(to, interactivePayload) {
 
     const data = await res.json();
     if (!res.ok) {
+      if (data?.error?.code === 131047) {
+        console.warn(`[WhatsApp 24h Window] 24-hour customer service window closed for ${cleanTo}. Template re-engagement required.`);
+      }
       console.error('[WhatsApp Bot Engine] Meta Send Error:', JSON.stringify(data));
       return { success: false, error: data };
     }
@@ -290,6 +324,9 @@ export async function sendMetaText(to, text) {
     });
     const data = await res.json();
     if (!res.ok) {
+      if (data?.error?.code === 131047) {
+        console.warn(`[WhatsApp 24h Window] 24-hour customer service window closed for ${cleanTo}. Template re-engagement required.`);
+      }
       console.error('[WhatsApp Bot Engine] Meta Send Text Error:', JSON.stringify(data));
       return { success: false, error: data };
     }
@@ -513,16 +550,60 @@ export async function logCommunicationDispatch(params) {
 async function lookupEmployeeAccounts(phone) {
   const tenDigit = getTenDigit(phone);
   try {
+    const cleanPhone = normalizePhone(phone);
     const rows = await supabaseFetch(
-      `employees?select=id,employee_code,first_name,last_name,phone,employment_status,designation_id,organization_id,company_id,department_id,reporting_manager_id&phone=ilike.*${tenDigit}*&in.(employment_status.("ACTIVE","PROBATION"))`
+      `employees?select=id,employee_code,first_name,last_name,phone,employment_status,designation_id,organization_id,company_id,department_id,reporting_manager_id&phone=ilike.*${tenDigit}*&employment_status=in.(ACTIVE,PROBATION)`
     );
 
-    if (!rows || rows.length === 0) return [];
+    if (!rows || rows.length === 0) {
+      // Fallback: Authorize non-employee MIS Executive / HR Representatives registered in mis_report_recipients
+      const misRecs = await supabaseFetch(
+        `mis_report_recipients?select=id,name,designation,email,phone,organization_id,department_id,role_type,allow_bot_self_service&is_active=eq.true&is_verified=eq.true&or=(phone.eq.${cleanPhone},phone.eq.${tenDigit},phone.eq.91${tenDigit})`
+      );
+      if (!misRecs || misRecs.length === 0) return [];
+
+      const resolvedExecs = [];
+      for (const rec of misRecs) {
+        if (rec.allow_bot_self_service === false) continue;
+        const [compData, shiftsData, deptsData] = await Promise.all([
+          rec.organization_id
+            ? supabaseFetch(`companies?select=legal_name,trade_name&organization_id=eq.${rec.organization_id}&limit=1`)
+            : null,
+          rec.organization_id
+            ? supabaseFetch(`shifts?select=id,name,code,start_time,end_time,grace_entry_minutes,grace_exit_minutes,min_full_day_hours&organization_id=eq.${rec.organization_id}&is_active=eq.true`)
+            : null,
+          rec.organization_id
+            ? supabaseFetch(`departments?select=id,name,code&organization_id=eq.${rec.organization_id}`)
+            : null,
+        ]);
+        const companyName = compData?.[0]?.trade_name || compData?.[0]?.legal_name || 'Joy PeopleHR';
+        const availableShifts = Array.isArray(shiftsData) && shiftsData.length > 0 ? shiftsData : [];
+        const availableDepts = Array.isArray(deptsData) ? deptsData : [];
+        resolvedExecs.push({
+          id: rec.id,
+          employeeCode: 'MIS-EXEC',
+          fullName: rec.name || 'HR Representative',
+          companyName,
+          department: 'HR / Management',
+          departmentId: rec.department_id || null,
+          designation: rec.designation || 'HR / Management Representative',
+          organizationId: rec.organization_id,
+          companyId: null,
+          directReports: 0,
+          roleContext: 'MANAGER',
+          isMisExecutiveOnly: true,
+          shift: availableShifts[0] || null,
+          availableShifts,
+          availableDepts,
+        });
+      }
+      return resolvedExecs;
+    }
 
     const resolved = [];
     for (const emp of rows) {
       // Parallel DB resolution for maximum speed (< 300ms)
-      const [compData, desigData, deptData, reportsData, shiftData] = await Promise.all([
+      const [compData, desigData, deptData, reportsData, shiftsData, deptsData] = await Promise.all([
         emp.company_id
           ? supabaseFetch(`companies?select=legal_name,trade_name&id=eq.${emp.company_id}&limit=1`)
           : emp.organization_id
@@ -534,9 +615,12 @@ async function lookupEmployeeAccounts(phone) {
         emp.department_id
           ? supabaseFetch(`departments?select=name,code&id=eq.${emp.department_id}&limit=1`)
           : null,
-        supabaseFetch(`employees?select=id&reporting_manager_id=eq.${emp.id}&in.(employment_status.("ACTIVE","PROBATION"))`),
+        supabaseFetch(`employees?select=id&reporting_manager_id=eq.${emp.id}&employment_status=in.(ACTIVE,PROBATION)`),
         emp.organization_id
-          ? supabaseFetch(`shifts?select=id,name,code,start_time,end_time,grace_entry_minutes,grace_exit_minutes,min_full_day_hours&organization_id=eq.${emp.organization_id}&is_active=eq.true&limit=1`)
+          ? supabaseFetch(`shifts?select=id,name,code,start_time,end_time,grace_entry_minutes,grace_exit_minutes,min_full_day_hours&organization_id=eq.${emp.organization_id}&is_active=eq.true`)
+          : null,
+        emp.organization_id
+          ? supabaseFetch(`departments?select=id,name,code&organization_id=eq.${emp.organization_id}`)
           : null,
       ]);
 
@@ -545,14 +629,19 @@ async function lookupEmployeeAccounts(phone) {
       const department = deptData?.[0]?.name || '-';
       const directReports = Array.isArray(reportsData) ? reportsData.length : 0;
       const roleContext = directReports > 0 ? 'MANAGER' : 'EMPLOYEE';
-      const shift = shiftData?.[0] || {
-        id: null,
-        name: 'General Corporate Shift',
-        start_time: '09:00:00',
-        end_time: '18:00:00',
-        grace_entry_minutes: 15,
-        grace_exit_minutes: 15,
-      };
+      const availableShifts = Array.isArray(shiftsData) && shiftsData.length > 0 ? shiftsData : [
+        {
+          id: null,
+          name: 'General Corporate Shift',
+          code: 'GEN',
+          start_time: '09:00:00',
+          end_time: '18:00:00',
+          grace_entry_minutes: 15,
+          grace_exit_minutes: 15,
+        }
+      ];
+      const shift = availableShifts[0];
+      const availableDepts = Array.isArray(deptsData) ? deptsData : [];
 
       resolved.push({
         id: emp.id,
@@ -560,12 +649,15 @@ async function lookupEmployeeAccounts(phone) {
         fullName: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || 'Team Member',
         companyName,
         department,
+        departmentId: emp.department_id,
         designation,
         organizationId: emp.organization_id,
         companyId: emp.company_id,
         directReports,
         roleContext,
         shift,
+        availableShifts,
+        availableDepts,
       });
     }
 
@@ -1740,25 +1832,25 @@ async function handleMisReportAcknowledgment(session, action, cleanPhone) {
 export async function sendMisReportMenu(session) {
   const cleanPhone = normalizePhone(session.phone);
   const emp = session.employee || {};
-  const orgId = emp.organizationId || '0c621892-e938-4707-9957-13534ea32c19';
+  const orgId = emp.organizationId;
   const isManager = emp.roleContext === 'MANAGER';
 
-  // 1. Authorize Requester strictly against authoritative mis_report_recipients table
+  // 1. Authorize Requester against authoritative mis_report_recipients table or Manager role
   const access = await checkMisReportAccess(cleanPhone, orgId);
-  if (!access.authorized) {
+  if (!access.authorized && !isManager) {
     return sendMetaText(
       cleanPhone,
-      `*ACCESS RESTRICTED — ATTENDANCE MIS REPORTS*\n\n` +
-      `Your WhatsApp mobile number (*+${cleanPhone}*) is not authorized by HR for MIS Report self-service.\n\n` +
-      `Only designated HR Officers and Organization Executives configured in the Web Portal under *MIS Recipients & WhatsApp Access* can access executive turnout and biometric audit documents.\n\n` +
+      `*ACCESS RESTRICTED — ATTENDANCE MIS REPORTS*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `Your WhatsApp mobile number (*+${cleanPhone}*) is not authorized for executive MIS Report self-service.\n\n` +
+      `Only designated HR Officers, Managers, and Organization Executives configured under *MIS Recipients & WhatsApp Access* can access executive turnout and biometric audit documents.\n\n` +
       `Please contact your HR Administrator to authorize your profile.`
     );
   }
 
-  if (access.allowBotSelfService === false) {
+  if (access.authorized && access.allowBotSelfService === false) {
     return sendMetaText(
       cleanPhone,
-      `*SELF-SERVICE REQUESTS DISABLED*\n\n` +
+      `*SELF-SERVICE REQUESTS DISABLED*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
       `On-demand bot report requests have been disabled for your profile by HR.\n\n` +
       `Scheduled automatic reports will continue according to your configured schedule.`
     );
@@ -1779,31 +1871,31 @@ export async function sendMisReportMenu(session) {
     header: { type: 'text', text: 'Joy PeopleHR Reports & MIS' },
     body: {
       text:
-        `*EXECUTIVE HR INTELLIGENCE & MIS REPORTS*\n\n` +
-        `*Authorized Recipient:* ${recipientName}\n` +
+        `*EXECUTIVE HR INTELLIGENCE & MIS REPORTS*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `*Authorized User:* ${recipientName}\n` +
         `*Organization:* ${companyName}\n` +
         `*Date:* ${todayFormatted}\n\n` +
-        `Select an executive report from the list below to receive the verified PDF document attachment:`,
+        `Select an on-demand verified PDF report from the options below:`,
     },
-    footer: { text: 'Joy Corporate Solutions Pvt. Ltd.' },
+    footer: { text: companyName.slice(0, 60) },
     action: {
-      button: 'Choose Report',
+      button: 'Select Report PDF',
       sections: [
         {
-          title: 'Turnout & Daily MIS',
+          title: 'Workforce & Shifts',
           rows: [
-            { id: 'MIS_MORNING',  title: 'Morning Turnout',       description: 'Check-in counts, turnout % & late arrivals' },
-            { id: 'MIS_EVENING',  title: 'Evening Final',         description: 'Full-day shift hours & complete reconciliation' },
-            { id: 'MIS_DAILY',    title: 'Daily Attendance MIS',  description: 'Detailed daily headcount & anomaly audit' },
+            { id: 'RPT_SHIFT_PICKER', title: 'Shift Turnout PDF',       description: 'Generate PDF for specific shifts (General/Morning/Night)' },
+            { id: 'RPT_DEPT_PICKER',  title: 'Department Summary PDF',  description: 'Workforce strength, turnout % & leaves by dept' },
+            { id: 'MIS_DAILY',        title: 'Daily Attendance MIS',    description: 'Detailed daily headcount, muster & anomaly audit' },
           ],
         },
         {
-          title: 'HR Intelligence & Governance',
+          title: 'Ledger & Trends',
           rows: [
-            { id: 'MIS_OVERTIME', title: 'Overtime Governance',   description: '60h Annual / 20h 4-Month Period allocation' },
-            { id: 'MIS_WEEKLY',   title: 'Weekly HR MIS',         description: '7-day trend, repeated late & absence radar' },
-            { id: 'MIS_MONTHLY',  title: 'Monthly HR MIS',        description: 'Headcount movement, attendance % & attrition' },
-            { id: 'MIS_DEPT',     title: 'Department & Shift',    description: 'Comparative workforce turnout matrix' },
+            { id: 'RPT_MY_STATEMENT', title: 'Employee Muster Ledger',  description: 'Download 30-day attendance, overtime & LOP ledger' },
+            { id: 'MIS_WEEKLY',       title: 'Weekly HR Trends',        description: '7-day trend, repeated late & absence radar' },
+            { id: 'MIS_MONTHLY',      title: 'Monthly HR Analytics',    description: 'Headcount movement, attendance % & statutory audit' },
+            { id: 'MIS_OVERTIME',     title: 'Overtime Governance',     description: '60h Annual / 20h 4-Month Period allocation' },
           ],
         },
       ],
@@ -1812,6 +1904,477 @@ export async function sendMisReportMenu(session) {
 }
 
 export const sendMisReportOptions = sendMisReportMenu;
+
+// ── Service: Interactive Shift Picker Menu ─────────────────────────────────
+export async function sendShiftPickerMenu(session) {
+  const cleanPhone = normalizePhone(session.phone);
+  const emp = session.employee || {};
+  const orgId = emp.organizationId;
+  const companyName = emp.companyName || 'Joy Corporate Solutions';
+
+  let shifts = emp.availableShifts || [];
+  if (!shifts || shifts.length === 0) {
+    const fetched = await supabaseFetch(`shifts?select=id,name,code,start_time,end_time,grace_entry_minutes&organization_id=eq.${orgId}&is_active=eq.true`);
+    if (Array.isArray(fetched) && fetched.length > 0) {
+      shifts = fetched;
+    }
+  }
+
+  if (shifts.length === 0) {
+    shifts = [
+      { id: 'GEN', name: 'General Shift', code: 'GEN', start_time: '09:00:00', end_time: '18:00:00' },
+      { id: 'MORN', name: 'Morning Shift', code: 'MS', start_time: '06:00:00', end_time: '14:30:00' },
+      { id: 'NIGHT', name: 'Night Shift', code: 'NS', start_time: '22:00:00', end_time: '06:30:00' },
+    ];
+  }
+
+  const rows = shifts.slice(0, 9).map(s => ({
+    id: `RPT_SHIFT_${s.id || s.code}`,
+    title: (s.name || 'Shift').slice(0, 24),
+    description: `Timing: ${(s.start_time || '09:00').slice(0, 5)} - ${(s.end_time || '18:00').slice(0, 5)}`,
+  }));
+
+  rows.push({
+    id: 'RPT_SHIFT_ALL',
+    title: 'All Shifts Consolidated',
+    description: 'Full workforce turnout across all operating shifts',
+  });
+
+  return sendMetaInteractive(cleanPhone, {
+    type: 'list',
+    header: { type: 'text', text: 'Shift Turnout PDF' },
+    body: {
+      text:
+        `*WORKFORCE SHIFT REPORT SELECTOR*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `*Organization:* ${companyName}\n` +
+        `*Operating Shifts:* ${shifts.length}\n\n` +
+        `Choose a shift below to generate the real-time biometric turnout PDF with attendee timestamps and late arrivals:`,
+    },
+    footer: { text: 'Joy Corporate Solutions Pvt. Ltd.' },
+    action: {
+      button: 'Choose Shift',
+      sections: [
+        {
+          title: 'Available Shifts',
+          rows,
+        },
+      ],
+    },
+  });
+}
+
+// ── Service: Dispatch Shift Turnout PDF On-Demand ──────────────────────────
+export async function handleShiftReportDispatch(session, shiftId) {
+  const cleanPhone = normalizePhone(session.phone);
+  const emp = session.employee || {};
+  const orgId = emp.organizationId;
+  const companyName = emp.companyName || 'Joy Corporate Solutions Pvt. Ltd.';
+  const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const todayFormatted = new Date().toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  await sendMetaText(
+    cleanPhone,
+    `⏳ *Generating Shift Turnout PDF...*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `Compiling biometric logs, validating grace periods, and assembling vector A4 PDF ledger. Document will arrive momentarily!`
+  );
+
+  try {
+    let shiftName = 'All Shifts Consolidated';
+    let shiftCode = 'ALL';
+
+    if (shiftId && shiftId !== 'ALL') {
+      const shiftRows = await supabaseFetch(`shifts?id=eq.${shiftId}&limit=1`);
+      if (shiftRows && shiftRows.length > 0) {
+        const s = shiftRows[0];
+        shiftName = s.name;
+        shiftCode = s.code || 'SHIFT';
+      }
+    }
+
+    const edgeUrl = `${SUPABASE_URL}/functions/v1/attendance-report-dispatcher`;
+    const resp = await fetch(edgeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        slot: 'MORNING',
+        mode: 'BOT_SELF_SERVICE',
+        force: true,
+        organization_id: orgId,
+        date: todayStr,
+        ...(shiftCode !== 'ALL' ? { shift_code: shiftCode, shift_name: shiftName, shift_phase: 'CHECK_IN' } : {}),
+        whatsAppRecipients: [cleanPhone],
+        recipients: [],
+        requesterPhone: cleanPhone,
+        requesterName: emp.fullName || 'Authorized Management',
+      }),
+    });
+
+    const result = await resp.json().catch(() => ({}));
+    if (!resp.ok || !result?.success) {
+      return sendMetaText(
+        cleanPhone,
+        `⚠️ *DISPATCH FAILED*\n\nUnable to deliver shift PDF: ${result?.error || result?.message || 'Dispatcher error'}.`
+      );
+    }
+
+    const presentCount = result.turnout?.present ?? result.summary?.presentCount ?? 0;
+    const totalHeadcount = result.headcount ?? result.summary?.headcount ?? 0;
+    const lateCount = result.turnout?.late ?? result.summary?.lateCount ?? 0;
+    const turnoutPct = result.turnout?.turnoutPct ?? result.summary?.turnoutPct ?? '0.0';
+
+    return sendMetaInteractive(cleanPhone, {
+      type: 'button',
+      header: { type: 'text', text: 'Shift Report Dispatched' },
+      body: {
+        text:
+          `✅ *Shift Turnout PDF Dispatched*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `• *Shift:* ${shiftName}\n` +
+          `• *Workforce Turnout:* ${turnoutPct}%\n` +
+          `• *Present:* ${presentCount} / ${totalHeadcount}\n` +
+          `• *Late Check-ins:* ${lateCount}\n` +
+          `• *Document:* Sent as live executive PDF above.\n\n` +
+          `Tap below to return to the main menu or choose another report.`,
+      },
+      footer: { text: 'Joy PeopleHR Engine' },
+      action: {
+        buttons: [
+          { type: 'reply', reply: { id: 'RPT_SHIFT_PICKER', title: '🔄 Other Shifts' } },
+          { type: 'reply', reply: { id: 'MENU_MIS_REPORT',  title: '📊 All Reports' } },
+          { type: 'reply', reply: { id: 'MAIN_MENU',        title: '🏠 Main Menu' } },
+        ],
+      },
+    });
+  } catch (err) {
+    console.error('[WhatsApp Bot] Shift report generation exception:', err);
+    return sendMetaText(cleanPhone, `⚠️ *ERROR*: Failed to generate shift report: ${err.message}`);
+  }
+}
+
+// ── Service: Interactive Department Picker Menu ────────────────────────────
+export async function sendDepartmentPickerMenu(session) {
+  const cleanPhone = normalizePhone(session.phone);
+  const emp = session.employee || {};
+  const orgId = emp.organizationId;
+  const companyName = emp.companyName || 'Joy Corporate Solutions';
+
+  let depts = emp.availableDepts || [];
+  if (!depts || depts.length === 0) {
+    const fetched = await supabaseFetch(`departments?select=id,name,code&organization_id=eq.${orgId}`);
+    if (Array.isArray(fetched) && fetched.length > 0) {
+      depts = fetched;
+    }
+  }
+
+  if (depts.length === 0) {
+    depts = [
+      { id: 'OPS', name: 'Operations', code: 'OPS' },
+      { id: 'ENG', name: 'Engineering & Tech', code: 'ENG' },
+      { id: 'HR', name: 'Human Resources', code: 'HR' },
+      { id: 'FIN', name: 'Finance & Accounts', code: 'FIN' },
+    ];
+  }
+
+  const rows = depts.slice(0, 9).map(d => ({
+    id: `RPT_DEPT_${d.id || d.code}`,
+    title: (d.name || 'Department').slice(0, 24),
+    description: `Code: ${d.code || 'DEPT'} | Strength audit`,
+  }));
+
+  rows.push({
+    id: 'RPT_DEPT_ALL',
+    title: 'All Departments Summary',
+    description: 'Complete cross-department turnout & strength matrix',
+  });
+
+  return sendMetaInteractive(cleanPhone, {
+    type: 'list',
+    header: { type: 'text', text: 'Department Summary PDF' },
+    body: {
+      text:
+        `*DEPARTMENT SUMMARY REPORT SELECTOR*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `*Organization:* ${companyName}\n` +
+        `*Departments:* ${depts.length}\n\n` +
+        `Select a department below to compile its real-time headcount strength, turnout %, absentees, and approved leaves PDF:`,
+    },
+    footer: { text: 'Joy Corporate Solutions Pvt. Ltd.' },
+    action: {
+      button: 'Choose Department',
+      sections: [
+        {
+          title: 'Organization Departments',
+          rows,
+        },
+      ],
+    },
+  });
+}
+
+// ── Service: Dispatch Department Summary PDF On-Demand ─────────────────────
+export async function handleDepartmentReportDispatch(session, deptId) {
+  const cleanPhone = normalizePhone(session.phone);
+  const emp = session.employee || {};
+  const orgId = emp.organizationId;
+  const companyName = emp.companyName || 'Joy Corporate Solutions Pvt. Ltd.';
+  const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const todayFormatted = new Date().toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  await sendMetaText(
+    cleanPhone,
+    `⏳ *Generating Department Summary PDF...*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `Aggregating department headcounts, verifying biometric turnout, and generating executive PDF matrix. Document will arrive momentarily!`
+  );
+
+  try {
+    let deptQuery = `departments?organization_id=eq.${orgId}&select=id,name,code`;
+    if (deptId && deptId !== 'ALL') {
+      deptQuery += `&id=eq.${deptId}`;
+    }
+    const depts = await supabaseFetch(deptQuery);
+    const deptList = Array.isArray(depts) && depts.length > 0 ? depts : [
+      { id: deptId || 'GEN', name: 'General Staff', code: 'GEN' }
+    ];
+
+    const empRows = await supabaseFetch(
+      `employees?organization_id=eq.${orgId}&employment_status=in.(ACTIVE,PROBATION)&select=id,department_id,employee_code`
+    );
+    const employees = Array.isArray(empRows) ? empRows : [];
+
+    const attRows = await supabaseFetch(
+      `attendance_daily?organization_id=eq.${orgId}&attendance_date=eq.${todayStr}&select=employee_id,first_check_in,status`
+    );
+    const attList = Array.isArray(attRows) ? attRows : [];
+    const attMap = new Map();
+    attList.forEach(a => attMap.set(a.employee_id, a));
+
+    const deptSummaries = [];
+    for (const d of deptList) {
+      const deptEmps = employees.filter(e => e.department_id === d.id);
+      const totalHeadcount = deptEmps.length;
+      let presentCount = 0;
+      let onLeaveCount = 0;
+
+      for (const e of deptEmps) {
+        const att = attMap.get(e.id);
+        if (att && att.first_check_in) {
+          presentCount++;
+        } else if (att?.status === 'ON_LEAVE' || att?.status === 'LEAVE') {
+          onLeaveCount++;
+        }
+      }
+
+      const absentCount = Math.max(0, totalHeadcount - presentCount - onLeaveCount);
+      const turnoutPct = totalHeadcount > 0 ? ((presentCount / totalHeadcount) * 100).toFixed(1) : '0.0';
+
+      deptSummaries.push({
+        name: d.name || 'Department',
+        headcount: totalHeadcount,
+        present: presentCount,
+        absent: absentCount,
+        onLeave: onLeaveCount,
+        turnoutPct,
+      });
+    }
+
+    const pdfBuffer = generateDepartmentReportPdf({
+      organizationName: companyName,
+      reportDate: todayFormatted,
+      departments: deptSummaries,
+    });
+
+    const safeDate = todayStr.replace(/-/g, '');
+    const filename = `JoyPeopleHR_Department_Summary_${safeDate}.pdf`;
+    const caption = `📊 *${companyName}*\nDepartment Attendance Summary (${todayFormatted})\nDepartments Analyzed: ${deptSummaries.length}`;
+
+    const docRes = await sendMetaDocument(cleanPhone, {
+      fileBuffer: pdfBuffer,
+      filename,
+      caption,
+    });
+
+    if (!docRes.success) {
+      return sendMetaText(
+        cleanPhone,
+        `⚠️ *DISPATCH FAILED*: Could not deliver department PDF document. Error: ${docRes.error?.message || 'Network issue'}`
+      );
+    }
+
+    return sendMetaInteractive(cleanPhone, {
+      type: 'button',
+      header: { type: 'text', text: 'Department Report Dispatched' },
+      body: {
+        text:
+          `✅ *Department Summary PDF Dispatched*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `• *Organization:* ${companyName}\n` +
+          `• *Departments Included:* ${deptSummaries.length}\n` +
+          `• *Document:* Sent as PDF attachment above.\n\n` +
+          `Tap below to return to the main menu or choose another report.`,
+      },
+      footer: { text: 'Joy PeopleHR Engine' },
+      action: {
+        buttons: [
+          { type: 'reply', reply: { id: 'RPT_DEPT_PICKER', title: '🏢 Other Depts' } },
+          { type: 'reply', reply: { id: 'MENU_MIS_REPORT', title: '📊 All Reports' } },
+          { type: 'reply', reply: { id: 'MAIN_MENU',       title: '🏠 Main Menu' } },
+        ],
+      },
+    });
+  } catch (err) {
+    console.error('[WhatsApp Bot] Dept report generation error:', err);
+    return sendMetaText(cleanPhone, `⚠️ *ERROR*: Failed to generate department report: ${err.message}`);
+  }
+}
+
+// ── Service: Dispatch Employee 30-Day Attendance Ledger PDF On-Demand ───────
+export async function handleEmployeeStatementDispatch(session) {
+  const cleanPhone = normalizePhone(session.phone);
+  const emp = session.employee || {};
+  const companyName = emp.companyName || 'Joy Corporate Solutions Pvt. Ltd.';
+
+  if (!emp.id) {
+    return sendMetaText(cleanPhone, `⚠️ *ERROR*: Unable to identify employee profile. Please reply with MENU to re-authenticate.`);
+  }
+
+  await sendMetaText(
+    cleanPhone,
+    `⏳ *Generating 30-Day Attendance Ledger PDF...*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `Extracting biometric punch timestamps, overtime calculations, and leave records for ${emp.fullName || 'Employee'}. Document will arrive momentarily!`
+  );
+
+  try {
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const todayStr = now.toISOString().split('T')[0];
+    const startDateStr = thirtyDaysAgo.toISOString().split('T')[0];
+
+    const attRows = await supabaseFetch(
+      `attendance_daily?employee_id=eq.${emp.id}&attendance_date=gte.${startDateStr}&attendance_date=lte.${todayStr}&order=attendance_date.asc&select=attendance_date,first_check_in,last_check_out,status,total_work_minutes,overtime_minutes,late_entry_minutes`
+    );
+    const recordsList = Array.isArray(attRows) ? attRows : [];
+
+    let presentDays = 0;
+    let lateDays = 0;
+    let absentDays = 0;
+    let leaveDays = 0;
+    let halfDays = 0;
+    let otHours = 0;
+    let lopDays = 0;
+
+    const formattedRecords = recordsList.map(r => {
+      const checkInStr = r.first_check_in
+        ? new Date(r.first_check_in).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })
+        : '-';
+      const checkOutStr = r.last_check_out
+        ? new Date(r.last_check_out).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })
+        : '-';
+      const hoursNum = r.total_work_minutes ? (r.total_work_minutes / 60) : 0;
+      const otNum = r.overtime_minutes ? (r.overtime_minutes / 60) : 0;
+      otHours += otNum;
+
+      let status = (r.status || 'ABSENT').toUpperCase();
+      if (checkInStr !== '-' && status === 'ABSENT') status = 'PRESENT';
+
+      if (status === 'PRESENT') {
+        presentDays++;
+      } else if (status === 'LATE') {
+        presentDays++;
+        lateDays++;
+      } else if (status === 'HALF_DAY') {
+        halfDays++;
+      } else if (status === 'LEAVE' || status === 'ON_LEAVE') {
+        leaveDays++;
+      } else if (status === 'LOP') {
+        lopDays++;
+      } else {
+        absentDays++;
+      }
+
+      return {
+        date: r.attendance_date,
+        checkIn: checkInStr,
+        checkOut: checkOutStr,
+        workHours: hoursNum.toFixed(1),
+        overtimeHours: otNum.toFixed(1),
+        status,
+      };
+    });
+
+    const summary = {
+      totalDays: recordsList.length || 30,
+      presentDays,
+      lateDays,
+      absentDays,
+      leaveDays,
+      halfDays,
+      otHours: otHours.toFixed(1),
+      lopDays,
+    };
+
+    const pdfBuffer = generateEmployeeStatementPdf({
+      organizationName: companyName,
+      employee: {
+        fullName: emp.fullName,
+        employeeCode: emp.employeeCode,
+        department: emp.department,
+        designation: emp.designation,
+      },
+      statementPeriod: `${startDateStr} to ${todayStr}`,
+      summary,
+      records: formattedRecords,
+    });
+
+    const filename = `Muster_Statement_${emp.employeeCode || 'EMP'}_${todayStr.replace(/-/g, '')}.pdf`;
+    const caption = `📋 *30-Day Attendance Statement*\n${emp.fullName} (${emp.employeeCode})\nPresent: ${presentDays} | OT: ${otHours.toFixed(1)}h | LOP: ${lopDays}`;
+
+    const docRes = await sendMetaDocument(cleanPhone, {
+      fileBuffer: pdfBuffer,
+      filename,
+      caption,
+    });
+
+    if (!docRes.success) {
+      return sendMetaText(cleanPhone, `⚠️ *DISPATCH FAILED*: Could not deliver statement PDF. Error: ${docRes.error?.message || 'Network issue'}`);
+    }
+
+    return sendMetaInteractive(cleanPhone, {
+      type: 'button',
+      header: { type: 'text', text: 'Statement Dispatched' },
+      body: {
+        text:
+          `✅ *Attendance Muster PDF Dispatched*\n━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `• *Employee:* ${emp.fullName} (${emp.employeeCode})\n` +
+          `• *Period:* Past 30 Days\n` +
+          `• *Present Days:* ${presentDays}\n` +
+          `• *Overtime:* ${otHours.toFixed(1)} Hours\n` +
+          `• *Document:* Sent as PDF attachment above.\n\n` +
+          `Tap below to return to the main menu.`,
+      },
+      footer: { text: 'Joy PeopleHR Engine' },
+      action: {
+        buttons: [
+          { type: 'reply', reply: { id: 'MENU_ATTENDANCE', title: '⏱️ Clock In/Out' } },
+          { type: 'reply', reply: { id: 'MENU_MIS_REPORT', title: '📊 All Reports' } },
+          { type: 'reply', reply: { id: 'MAIN_MENU',       title: '🏠 Main Menu' } },
+        ],
+      },
+    });
+  } catch (err) {
+    console.error('[WhatsApp Bot] Statement generation error:', err);
+    return sendMetaText(cleanPhone, `⚠️ *ERROR*: Failed to generate statement report: ${err.message}`);
+  }
+}
 
 // ── Service: Dispatch MIS Report On-Demand via Edge Function / Backend ────────
 async function handleBotMisReportDispatch(session, slot = 'MORNING') {
@@ -1859,7 +2422,7 @@ async function handleBotMisReportDispatch(session, slot = 'MORNING') {
 
   // 3. Trigger unified attendance-report-dispatcher Edge Function
   try {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     const edgeUrl = `${SUPABASE_URL}/functions/v1/attendance-report-dispatcher`;
     const token = SUPABASE_SERVICE_ROLE_KEY;
 
@@ -1878,7 +2441,10 @@ async function handleBotMisReportDispatch(session, slot = 'MORNING') {
       body: JSON.stringify({
         slot,
         mode: 'BOT_SELF_SERVICE',
+        force: true,
         organization_id: orgId,
+        report_scope: access.scope === 'DEPARTMENT' ? 'DEPARTMENT' : 'OVERALL',
+        ...(access.scope === 'DEPARTMENT' && access.departmentId ? { department_id: access.departmentId } : {}),
         whatsAppRecipients: [cleanPhone],
         recipients: (emailEnabled && requesterEmail) ? [requesterEmail] : [],
         date: todayStr,
@@ -1982,6 +2548,9 @@ const SUPPORTED_ACTION_IDS = new Set([
   'MIS_MONTHLY',
   'MIS_OVERTIME',
   'MIS_DEPT',
+  'RPT_SHIFT_PICKER',
+  'RPT_DEPT_PICKER',
+  'RPT_MY_STATEMENT',
   'ATT_CLOCK_IN',
   'ATT_CLOCK_OUT',
   'SCHED_ROSTER',
@@ -2024,17 +2593,10 @@ export async function processInboundWhatsAppMessage(params) {
     : cleanPhone;
   console.log(`[WhatsApp Bot] Inbound from ${maskedPhone} | Action: "${action}" | Text: "${rawInput}"`);
 
-  let session = activeSessions.get(cleanPhone);
-  if (!session) {
-    session = {
-      phone: cleanPhone,
-      authStatus: 'UNAUTHENTICATED',
-      state: 'INIT',
-      employee: null,
-      pendingAccounts: [],
-    };
-    activeSessions.set(cleanPhone, session);
-  }
+  // Authoritative Redis-backed session retrieval (Multi-tenant 24h window tracking)
+  let session = await getSession(cleanPhone);
+  session.last_inbound_timestamp = Date.now();
+  await saveSession(cleanPhone, session);
 
   // ── Step A: Handle Verification Actions First ────────────────────────────
   if (action === 'CONFIRM_IDENTITY_YES') {
@@ -2172,6 +2734,11 @@ export async function processInboundWhatsAppMessage(params) {
   if (
     action === 'MENU_MIS_REPORT' ||
     action === 'MIS_MENU' ||
+    action === 'RPT_SHIFT_PICKER' ||
+    action.startsWith('RPT_SHIFT_') ||
+    action === 'RPT_DEPT_PICKER' ||
+    action.startsWith('RPT_DEPT_') ||
+    action === 'RPT_MY_STATEMENT' ||
     action === 'MIS_MORNING' ||
     action === 'MIS_EVENING' ||
     action === 'MIS_DAILY' ||
@@ -2183,8 +2750,27 @@ export async function processInboundWhatsAppMessage(params) {
     rawUpper === 'REPORT' ||
     rawUpper === 'REPORTS' ||
     rawUpper.includes('TURNOUT') ||
-    rawUpper.includes('AUDIT REPORT')
+    rawUpper.includes('AUDIT REPORT') ||
+    rawUpper.includes('STATEMENT') ||
+    rawUpper.includes('MUSTER')
   ) {
+    if (action === 'RPT_SHIFT_PICKER' || rawUpper === 'SHIFT REPORT') {
+      return sendShiftPickerMenu(session);
+    }
+    if (action.startsWith('RPT_SHIFT_')) {
+      const shiftId = action.replace('RPT_SHIFT_', '');
+      return handleShiftReportDispatch(session, shiftId);
+    }
+    if (action === 'RPT_DEPT_PICKER' || rawUpper === 'DEPT REPORT' || rawUpper === 'DEPARTMENT REPORT') {
+      return sendDepartmentPickerMenu(session);
+    }
+    if (action.startsWith('RPT_DEPT_')) {
+      const deptId = action.replace('RPT_DEPT_', '');
+      return handleDepartmentReportDispatch(session, deptId);
+    }
+    if (action === 'RPT_MY_STATEMENT' || rawUpper.includes('STATEMENT') || rawUpper.includes('MUSTER')) {
+      return handleEmployeeStatementDispatch(session);
+    }
     if (action === 'MENU_MIS_REPORT' || action === 'MIS_MENU') {
       return sendMisReportOptions(session);
     }
@@ -2293,7 +2879,9 @@ export async function processInboundWhatsAppMessage(params) {
     !SUPPORTED_ACTION_IDS.has(action) &&
     !action.startsWith('CONFIRM_PAYSLIP_') &&
     !action.startsWith('SELECT_ORG_') &&
-    !action.startsWith('ACK_DAILY_MIS_')
+    !action.startsWith('ACK_DAILY_MIS_') &&
+    !action.startsWith('RPT_SHIFT_') &&
+    !action.startsWith('RPT_DEPT_')
   ) {
     console.warn(`[WhatsApp Bot] Unrecognized action ID rejected: "${action}" from ${maskedPhone}`);
     return sendRoleAwareHomeMenu(session);

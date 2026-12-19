@@ -376,46 +376,8 @@ async function notifyDevelopersOfAnomaly(
     timeStyle: 'medium',
   });
 
-  const alertMsg = `🚨 *[CRITICAL DEV ALERT]* Joy PeopleHR Sentinel
-━━━━━━━━━━━━━━━━━━━━
-*Incident*: \`${incidentNumber}\` [${severity} · ${sentinelCode}]
-*Service*: ${service}
-*Occurrences*: ${occurrenceCount}
-*Location*: \`${location}\`
-*Time*: ${timestamp}
-
-*Summary*:
-${summary}
-${details ? `\n*Diagnostic Details*:\n\`\`\`${details.slice(0, 300)}\`\`\`` : ''}
-${remediation ? `\n*Action Steps*:\n${remediation}` : ''}
-━━━━━━━━━━━━━━━━━━━━`;
-
-  const phoneId = Deno.env.get('META_WA_PHONE_NUMBER_ID') || '1352826481241407';
-  const token = Deno.env.get('META_WA_ACCESS_TOKEN') || 'EAAVABkQlajUBSjPw0ZChZCPzoO3nFz2aI2tDnnkZBOsgUquxD0Dw8NZCIOKYfCr0vk7hDfWYyIiDuWkZCzqjhwU6CwnxnumN1IDlu9pKhAKFLOMUZAmGT0gOBZBhtcXZApEUGmUSHtNC7or1Nv3z9HKHtyvSVGF3dH5J2GbVGYKzsSMiuRvmJ8KhqdSIQV0kkAZDZD';
-
-  for (const phone of DEV_ALERT_RECIPIENTS) {
-    try {
-      const res = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: phone,
-          type: 'text',
-          text: { preview_url: false, body: alertMsg },
-        }),
-      });
-      const resData = await res.json().catch(() => ({}));
-      console.log(`[ADMS-DEV-ALERT] Dispatched alert to developer ${phone}:`, res.status, resData?.messages?.[0]?.id || resData?.error?.message);
-    } catch (e: any) {
-      console.warn(`[ADMS-DEV-ALERT] Failed dispatching alert to ${phone}:`, e?.message || e);
-    }
-  }
-
+  // Developer / Sentinel alerts route strictly to Telegram Ops Watchdog (@joy_ops_alert_bot)
+  // so customer/HR WhatsApp (JoypeopleHR) stays isolated from backend ops alerts.
   // ── Dispatch to Telegram Ops Watchdog (@joy_ops_alert_bot) ─────────────────
   const tgToken = Deno.env.get('TELEGRAM_BOT_TOKEN') || '9137821052:AAH40OpD041tLdmC0_fheiZbk9_AxGs2TQ0';
   const tgChats = (Deno.env.get('TELEGRAM_CHAT_ID') || '-5189746331,9155594412').split(',').map(s => s.trim()).filter(Boolean);
@@ -615,13 +577,17 @@ serve(async (req: Request) => {
     const sn = (url.searchParams.get('SN') || url.searchParams.get('sn') || jsonBody?.sn || jsonBody?.SN || '').trim();
 
     if (sn === 'JNP2263200782') {
+      const headersObj: Record<string, string> = {};
+      req.headers.forEach((value, key) => {
+        headersObj[key] = value;
+      });
       await redisSet(`adms_debug_hit:${sn}`, JSON.stringify({
         timestamp: new Date().toISOString(),
         url: req.url,
         pathname,
         method: req.method,
         host: req.headers.get('host'),
-        headers: Object.fromEntries(req.headers.entries())
+        headers: headersObj,
       }), 86400);
     }
 
@@ -936,6 +902,12 @@ serve(async (req: Request) => {
         const vCode = parts[2] || '15';
         const verificationMode = resolveVerificationMode(vCode);
         const sCode = parts[3] || '0';
+
+        // Fast-skip punches older than Dec 1, 2026 so old terminal buffers flush in milliseconds
+        if (timeStr < '2026-12-01') {
+          parsedCount++;
+          continue;
+        }
 
         // 1. Check explicit biometric_employee_mappings first, then match numeric PIN against employee_code
         const numericPin = pin.replace(/\D/g, '');

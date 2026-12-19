@@ -277,7 +277,7 @@ export const DeviceDiagnosticDetailsModal: React.FC<DeviceDiagnosticDetailsModal
               <div className="p-3 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-1 col-span-2 sm:col-span-2">
                 <div className="flex items-center justify-between text-gray-500">
                   <span className="font-semibold flex items-center gap-1 text-[11px]">
-                    <Server className="w-3 h-3 text-indigo-600" /> 5. Cloud API & Supabase Sync
+                    <Server className="w-3 h-3 text-indigo-600" /> 5. Cloud API & Secure Storage Sync
                   </span>
                   {diag.internet_status === 'CONNECTED' ? (
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />

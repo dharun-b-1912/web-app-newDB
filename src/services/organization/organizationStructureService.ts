@@ -618,9 +618,13 @@ class OrganizationStructureService {
         const { data, error } = await query.order('name', { ascending: true });
         if (!error && data !== null && data.length > 0) {
           deptList = data;
-        } else {
-          // If no rows found with organization_id, also fetch all accessible departments
-          const { data: allDepts } = await supabase.from('departments').select('*').order('name', { ascending: true });
+        } else if (companyId) {
+          // If company-level filter returned empty, fall back to departments within the same organization
+          let fallbackQ = supabase.from('departments').select('*').order('name', { ascending: true });
+          if (effectiveOrgId) {
+            fallbackQ = fallbackQ.eq('organization_id', effectiveOrgId);
+          }
+          const { data: allDepts } = await fallbackQ;
           if (allDepts && allDepts.length > 0) {
             deptList = allDepts;
           }

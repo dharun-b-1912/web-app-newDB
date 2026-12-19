@@ -25,11 +25,13 @@ import {
   UserCheck,
   FileText,
   CheckCircle2,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Smartphone
 } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { Payslip } from '../../../types/payroll';
 import { PayslipGeneratorService } from '../../../services/payroll/payslipGeneratorService';
+import { payrollApi } from '../../../services/payrollApi';
 import { PayslipViewModel } from '../../../types/payslipViewModel';
 import { UniversalPayslipPdfService } from '../../../services/payroll/universalPayslipPdfService';
 import { BatchPayslipExportService } from '../../../services/payroll/batchPayslipExportService';
@@ -50,8 +52,16 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({ payslip, isOpen, onC
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
   const [pdfDownloadLabel, setPdfDownloadLabel] = useState<string>('Download PDF');
+  const [isSendingToMobile, setIsSendingToMobile] = useState<boolean>(false);
+  const [, setTemplateVersion] = useState<number>(0);
   const modalContainerRef = useRef<HTMLDivElement>(null);
   const documentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isOpen && typeof payrollApi?.fetchPayslipTemplateConfigAsync === 'function') {
+      payrollApi.fetchPayslipTemplateConfigAsync().then(() => setTemplateVersion(v => v + 1)).catch(() => {});
+    }
+  }, [isOpen]);
 
   // Keyboard navigation & focus management
   useEffect(() => {
@@ -123,6 +133,46 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({ payslip, isOpen, onC
     } catch (err: any) {
       console.error('[PayslipModal] Print failed:', err);
       showToast('Unable to prepare the payslip for printing.', 'error');
+    }
+  };
+
+  const handleSendToMobile = async () => {
+    if (isSendingToMobile) return;
+    try {
+      setIsSendingToMobile(true);
+      const earningsBreakdown: Record<string, number> = {};
+      (vm.earnings || []).forEach(e => {
+        if (e.amount > 0) earningsBreakdown[e.label] = Math.round(e.amount);
+      });
+      const deductionsBreakdown: Record<string, number> = {};
+      (vm.deductions || []).forEach(d => {
+        if (d.amount > 0) deductionsBreakdown[d.label] = Math.round(d.amount);
+      });
+      const empId = payslip.employee_id || vm.employee.employeeCode;
+      const pdfBase64 = await UniversalPayslipPdfService.generatePdfBase64Async(vm, 'a4-payslip-document').catch(() => undefined);
+      await payrollApi.publishPayslipsToMobile(
+        [
+          {
+            employee_id: empId,
+            employee_code: vm.employee.employeeCode,
+            gross_earnings: vm.totals.grossEarnings,
+            total_deductions: vm.totals.totalDeductions,
+            net_pay: vm.totals.netPayable,
+            payable_days: vm.attendance.paidDays,
+            lop_days: vm.attendance.lopDays,
+            total_working_days: 26,
+            earnings_breakdown: earningsBreakdown,
+            deductions_breakdown: deductionsBreakdown,
+            pdf_base64: pdfBase64,
+          },
+        ],
+        vm.payroll.payrollPeriod
+      );
+      showToast(`✓ Sent ${vm.employee.employeeName} (${vm.employee.employeeCode}) payslip to Mobile App!`);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to send payslip to mobile app', 'error');
+    } finally {
+      setIsSendingToMobile(false);
     }
   };
 
@@ -359,6 +409,18 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({ payslip, isOpen, onC
                     className="w-full border-slate-300 text-slate-800 hover:bg-slate-50 font-bold justify-center cursor-pointer py-2.5 rounded-xl text-xs bg-white shadow-2xs transition-all"
                   >
                     <Printer className="w-4 h-4 mr-2 text-slate-600" /> Print A4
+                  </Button>
+
+                  <Button
+                    size="md"
+                    variant="secondary"
+                    onClick={handleSendToMobile}
+                    disabled={isSendingToMobile}
+                    aria-label="Send payslip to employee mobile app"
+                    className="w-full border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#07563D] font-bold justify-center cursor-pointer py-2.5 rounded-xl text-xs shadow-2xs transition-all disabled:opacity-60"
+                  >
+                    <Smartphone className="w-4 h-4 mr-2 text-[#07563D]" />
+                    {isSendingToMobile ? 'Sending to Mobile...' : 'Send to Mobile App'}
                   </Button>
                 </div>
 

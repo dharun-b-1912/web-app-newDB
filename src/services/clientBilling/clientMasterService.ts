@@ -96,7 +96,7 @@ function rowToContract(d: any): ClientContract {
   };
 }
 
-import { ARJUNA_NATURALS_JULY_2026_WORKERS } from '../vendor/fixtures/arjunaNaturalJuly2026Fixture';
+import { ELECTRA_EV_WORKFORCE_226 } from '../vendor/fixtures/electraWorkforce226Fixture';
 
 export class ClientMasterService {
   private static _initialized = false;
@@ -108,135 +108,49 @@ export class ClientMasterService {
   public static ensureTestDataInitialized(): void {
     if (this._initialized && _cache.clients.size > 0) return;
 
-    // 1. Arjuna Natural Pvt Ltd (Excel benchmark test company)
-    const arjunaClient: ClientMaster = {
-      id: 'comp-arjuna-01',
-      tenant_id: 'org-arjuna-natural',
-      client_code: 'ARJ-001',
-      legal_name: 'Arjuna Natural Pvt Ltd',
-      display_name: 'Arjuna Natural',
-      gstin: '32AAACA4512P1Z9',
-      pan: 'AAACA4512P',
-      registered_address: 'PB No. 126, Bank Road, Aluva, Ernakulam, Kerala - 683101',
-      billing_address: 'Factory Premises, Plot 45, Industrial Complex, Coimbatore / Aluva Plant',
+    // 1. Electra EV (Official Enterprise Client)
+    const electraClient: ClientMaster = {
+      id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      client_code: 'EEV-001',
+      legal_name: 'Electra EV',
+      display_name: 'Electra EV',
+      gstin: '33AACCA8648K1ZG',
+      pan: 'AACCA8648K',
+      registered_address: 'Coimbatore Assembly Plant, Tamil Nadu - 641407',
+      billing_address: 'Coimbatore Assembly Plant, Tamil Nadu - 641407',
       city: 'Coimbatore',
       state: 'Tamil Nadu',
       state_code: '33',
-      pincode: '641001',
-      contact_person: 'Mr. V. Ramanathan',
-      contact_designation: 'Head of Factory HR & Procurement',
-      email: 'procurement.head@arjunanturals.com',
+      pincode: '641407',
+      contact_person: 'Shalini J',
+      contact_designation: 'Head of HR & Procurement',
+      email: 'shalini@electraev.com',
       phone: '+91 94470 12345',
       payment_terms: '30 Days Net',
       credit_period_days: 30,
       currency: 'INR',
       status: 'ACTIVE',
-      notes: 'Industrial manpower supply benchmark client matching ARJUNA NATURALS INVOICE JULY\'26.xlsx',
+      notes: 'Authoritative commercial manpower agreement with Joy Corporate Solutions Private Limited.',
       created_at: '2026-07-01T00:00:00.000Z',
       updated_at: new Date().toISOString(),
     };
-    _cache.clients.set(arjunaClient.id, arjunaClient);
-
-    // 2. Electrodrive Powertrain
-    const electrodriveClient: ClientMaster = {
-      id: 'cli-electrodrive-01',
-      tenant_id: 'org-joy-01',
-      client_code: 'EDP-001',
-      legal_name: 'Electrodrive Powertrain Solutions Pvt Ltd',
-      display_name: 'Electrodrive Powertrain',
-      gstin: '33AAACE1234F1Z5',
-      pan: 'AAACE1234F',
-      registered_address: 'Survey No. 104/2, Auto Nagar, Chettipalayam Road, Coimbatore - 641201',
-      billing_address: 'Survey No. 104/2, Auto Nagar, Chettipalayam Road, Coimbatore - 641201',
-      city: 'Coimbatore',
-      state: 'Tamil Nadu',
-      state_code: '33',
-      pincode: '641201',
-      contact_person: 'Mr. K. Narayanan',
-      contact_designation: 'Head of Supply Chain & Commercials',
-      email: 'k.narayanan@electrodrive.in',
-      phone: '+91 94433 11220',
-      payment_terms: '30 Days Net',
-      credit_period_days: 30,
-      currency: 'INR',
-      status: 'ACTIVE',
-      notes: 'Primary EV Powertrain assembly manpower supply partner.',
-      created_at: '2026-01-01T00:00:00.000Z',
-      updated_at: new Date().toISOString(),
-    };
-    _cache.clients.set(electrodriveClient.id, electrodriveClient);
-
-    // 3. Bull Machines
-    const bullClient: ClientMaster = {
-      id: 'cli-bull-02',
-      tenant_id: 'org-joy-01',
-      client_code: 'BULL-002',
-      legal_name: 'Bull Machines Private Limited (Plant 1 & 2)',
-      display_name: 'Bull Machines Heavy Engineering',
-      gstin: '33AABCB5566G1Z1',
-      pan: 'AABCB5566G',
-      registered_address: 'Trichy Road, Kangeyampalayam, Sulur, Coimbatore - 641401',
-      billing_address: 'Plant 1 & 2 Fabrication Division, Sulur, Coimbatore - 641401',
-      city: 'Coimbatore',
-      state: 'Tamil Nadu',
-      state_code: '33',
-      pincode: '641401',
-      contact_person: 'Mr. R. Sundaram',
-      contact_designation: 'General Manager - HR & Administration',
-      email: 'sundaram.r@bullmachines.com',
-      phone: '+91 98422 77889',
-      payment_terms: '45 Days Net',
-      credit_period_days: 45,
-      currency: 'INR',
-      status: 'ACTIVE',
-      notes: 'Heavy fabrication, welding, and assembly contract labour.',
-      created_at: '2026-02-01T00:00:00.000Z',
-      updated_at: new Date().toISOString(),
-    };
-    _cache.clients.set(bullClient.id, bullClient);
+    _cache.clients.set(electraClient.id, electraClient);
 
     // Contracts
-    const arjunaContract: ClientContract = {
-      id: 'cnt-arjuna-2026-07',
-      tenant_id: 'org-arjuna-natural',
-      client_id: 'comp-arjuna-01',
-      contract_name: 'Arjuna Natural Factory Manpower Supply Agreement',
-      contract_number: 'CTR-ARJUNA-2026-07',
-      start_date: '2026-07-01',
-      end_date: '2027-06-30',
-      service_type: 'MANPOWER_SUPPLY',
-      sac_code: '998519',
-      billing_frequency: 'MONTHLY',
-      billing_period_start_day: 1,
-      billing_period_end_day: 31,
-      salary_divisor_type: 'FIXED_26',
-      standard_working_hours_per_day: 8,
-      ot_multiplier: 2.0,
-      is_pf_billable: true,
-      is_esi_billable: true,
-      is_canteen_deducted_from_billing: false,
-      default_service_charge_pct: 8.0,
-      transport_rate_per_employee: 30,
-      canteen_rate_per_employee: 0,
-      status: 'ACTIVE',
-      created_at: '2026-07-01T00:00:00.000Z',
-      updated_at: new Date().toISOString(),
-    };
-    _cache.contracts.set(arjunaContract.id, arjunaContract);
-
-    const electroContract: ClientContract = {
-      id: 'cnt-electrodrive-ev-01',
-      tenant_id: 'org-joy-01',
-      client_id: 'cli-electrodrive-01',
-      contract_name: 'Electrodrive EV Assembly Manpower Supply Agreement (JCS/EDP/CONT-2026/01)',
-      contract_number: 'CTR-EDP-2026-01',
+    const electraContract: ClientContract = {
+      id: 'cnt-eev-2026-11',
+      tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      client_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      contract_name: 'Electra EV Commercial Contractor & Intern Supply Agreement',
+      contract_number: 'CON-EEV-JCS-2026-01',
       start_date: '2026-01-01',
-      end_date: '2026-12-31',
+      end_date: '2027-12-31',
       service_type: 'MANPOWER_SUPPLY',
       sac_code: '998519',
       billing_frequency: 'MONTHLY',
-      billing_period_start_day: 1,
-      billing_period_end_day: 31,
+      billing_period_start_day: 21,
+      billing_period_end_day: 20,
       salary_divisor_type: 'FIXED_26',
       standard_working_hours_per_day: 8,
       ot_multiplier: 2.0,
@@ -244,169 +158,87 @@ export class ClientMasterService {
       is_esi_billable: true,
       is_canteen_deducted_from_billing: false,
       default_service_charge_pct: 8.5,
-      transport_rate_per_employee: 375,
-      canteen_rate_per_employee: 120,
+      transport_rate_per_employee: 0,
+      canteen_rate_per_employee: 0,
       status: 'ACTIVE',
       created_at: '2026-01-01T00:00:00.000Z',
       updated_at: new Date().toISOString(),
     };
-    _cache.contracts.set(electroContract.id, electroContract);
+    _cache.contracts.set(electraContract.id, electraContract);
 
-    const bullContract: ClientContract = {
-      id: 'cnt-bull-machines-02',
-      tenant_id: 'org-joy-01',
-      client_id: 'cli-bull-02',
-      contract_name: 'Bull Machines Heavy Fabrication Manpower Agreement (JCS/BULL/CONT-2026/02)',
-      contract_number: 'CTR-BULL-2026-02',
-      start_date: '2026-02-01',
-      end_date: '2027-01-31',
-      service_type: 'CONTRACT_LABOUR',
-      sac_code: '998519',
-      billing_frequency: 'MONTHLY',
-      billing_period_start_day: 1,
-      billing_period_end_day: 31,
-      salary_divisor_type: 'FIXED_26',
-      standard_working_hours_per_day: 8,
-      ot_multiplier: 2.0,
-      is_pf_billable: true,
-      is_esi_billable: true,
-      is_canteen_deducted_from_billing: false,
-      default_service_charge_pct: 8.0,
-      transport_rate_per_employee: 0,
-      canteen_rate_per_employee: 0,
-      status: 'ACTIVE',
-      created_at: '2026-02-01T00:00:00.000Z',
-      updated_at: new Date().toISOString(),
-    };
-    _cache.contracts.set(bullContract.id, bullContract);
-
-    // Arjuna Contract Billing Rules (matching Excel sheet Breakup rows)
-    const arjunaRules: BillingRule[] = [
+    // Electra EV Contract Billing Rules
+    const electraRules: BillingRule[] = [
       {
-        id: 'rule-arjuna-sc-01',
-        tenant_id: 'org-arjuna-natural',
-        client_id: 'comp-arjuna-01',
-        contract_id: 'cnt-arjuna-2026-07',
-        rule_code: 'RULE-SC-08',
-        rule_name: 'Agency Service Charges @ 8% on Gross',
+        id: 'rule-eev-sc-01',
+        tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        client_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        contract_id: 'cnt-eev-2026-11',
+        rule_code: 'RULE-SC-85',
+        rule_name: 'Agency Service Charges @ 8.5% on Gross',
         charge_category: 'SERVICE_CHARGE',
         calculation_method: 'PERCENTAGE_OF_GROSS',
-        rate_value: 8.0,
-        is_taxable_under_gst: true,
-        priority: 10,
-        effective_from: '2026-07-01',
-        is_active: true,
-        notes: 'Breakup!E9: 8.00% on total gross wages (₹79,215 = ₹6,337.20 / ₹6,337 rounded)',
-      },
-      {
-        id: 'rule-arjuna-room-01',
-        tenant_id: 'org-arjuna-natural',
-        client_id: 'comp-arjuna-01',
-        contract_id: 'cnt-arjuna-2026-07',
-        rule_code: 'RULE-ROOM-50',
-        rule_name: 'ADD Room Allowance @ 50',
-        charge_category: 'ACCOMMODATION',
-        calculation_method: 'PER_DAY',
-        rate_value: 50.0,
-        is_taxable_under_gst: true,
-        priority: 20,
-        effective_from: '2026-07-01',
-        is_active: true,
-        notes: 'Allowance!G27: 93 working days × ₹50 = ₹4,650.00',
-      },
-      {
-        id: 'rule-arjuna-trans-01',
-        tenant_id: 'org-arjuna-natural',
-        client_id: 'comp-arjuna-01',
-        contract_id: 'cnt-arjuna-2026-07',
-        rule_code: 'RULE-TRANS-30',
-        rule_name: 'ADD Transport Allowance @ 30',
-        charge_category: 'TRANSPORT',
-        calculation_method: 'PER_DAY',
-        rate_value: 30.0,
-        is_taxable_under_gst: true,
-        priority: 30,
-        effective_from: '2026-07-01',
-        is_active: true,
-        notes: 'Allowance!H27: 93 working days × ₹30 = ₹2,790.00 (Combined Allowance = ₹7,440)',
-      },
-      {
-        id: 'rule-arjuna-pf-01',
-        tenant_id: 'org-arjuna-natural',
-        client_id: 'comp-arjuna-01',
-        contract_id: 'cnt-arjuna-2026-07',
-        rule_code: 'RULE-PF-13',
-        rule_name: 'P.F.Employer Contribution @ 13% Rs. 52390',
-        charge_category: 'STATUTORY_ADMIN',
-        calculation_method: 'PERCENTAGE_OF_BILLABLE_WAGES',
-        rate_value: 13.0,
-        is_taxable_under_gst: true,
-        priority: 5,
-        effective_from: '2026-07-01',
-        is_active: true,
-        notes: 'Breakup!E7: 13.00% on ₹52,390 regular wages = ₹6,810.70 (₹6,811 rounded)',
-      },
-      {
-        id: 'rule-arjuna-esi-01',
-        tenant_id: 'org-arjuna-natural',
-        client_id: 'comp-arjuna-01',
-        contract_id: 'cnt-arjuna-2026-07',
-        rule_code: 'RULE-ESI-325',
-        rule_name: 'E.S.I Employer Contribution @ 3.25% Rs. 52390',
-        charge_category: 'STATUTORY_ADMIN',
-        calculation_method: 'PERCENTAGE_OF_BILLABLE_WAGES',
-        rate_value: 3.25,
-        is_taxable_under_gst: true,
-        priority: 6,
-        effective_from: '2026-07-01',
-        is_active: true,
-        notes: 'Breakup!E8: 3.25% on ₹52,390 regular wages = ₹1,702.68 (₹1,703 rounded)',
-      },
-    ];
-    arjunaRules.forEach((r) => _cache.rules.set(r.id, r));
-
-    // Electrodrive Rules
-    const electroRules: BillingRule[] = [
-      {
-        id: 'rule-edp-sc-01',
-        tenant_id: 'org-joy-01',
-        client_id: 'cli-electrodrive-01',
-        contract_id: 'cnt-electrodrive-ev-01',
-        rule_code: 'RULE-SC-85',
-        rule_name: 'Agency Service Charges @ 8.5%',
-        charge_category: 'SERVICE_CHARGE',
-        calculation_method: 'PERCENTAGE_OF_BILLABLE_WAGES',
         rate_value: 8.5,
         is_taxable_under_gst: true,
         priority: 10,
         effective_from: '2026-01-01',
         is_active: true,
+        notes: 'Commercial terms: 8.50% on total gross wages',
+      },
+      {
+        id: 'rule-eev-pf-01',
+        tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        client_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        contract_id: 'cnt-eev-2026-11',
+        rule_code: 'RULE-PF-13',
+        rule_name: 'P.F. Employer Contribution @ 13%',
+        charge_category: 'STATUTORY_ADMIN',
+        calculation_method: 'PERCENTAGE_OF_BILLABLE_WAGES',
+        rate_value: 13.0,
+        is_taxable_under_gst: true,
+        priority: 5,
+        effective_from: '2026-01-01',
+        is_active: true,
+      },
+      {
+        id: 'rule-eev-esi-01',
+        tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        client_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        contract_id: 'cnt-eev-2026-11',
+        rule_code: 'RULE-ESI-325',
+        rule_name: 'E.S.I Employer Contribution @ 3.25%',
+        charge_category: 'STATUTORY_ADMIN',
+        calculation_method: 'PERCENTAGE_OF_BILLABLE_WAGES',
+        rate_value: 3.25,
+        is_taxable_under_gst: true,
+        priority: 6,
+        effective_from: '2026-01-01',
+        is_active: true,
       },
     ];
-    electroRules.forEach((r) => _cache.rules.set(r.id, r));
+    electraRules.forEach((r) => _cache.rules.set(r.id, r));
 
-    // 23 Arjuna Deployed Associates
-    ARJUNA_NATURALS_JULY_2026_WORKERS.forEach((w) => {
-      const depId = `dep-arjuna-${w.workerCode.toLowerCase()}`;
+    // 226 Real Electra EV Deployed Associates
+    ELECTRA_EV_WORKFORCE_226.forEach((w) => {
+      const depId = `dep-eev-${w.code.toLowerCase()}`;
       _cache.deployments.set(depId, {
         id: depId,
-        tenant_id: 'org-arjuna-natural',
-        employee_id: `emp-arjuna-${w.workerCode.toLowerCase()}`,
-        employee_code: w.workerCode,
-        employee_name: w.workerName,
-        client_id: 'comp-arjuna-01',
-        contract_id: 'cnt-arjuna-2026-07',
-        location_name: 'Coimbatore Factory Premises',
-        department_name: 'Production & Packaging',
-        designation: 'Contract Associate',
+        tenant_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        employee_id: w.id,
+        employee_code: w.code,
+        employee_name: w.name,
+        client_id: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+        contract_id: 'cnt-eev-2026-11',
+        location_name: 'Electra EV Coimbatore Assembly Plant',
+        department_name: w.department,
+        designation: w.employmentType === 'INTERN' ? 'Technical Intern' : 'Assembly Specialist',
         wage_type: 'DAILY_WAGE',
-        monthly_fixed_wage: 16120,
-        daily_wage_rate: w.dailyWages,
-        hourly_wage_rate: Math.round(w.dailyWages / 8),
-        start_date: '2026-07-01',
+        monthly_fixed_wage: w.dailyRate * 26,
+        daily_wage_rate: w.dailyRate,
+        hourly_wage_rate: Math.round(w.dailyRate / 8),
+        start_date: '2026-01-01',
         is_current: true,
         status: 'ACTIVE',
-        created_at: '2026-07-01T00:00:00.000Z',
+        created_at: '2026-01-01T00:00:00.000Z',
         updated_at: new Date().toISOString(),
       });
     });
@@ -418,7 +250,7 @@ export class ClientMasterService {
 
   public static async getClientsAsync(orgId?: string): Promise<ClientMaster[]> {
     const effectiveOrg = orgId || (await getOrgId());
-    const isDevOrg = !effectiveOrg || effectiveOrg === '0c621892-e938-4707-9957-13534ea32c19' || effectiveOrg === 'org-arjuna-natural' || effectiveOrg === 'default';
+    const isDevOrg = !effectiveOrg || effectiveOrg === '0c621892-e938-4707-9957-13534ea32c19' || effectiveOrg === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || effectiveOrg === 'default';
 
     if (isDevOrg) {
       this.ensureTestDataInitialized();
@@ -512,7 +344,7 @@ export class ClientMasterService {
 
   public static async getContractsAsync(clientId?: string, orgId?: string): Promise<ClientContract[]> {
     const effectiveOrg = orgId || (await getOrgId());
-    const isDevOrg = !effectiveOrg || effectiveOrg === '0c621892-e938-4707-9957-13534ea32c19' || effectiveOrg === 'org-arjuna-natural' || effectiveOrg === 'default';
+    const isDevOrg = !effectiveOrg || effectiveOrg === '0c621892-e938-4707-9957-13534ea32c19' || effectiveOrg === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || effectiveOrg === 'default';
 
     if (isDevOrg) {
       this.ensureTestDataInitialized();

@@ -62,11 +62,11 @@ interface VendorAssetAllocationTabProps {
 
 export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> = ({
   workers = [],
-  organizationId = 'org-joy-main',
-  vendorId = 'VND-JOY-01',
-  vendorName = 'Joy Manpower Services Private Limited',
-  selectedSiteId = 'rel-stream-b-joy-che-01',
-  selectedPeriod = '2026-09',
+  organizationId = 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+  vendorId = 'efa06c62-4197-4c85-93eb-6d490dfd4302',
+  vendorName = 'Joy Corporate Solutions Private Limited',
+  selectedSiteId = 'site-sulur-eev-01',
+  selectedPeriod = '2026-11',
   onNavigateToTab,
 }) => {
   const { showToast } = useToast();
@@ -460,6 +460,13 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
     );
   }, [candidateWorkers, workerSearchTerm]);
 
+  const currentSelectedWorker = useMemo(() => {
+    return (
+      candidateWorkers.find((w) => w.code === selectedWorkerCode) ||
+      (candidateWorkers.length > 0 ? candidateWorkers[0] : null)
+    );
+  }, [candidateWorkers, selectedWorkerCode]);
+
   return (
     <div className="space-y-6">
       {/* Executive Command Header */}
@@ -635,8 +642,8 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
 
       {/* Assets Allocation Table */}
       <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+        <div className="overflow-x-auto scrollbar-thin">
+          <table className="w-full text-left border-collapse text-xs min-w-[860px]">
             <thead>
               <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
                 <th className="py-3 px-4">Worker</th>
@@ -867,32 +874,33 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
       {/* MODAL 1: ISSUE ASSET TO WORKER (With Auto-fetched Candidates & Catalog)   */}
       {/* ========================================================================= */}
       {isIssueModalOpen && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-black/60 backdrop-blur-xs overflow-hidden">
           <form
             onSubmit={handleIssueAssetSubmit}
-            className="bg-white rounded-2xl p-6 max-w-xl w-full shadow-2xl space-y-4 my-8"
+            className="relative w-full max-w-xl max-h-[92vh] flex flex-col bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200"
           >
-            {/* Modal Header */}
-            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+            {/* Modal Sticky Header - Never cut off */}
+            <div className="flex justify-between items-center px-6 py-4 border-b border-gray-100 bg-gray-50/80 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200 shrink-0">
                   <Package className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-gray-900 text-base">Issue Asset to Vendor Worker</h3>
-                  <p className="text-xs text-gray-500">Auto-fetches workers and auto-populates pricing and deduction rules.</p>
+                  <h3 className="font-bold text-gray-900 text-sm sm:text-base leading-tight">Issue Asset to Vendor Worker</h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">Auto-fetches workers and auto-populates pricing and deduction rules.</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsIssueModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 font-bold p-1 rounded-lg"
+                className="text-gray-400 hover:text-gray-700 hover:bg-gray-100 w-8 h-8 rounded-xl flex items-center justify-center font-bold transition-colors cursor-pointer text-sm"
               >
                 ✕
               </button>
             </div>
 
-            <div className="space-y-4 text-xs font-medium">
+            {/* Scrollable Form Body - Smooth interior scroll without page clipping */}
+            <div className="p-6 overflow-y-auto space-y-4 flex-1 text-xs font-medium scrollbar-thin">
               {/* 1. Worker Selection (Live Directory or Custom Worker Entry) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -905,28 +913,149 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
                   </span>
                 </div>
 
-                {candidateWorkers.length > 0 && (
-                  <div className="relative">
-                    <select
-                      value={isCustomWorker ? '__CUSTOM_ENTRY__' : selectedWorkerCode}
-                      onChange={(e) => {
-                        if (e.target.value === '__CUSTOM_ENTRY__') {
-                          setIsCustomWorker(true);
-                        } else {
-                          setIsCustomWorker(false);
-                          setSelectedWorkerCode(e.target.value);
-                        }
-                      }}
-                      className="w-full p-2.5 bg-gray-50 hover:bg-white focus:bg-white border border-gray-300 rounded-xl font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs"
-                      required={!isCustomWorker}
-                    >
-                      {candidateWorkers.map((w) => (
-                        <option key={w.code} value={w.code}>
-                          {w.name} ({w.code}) — {w.role} [{w.department}]
-                        </option>
-                      ))}
-                      <option value="__CUSTOM_ENTRY__">+ Enter Custom / New Worker Details...</option>
-                    </select>
+                {!isCustomWorker && candidateWorkers.length > 0 && (
+                  <div className="space-y-2">
+                    {/* Selected Worker Card */}
+                    {currentSelectedWorker && (
+                      <div className="p-3 bg-emerald-50/70 border border-emerald-300/80 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-[#047857] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+                            {currentSelectedWorker.name.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-bold text-gray-900 text-xs truncate flex items-center gap-1.5">
+                              <span>{currentSelectedWorker.name}</span>
+                              <span className="font-mono text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-semibold shrink-0">
+                                {currentSelectedWorker.code}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-gray-600 truncate mt-0.5">
+                              {currentSelectedWorker.role} • <span className="font-medium text-emerald-800">{currentSelectedWorker.department}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setIsWorkerDropdownOpen(!isWorkerDropdownOpen)}
+                          className="px-2.5 py-1 bg-white hover:bg-emerald-100/60 border border-emerald-200 text-emerald-800 font-bold text-[11px] rounded-lg transition-colors shrink-0 cursor-pointer shadow-2xs"
+                        >
+                          {isWorkerDropdownOpen ? 'Close Search' : 'Change Worker'}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Search Input & Live Filtered Results Dropdown */}
+                    {(isWorkerDropdownOpen || !selectedWorkerCode) && (
+                      <div className="border border-gray-300 rounded-2xl p-2.5 bg-gray-50/60 space-y-2 shadow-xs animate-in fade-in zoom-in-98 duration-150">
+                        {/* Search Input Bar */}
+                        <div className="relative">
+                          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                          <input
+                            type="text"
+                            placeholder="Type employee name, code (e.g. EEV8427), or department..."
+                            value={workerSearchTerm}
+                            onChange={(e) => setWorkerSearchTerm(e.target.value)}
+                            autoFocus
+                            className="w-full pl-9 pr-8 py-2 bg-white border border-gray-300 focus:border-[#047857] focus:ring-2 focus:ring-[#047857]/20 rounded-xl text-xs font-semibold text-gray-900 outline-none transition-all"
+                          />
+                          {workerSearchTerm && (
+                            <button
+                              type="button"
+                              onClick={() => setWorkerSearchTerm('')}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs p-1"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Search Results Summary */}
+                        <div className="flex items-center justify-between text-[11px] text-gray-500 px-1">
+                          <span>
+                            {workerSearchTerm
+                              ? `Matching ${modalFilteredWorkers.length} of ${candidateWorkers.length} workers`
+                              : `All ${candidateWorkers.length} workers in live directory`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCustomWorker(true);
+                              setIsWorkerDropdownOpen(false);
+                            }}
+                            className="text-[#047857] hover:underline font-bold"
+                          >
+                            + Enter Custom Worker
+                          </button>
+                        </div>
+
+                        {/* Scrollable Worker List */}
+                        <div className="max-h-52 overflow-y-auto space-y-1 pr-1 scrollbar-thin">
+                          {modalFilteredWorkers.length === 0 ? (
+                            <div className="p-4 text-center text-gray-500 bg-white rounded-xl border border-gray-200">
+                              <p className="font-semibold text-xs text-gray-700">No workers match "{workerSearchTerm}"</p>
+                              <p className="text-[11px] text-gray-400 mt-0.5">Try a different name, worker ID, or enter custom details.</p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsCustomWorker(true);
+                                  setCustomWorkerName(workerSearchTerm);
+                                  setIsWorkerDropdownOpen(false);
+                                }}
+                                className="mt-2.5 px-3 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-bold hover:bg-emerald-100 transition-colors cursor-pointer"
+                              >
+                                + Create Worker "{workerSearchTerm}"
+                              </button>
+                            </div>
+                          ) : (
+                            modalFilteredWorkers.map((w) => {
+                              const isSelected = w.code === selectedWorkerCode;
+                              return (
+                                <button
+                                  key={w.code}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedWorkerCode(w.code);
+                                    setIsWorkerDropdownOpen(false);
+                                    setWorkerSearchTerm('');
+                                  }}
+                                  className={`w-full text-left p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2.5 cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950 shadow-2xs'
+                                      : 'bg-white hover:bg-gray-50 border-gray-200 text-gray-700'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-[10px] shrink-0 ${
+                                      isSelected ? 'bg-[#047857] text-white' : 'bg-gray-100 text-gray-600'
+                                    }`}>
+                                      {w.name.slice(0, 2).toUpperCase()}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-xs truncate flex items-center gap-1.5">
+                                        <span>{w.name}</span>
+                                        <span className="font-mono text-[10px] bg-gray-100 text-gray-700 px-1.5 py-0.2 rounded font-semibold">
+                                          {w.code}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-gray-500 truncate mt-0.5">
+                                        {w.role} • {w.department}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {isSelected && (
+                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-full shrink-0 flex items-center gap-1">
+                                      ✓ Selected
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -949,10 +1078,10 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
                         <label className="text-[10px] text-gray-600 font-semibold block mb-0.5">Worker Code / ID *</label>
                         <input
                           type="text"
-                          placeholder="e.g. WRK-9401"
+                          placeholder="e.g. EEV9482"
                           value={customWorkerCode}
                           onChange={(e) => setCustomWorkerCode(e.target.value)}
-                          className="w-full p-2 bg-white border border-gray-300 rounded-lg text-xs font-mono"
+                          className="w-full p-2 bg-white border border-gray-300 rounded-lg text-xs"
                           required
                         />
                       </div>
@@ -1013,7 +1142,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
               </div>
 
               {/* 3. Asset Name & Category */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-gray-700 font-bold">Asset Name *</label>
                   <input
@@ -1048,13 +1177,13 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
               {/* 4. Returnable vs Non-Returnable Segmented Control */}
               <div className="space-y-1.5">
                 <label className="text-gray-800 font-bold">Asset Classification Type *</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setReturnableType('RETURNABLE')}
                     className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       returnableType === 'RETURNABLE'
-                        ? 'bg-blue-50 border-blue-400 text-blue-900 shadow-2xs'
+                        ? 'bg-blue-50 border-blue-400 text-blue-900 shadow-2xs ring-1 ring-blue-300'
                         : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
@@ -1072,7 +1201,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
                     onClick={() => setReturnableType('NON_RETURNABLE')}
                     className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       returnableType === 'NON_RETURNABLE'
-                        ? 'bg-purple-50 border-purple-400 text-purple-900 shadow-2xs'
+                        ? 'bg-purple-50 border-purple-400 text-purple-900 shadow-2xs ring-1 ring-purple-300'
                         : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}
                   >
@@ -1088,7 +1217,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
               </div>
 
               {/* 5. Pricing & Serial Number */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="text-gray-700 font-bold">Unit Price (₹) *</label>
                   <div className="relative mt-1">
@@ -1129,7 +1258,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
               </div>
 
               {/* 6. Issuance Date & Expected Return (If Returnable) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-gray-700 font-bold">Issuance Date</label>
                   <input
@@ -1147,7 +1276,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
                       type="date"
                       value={expectedReturnDate}
                       onChange={(e) => setExpectedReturnDate(e.target.value)}
-                      className="w-full mt-1 p-2.5 border border-blue-200 bg-blue-50/30 rounded-xl"
+                      className="w-full mt-1 p-2.5 border border-blue-200 bg-blue-50/30 rounded-xl text-blue-900 font-semibold"
                     />
                   </div>
                 )}
@@ -1160,7 +1289,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
                   <span className="text-[10px] text-gray-500">Links with Invoices & Wage Engine</span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-gray-600 text-[11px] font-bold">Deduction Channel</label>
                     <select
@@ -1206,18 +1335,18 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
               </div>
             </div>
 
-            {/* Modal Actions */}
-            <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            {/* Modal Sticky Footer - Never cut off */}
+            <div className="flex items-center justify-end gap-3 px-6 py-3.5 border-t border-gray-100 bg-gray-50/80 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsIssueModalOpen(false)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-xl text-xs font-semibold text-gray-700 cursor-pointer"
+                className="px-4 py-2 bg-white hover:bg-gray-100 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 cursor-pointer transition-colors shadow-2xs"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 bg-[#047857] hover:bg-[#065f46] text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                className="px-5 py-2 bg-[#047857] hover:bg-[#065f46] text-white rounded-xl text-xs font-bold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
               >
                 Confirm Asset Issuance
               </button>
@@ -1230,28 +1359,30 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
       {/* MODAL 2: RETURN & CONDITION INSPECTION WORKFLOW                          */}
       {/* ========================================================================= */}
       {isReturnModalOpen && selectedAssetForReturn && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-black/60 backdrop-blur-xs overflow-hidden">
           <form
             onSubmit={handleReturnSubmit}
-            className="bg-white rounded-2xl p-6 max-w-lg w-full shadow-2xl space-y-4"
+            className="relative w-full max-w-lg max-h-[92vh] flex flex-col bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200"
           >
-            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+            {/* Modal Sticky Header */}
+            <div className="flex justify-between items-center px-6 py-4 border-b border-gray-100 bg-gray-50/80 shrink-0">
               <div>
-                <h3 className="font-bold text-gray-900 text-base">Process Asset Return & Inspection</h3>
-                <p className="text-xs text-gray-500">
+                <h3 className="font-bold text-gray-900 text-sm sm:text-base leading-tight">Process Asset Return & Inspection</h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
                   {selectedAssetForReturn.assetName} • Issued to {selectedAssetForReturn.workerName} ({selectedAssetForReturn.workerCode})
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsReturnModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 font-bold p-1 rounded-lg"
+                className="text-gray-400 hover:text-gray-700 hover:bg-gray-100 w-8 h-8 rounded-xl flex items-center justify-center font-bold transition-colors cursor-pointer text-sm"
               >
                 ✕
               </button>
             </div>
 
-            <div className="space-y-3.5 text-xs font-medium">
+            {/* Scrollable Form Body */}
+            <div className="p-6 overflow-y-auto space-y-3.5 flex-1 text-xs font-medium scrollbar-thin">
               <div>
                 <label className="text-gray-700 font-bold">Actual Return Date *</label>
                 <input
@@ -1285,7 +1416,7 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
                     <span>Damage / Replacement Recovery Fee Assessment</span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-amber-900 text-[11px] font-bold">Assessed Penalty (₹) *</label>
                       <div className="relative mt-1">
@@ -1328,17 +1459,18 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            {/* Sticky Footer */}
+            <div className="flex items-center justify-end gap-3 px-6 py-3.5 border-t border-gray-100 bg-gray-50/80 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsReturnModalOpen(false)}
-                className="px-4 py-2 bg-gray-100 rounded-xl text-xs font-semibold text-gray-700"
+                className="px-4 py-2 bg-white hover:bg-gray-100 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 cursor-pointer transition-colors shadow-2xs"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 bg-[#047857] text-white rounded-xl text-xs font-bold shadow-xs hover:bg-[#065f46]"
+                className="px-5 py-2 bg-[#047857] hover:bg-[#065f46] text-white rounded-xl text-xs font-bold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
               >
                 Verify & Complete Return
               </button>
@@ -1346,6 +1478,6 @@ export const VendorAssetAllocationTab: React.FC<VendorAssetAllocationTabProps> =
           </form>
         </div>
       )}
-    </div>
+</div>
   );
 };

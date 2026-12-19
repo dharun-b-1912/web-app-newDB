@@ -4,6 +4,7 @@ import { Badge } from '../../../components/ui/Badge';
 import { useToast } from '../../../components/ui/Toast';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTenant } from '../../../hooks/useTenant';
+import { getActiveOrgId } from '../../../services/api';
 import {
   DayWiseOTRecord,
   WeekWiseOTSummary,
@@ -29,7 +30,7 @@ export const MultiCadenceOTLedgerView: React.FC = () => {
   const { showToast } = useToast();
   const { user } = useAuth();
   const { organization } = useTenant();
-  const orgId = organization?.id || user?.organization_id || '0c621892-e938-4707-9957-13534ea32c19';
+  const orgId = organization?.id || user?.organization_id || getActiveOrgId();
 
   const [activeCadence, setActiveCadence] = useState<'day' | 'week' | 'month'>('month');
   const [selectedYear, setSelectedYear] = useState<number>(2026);

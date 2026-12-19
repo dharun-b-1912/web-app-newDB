@@ -1325,10 +1325,10 @@ export class UniversalAttendanceSheetEngine {
     fileName: string;
   } {
     if (format === 'MANPOWER_WORKINGS') {
-      // Style from Image 2 (Joy Manpower Service Wages for the Month of July 2026)
+      // Style from Image 2 (Joy Corporate Solutions Wages for the Month of July 2026)
       const data = [
         ['', '', '', '', '', '', '', '', '', '', '', '', ''],
-        ['JOY MANPOWER SERVICE WAGES FOR THE MONTH OF JULY 2026'],
+        ['JOY CORPORATE SOLUTIONS WAGES FOR THE MONTH OF JULY 2026'],
         ['S N', 'PUNCHING NO', 'NAME', 'DEPT', 'D WAG', 'PAY DAYS', 'Wages', 'OT', 'OT STIPEND', 'GROSS', 'PF 12%', 'ESI 0.75%', 'NET AMOUNT'],
         [1, 'AJ001', 'LALHRIA TPULA', 'BCM', 620, 4.5, 2790, 19, 1473, 4263, 335, 21, 3907],
         [2, 'AJ002', 'RANJIT MUHTO', 'FO', 620, 4.5, 2790, 19, 1473, 4263, 335, 21, 3907],
@@ -1355,7 +1355,7 @@ export class UniversalAttendanceSheetEngine {
 
       // Set up workbook sheets like Image 2: INVOICE, Breakup, Workings, Allowance
       const wsInvoice = XLSX.utils.aoa_to_sheet([
-        ['INVOICE SUMMARY — JOY MANPOWER SERVICES'],
+        ['INVOICE SUMMARY — JOY CORPORATE SOLUTIONS'],
         ['Invoice Period', 'JULY 2026'],
         ['Total Deployed Staff', 18],
         ['Gross Wages', 73474],

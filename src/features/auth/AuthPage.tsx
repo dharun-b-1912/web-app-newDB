@@ -34,8 +34,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialContext = 'tenant', o
   const { authContext, setAuthContextMode } = useAuth();
   const [isForgotOpen, setIsForgotOpen] = useState(false);
 
-  // If platform context requested, render dedicated isolated PlatformSuperAdminLoginPage
-  if (authContext === 'platform' || initialContext === 'platform') {
+  // Dedicated Super Admin Subdomain Isolation (admin.* / console.* / platform.*)
+  const isDedicatedPlatformHost =
+    typeof window !== 'undefined' &&
+    /^(admin|console|platform)\./i.test(window.location.hostname || '');
+
+  // If platform context requested (or accessed via dedicated admin subdomain), render isolated PlatformSuperAdminLoginPage
+  if (authContext === 'platform' || initialContext === 'platform' || isDedicatedPlatformHost) {
     return (
       <PlatformSuperAdminLoginPage
         onSuccessRoute={onSuccessRoute}
@@ -246,23 +251,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialContext = 'tenant', o
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Discrete Platform Administration Link */}
-      <div className="mt-6 text-center text-xs text-gray-500">
-        <span>Are you a Platform Super Administrator? </span>
-        <a
-          href="/platform/login"
-          onClick={(e) => {
-            e.preventDefault();
-            if (onNavigateToSuperAdmin) onNavigateToSuperAdmin();
-            else if (onSuccessRoute) onSuccessRoute('superadmin-login');
-            else window.location.href = '/platform/login';
-          }}
-          className="font-semibold text-emerald-800 hover:text-emerald-950 underline transition-colors"
-        >
-          Access Platform Control Center →
-        </a>
       </div>
 
       {/* Forgot Password Modal */}

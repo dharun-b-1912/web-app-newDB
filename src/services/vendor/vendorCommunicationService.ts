@@ -74,7 +74,7 @@ export class VendorCommunicationService {
           const { data: v } = await supabase
             .from('vendors')
             .select('id')
-            .or(`vendor_code.eq."${input.vendorId}",legal_name.ilike."%${input.vendorId}%"`)
+            .or(`vendor_code.eq.${input.vendorId},id.eq.${input.vendorId}`)
             .limit(1)
             .maybeSingle();
           if (v?.id) {
@@ -100,7 +100,7 @@ export class VendorCommunicationService {
           priority: input.priority || 'MEDIUM',
           subject: input.subject,
           description: input.description,
-          due_date: input.dueDate,
+          due_date: input.dueDate || null,
           status: 'OPEN',
         })
         .select()
@@ -109,7 +109,7 @@ export class VendorCommunicationService {
       if (error) throw error;
 
       await this.logAudit({
-        vendorId: input.vendorId,
+        vendorId: targetVendorId,
         actorName: input.authorName,
         actorType: input.senderType,
         action: 'CREATED_REQUEST',
@@ -207,9 +207,29 @@ export class VendorCommunicationService {
    */
   public static async logAudit(log: Partial<VendorAuditLogRecord>): Promise<void> {
     try {
+      let resolvedVendorId: string | null = null;
+      if (log.vendorId) {
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(log.vendorId)) {
+          resolvedVendorId = log.vendorId;
+        } else {
+          try {
+            const { data: v } = await supabase
+              .from('vendors')
+              .select('id')
+              .or(`vendor_code.eq.${log.vendorId},id.eq.${log.vendorId}`)
+              .maybeSingle();
+            if (v?.id) resolvedVendorId = v.id;
+          } catch (_) {}
+        }
+      }
+
+      const validOrgId = log.organizationId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(log.organizationId)
+        ? log.organizationId
+        : null;
+
       await supabase.from('vendor_audit_logs').insert({
-        vendor_id: log.vendorId,
-        organization_id: log.organizationId,
+        vendor_id: resolvedVendorId,
+        organization_id: validOrgId,
         actor_name: log.actorName || 'System',
         actor_type: log.actorType || 'SYSTEM',
         action: log.action || 'UNKNOWN',
@@ -227,10 +247,24 @@ export class VendorCommunicationService {
    */
   public static async getRequests(vendorId: string): Promise<VendorRequestRecord[]> {
     try {
-      const { data, error } = await supabase
-        .from('vendor_requests')
-        .select('*, vendor_request_comments(*)')
-        .eq('vendor_id', vendorId);
+      let targetVendorId = vendorId;
+      if (vendorId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId)) {
+        try {
+          const { data: v } = await supabase
+            .from('vendors')
+            .select('id')
+            .or(`vendor_code.eq.${vendorId},id.eq.${vendorId}`)
+            .maybeSingle();
+          if (v?.id) targetVendorId = v.id;
+        } catch (_) {}
+      }
+
+      let query = supabase.from('vendor_requests').select('*, vendor_request_comments(*)');
+      if (targetVendorId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetVendorId)) {
+        query = query.eq('vendor_id', targetVendorId);
+      }
+
+      const { data, error } = await query;
 
       if (error || !data) throw error;
       const remote = data.map((d) => ({

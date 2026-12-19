@@ -40,6 +40,7 @@ import { MobilePunchPolicyView } from './MobilePunchPolicyView';
 import { cn } from '../../../lib/utils';
 import { useToast } from '../../../components/ui/Toast';
 import { useTenant } from '../../../hooks/useTenant';
+import { canUseFeature } from '../../../services/tenant/featureEntitlementService';
 import {
   workLocationService,
   WorkLocation,
@@ -776,26 +777,30 @@ export const GpsMobileChannelView: React.FC<GpsMobileChannelViewProps> = ({
             <ShieldAlert className="w-3.5 h-3.5" />
             GPS Violations ({violationsCount})
           </button>
-          <button
-            onClick={() => handleTabSwitch('tracking')}
-            className={cn(
-              'px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer',
-              activeSubTab === 'tracking' ? 'bg-emerald-700 text-white shadow-xs font-bold' : 'text-emerald-700 hover:bg-emerald-50'
-            )}
-          >
-            <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
-            Shift Route & Live Radar
-          </button>
-          <button
-            onClick={() => handleTabSwitch('travel-fare')}
-            className={cn(
-              'px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer',
-              activeSubTab === 'travel-fare' ? 'bg-indigo-700 text-white shadow-xs font-bold' : 'text-indigo-700 hover:bg-indigo-50'
-            )}
-          >
-            <Car className="w-3.5 h-3.5" />
-            Field Travel & KM Fare
-          </button>
+          {canUseFeature('fleet_tracking') && (
+            <>
+              <button
+                onClick={() => handleTabSwitch('tracking')}
+                className={cn(
+                  'px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer',
+                  activeSubTab === 'tracking' ? 'bg-emerald-700 text-white shadow-xs font-bold' : 'text-emerald-700 hover:bg-emerald-50'
+                )}
+              >
+                <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
+                Shift Route & Live Radar
+              </button>
+              <button
+                onClick={() => handleTabSwitch('travel-fare')}
+                className={cn(
+                  'px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer',
+                  activeSubTab === 'travel-fare' ? 'bg-indigo-700 text-white shadow-xs font-bold' : 'text-indigo-700 hover:bg-indigo-50'
+                )}
+              >
+                <Car className="w-3.5 h-3.5" />
+                Field Travel & KM Fare
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1471,12 +1476,12 @@ export const GpsMobileChannelView: React.FC<GpsMobileChannelViewProps> = ({
       )}
 
       {/* 8. SHIFT ROUTE & LIVE FLEET TRACKING RADAR */}
-      {activeSubTab === 'tracking' && (
+      {activeSubTab === 'tracking' && canUseFeature('fleet_tracking') && (
         <LiveShiftTrackingView onOpenEmployeeProfile={onOpenEmployeeProfile} />
       )}
 
       {/* 9. FIELD TRAVEL & KM FARE CONFIGURATION */}
-      {activeSubTab === 'travel-fare' && (
+      {activeSubTab === 'travel-fare' && canUseFeature('fleet_tracking') && (
         <FieldTravelKmFareTab />
       )}
 

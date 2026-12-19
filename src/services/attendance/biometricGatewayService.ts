@@ -1312,16 +1312,20 @@ class BiometricGatewayService {
             const isMB160 = (d.device_name || '').toUpperCase().includes('MB160') ||
                             (d.model || '').toUpperCase().includes('MB160') ||
                             d.serial_number === 'JNP2263200782';
+            const isX2008 = (d.device_name || '').toUpperCase().includes('X2008') ||
+                            (d.model || '').toUpperCase().includes('X2008') ||
+                            d.serial_number === 'EUF7251400061';
             const isElectra = (d.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || targetOrg === 'c5ab6b03-adde-47cc-a033-064f4c39b21e');
+            const isJoyCorp = (d.organization_id === '0c621892-e938-4707-9957-13534ea32c19' || targetOrg === '0c621892-e938-4707-9957-13534ea32c19');
             const devName = isElectra
               ? 'eSSL MB160 — Plant Main Gate (4G FDLTE)'
-              : (d.device_name || (isMB160 ? 'eSSL MB160 — Plant Attendance Terminal' : 'eSSL Ai-FACE MAGNUM Terminal — Main Entrance'));
-            const devModel = d.model || (isMB160 ? 'MB160' : 'Ai-FACE MAGNUM');
+              : (d.device_name || (isMB160 ? 'eSSL MB160 — Plant Attendance Terminal' : isX2008 ? 'eSSL X2008 — Main Entrance' : 'eSSL Ai-FACE MAGNUM Terminal — Main Entrance'));
+            const devModel = d.model || (isMB160 ? 'MB160' : isX2008 ? 'X2008' : 'Ai-FACE MAGNUM');
             const devType = d.device_type || (isMB160 ? 'Fingerprint & RFID' : 'Facial Recognition');
             const devSerial = d.serial_number || (isMB160 ? 'JNP2263200782' : 'TDBD253600550');
-            const devBranch = isElectra ? 'Electra EV Plant' : (branchMap[d.branch_id] || d.branch || 'Joy Office');
+            const devBranch = isElectra ? 'Electra EV Plant' : (branchMap[d.branch_id] || d.branch || (isJoyCorp ? 'Joy Office' : 'Head Office'));
             const devLocation = isElectra ? 'Plant Main Gate' : (d.location_description || (isMB160 ? 'Plant Main Gate' : 'Main Entrance'));
-            const devLastPunch = punchMap[d.id] || (isElectra ? undefined : '2026-11-19T05:28:11.000Z');
+            const devLastPunch = punchMap[d.id] || (isJoyCorp ? '2026-11-19T05:28:11.000Z' : undefined);
 
             const hasRecentHeartbeat = !!(d.last_heartbeat_at && (Date.now() - new Date(d.last_heartbeat_at).getTime() < 15 * 60 * 1000));
             const devStatus = hasRecentHeartbeat ? 'Online' : (d.is_active ? 'Standby' : 'Offline');
@@ -1341,7 +1345,7 @@ class BiometricGatewayService {
               branch: devBranch,
               direction_mode: (d.direction || d.direction_mode || 'BOTH') as any,
               status: devStatus as any,
-              registered_users_count: isElectra ? 217 : ((typeof d.registered_users_count === 'number' && d.registered_users_count > 0) ? d.registered_users_count : (isMB160 ? 14 : 23)),
+              registered_users_count: isElectra ? 217 : ((typeof d.registered_users_count === 'number' && d.registered_users_count > 0) ? d.registered_users_count : (isJoyCorp ? (isMB160 ? 14 : 23) : 0)),
               sync_frequency_mins: d.sync_frequency_mins || 1,
               last_sync: d.last_heartbeat_at || d.updated_at || new Date().toISOString(),
               last_punch_at: devLastPunch,
@@ -1586,15 +1590,18 @@ class BiometricGatewayService {
     } catch (_) {}
 
     if (isSupabaseEnabled && supabase) {
-      try {
-        await supabase.from('biometric_devices').delete().neq('id', '');
-      } catch (err: any) {
-        console.warn('[BiometricGatewayService] Supabase clear biometric_devices warning:', err?.message);
-      }
-      try {
-        await supabase.from('attendance_punches').delete().neq('id', '');
-      } catch (err: any) {
-        console.warn('[BiometricGatewayService] Supabase clear attendance_punches warning:', err?.message);
+      const activeOrgId = typeof window !== 'undefined' ? (localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id')) : null;
+      if (activeOrgId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrgId)) {
+        try {
+          await supabase.from('biometric_devices').delete().eq('organization_id', activeOrgId);
+        } catch (err: any) {
+          console.warn('[BiometricGatewayService] Supabase clear biometric_devices warning:', err?.message);
+        }
+        try {
+          await supabase.from('attendance_punches').delete().eq('organization_id', activeOrgId);
+        } catch (err: any) {
+          console.warn('[BiometricGatewayService] Supabase clear attendance_punches warning:', err?.message);
+        }
       }
     }
 
@@ -3000,7 +3007,10 @@ class BiometricGatewayService {
     }
 
     try {
-      const resp = await this.fetchGateway(`/users?ip=${encodeURIComponent(dev.ip_address)}&port=${dev.port}`);
+      const targetOrgId = dev.organization_id || getActiveOrgId();
+      const resp = await this.fetchGateway(
+        `/users?ip=${encodeURIComponent(dev.ip_address)}&port=${dev.port}&serial_number=${encodeURIComponent(dev.serial_number || '')}&organizationId=${encodeURIComponent(targetOrgId)}`
+      );
       if (!resp || !resp.ok) return false;
       const data = await resp.json();
       if (!data.users || !Array.isArray(data.users)) return false;
@@ -3108,7 +3118,8 @@ class BiometricGatewayService {
     if (this.isGatewayOffline() || this._connectorStatus !== 'online' || this._syncPunchesInFlight) return false;
     this._syncPunchesInFlight = true;
     try {
-      const resp = await this.fetchGateway('/punches');
+      const orgId = getActiveOrgId();
+      const resp = await this.fetchGateway(`/punches?organizationId=${encodeURIComponent(orgId)}`);
       if (!resp || !resp.ok) return false;
       const data = await resp.json();
       const rawPunches = Array.isArray(data.punches) ? data.punches : (Array.isArray(data) ? data : []);

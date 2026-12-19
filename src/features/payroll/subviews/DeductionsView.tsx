@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useTenant } from '../../../hooks/useTenant';
 import { useAuth } from '../../../hooks/useAuth';
+import { getActiveOrgId } from '../../../services/api';
 import { useToast } from '../../../components/ui/Toast';
 import { DeductionPolicyEngine } from '../../../services/payroll/deductionPolicyEngine';
 import {
@@ -49,8 +50,8 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
   const { showToast } = useToast();
   const { organization, activeCompany } = useTenant();
   const { user } = useAuth();
-  const orgId = organization?.id || '0c621892-e938-4707-9957-13534ea32c19';
-  const companyId = activeCompany?.id || '2030277f-a6a1-427f-beaf-4fc677a3bae2';
+  const orgId = organization?.id || activeCompany?.organization_id || getActiveOrgId();
+  const companyId = activeCompany?.id || '';
 
 
   // Subtabs state
@@ -89,9 +90,12 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
   // Salary Advance Modal State
   const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
   const [advEmpId, setAdvEmpId] = useState('');
-  const [advAmount, setAdvAmount] = useState(15000);
-  const [advPeriod, setAdvPeriod] = useState('2026-10');
-  const [advReason, setAdvReason] = useState('Festival advance / festival expenses');
+  const [advAmount, setAdvAmount] = useState(5000);
+  const [advPeriod, setAdvPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [advRecoveryMode, setAdvRecoveryMode] = useState<'SINGLE_STRETCH' | 'MONTHLY_EMI'>('SINGLE_STRETCH');
+  const [advInstallments, setAdvInstallments] = useState(3);
+  const [advReasonCategory, setAdvReasonCategory] = useState('Festival Advance');
+  const [advReason, setAdvReason] = useState('');
 
   // Amortization Schedule Viewer Modal
   const [selectedAmortizationLoan, setSelectedAmortizationLoan] = useState<EmployeeLoanAccount | null>(null);
@@ -265,17 +269,28 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
       showToast('Please select a valid employee.');
       return;
     }
+    if (!advAmount || advAmount <= 0) {
+      showToast('Please enter a valid advance amount greater than ₹0.');
+      return;
+    }
+    if (!advReason.trim() || advReason.trim().length < 3) {
+      showToast('Please enter a clear justification / remarks for this advance.');
+      return;
+    }
 
     // Validation against policy
     const maxAllowed = Math.round(matched.gross_monthly * ((policy?.max_salary_advance_percent || 50) / 100));
     if (advAmount > maxAllowed) {
-      showToast(`⚠️ Advance amount exceeds policy limit of ₹${maxAllowed.toLocaleString('en-IN')} (50% of gross).`);
+      showToast(`⚠️ Advance amount exceeds policy limit of ₹${maxAllowed.toLocaleString('en-IN')} (${policy?.max_salary_advance_percent || 50}% of gross).`);
       return;
     }
 
+    const installments = advRecoveryMode === 'SINGLE_STRETCH' ? 1 : Math.max(2, advInstallments);
+    const monthlyRecovery = Math.ceil(advAmount / installments);
+
     const actor = {
       id: user?.id || 'admin-01',
-      name: user?.name || 'Mari Muthu (HR Head)',
+      name: user?.name || 'HR Head',
     };
 
     const res = await DeductionPolicyEngine.createAdvance(
@@ -288,22 +303,27 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
         advance_code: `ADV-${new Date().getFullYear()}-${String(advances.length + 1).padStart(3, '0')}`,
         advance_amount: advAmount,
         recovery_period: advPeriod,
-        recovery_installments_count: 1,
-        monthly_recovery_amount: advAmount,
+        recovery_installments_count: installments,
+        monthly_recovery_amount: monthlyRecovery,
         amount_recovered: 0,
         balance_amount: advAmount,
         status: 'ACTIVE',
         disbursement_status: 'DISBURSED',
         disbursement_date: new Date().toISOString().split('T')[0],
         approved_by: actor.name,
-        reason: advReason,
+        reason: `[${advReasonCategory}] ${advReason.trim()}`,
       },
       actor
     );
 
     if (res.success && res.advance) {
       setIsAdvanceModalOpen(false);
-      showToast(`✓ Salary Advance sanctioned for ${matched.employee_name} (₹${advAmount.toLocaleString('en-IN')})`);
+      setAdvReason('');
+      showToast(
+        `✓ Salary Advance sanctioned for ${matched.employee_name} (₹${advAmount.toLocaleString('en-IN')} • ${
+          installments === 1 ? 'Single Stretch' : `₹${monthlyRecovery.toLocaleString('en-IN')}/mo × ${installments} mos`
+        })`
+      );
       loadData();
     } else {
       showToast(`❌ Failed to create advance: ${res.error}`);
@@ -576,7 +596,7 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-gray-900">Active Loan Accounts & Monthly EMI Recoveries</h3>
-              <p className="text-xs text-gray-500">Scheduled EMI auto-deductions with strict amortization tracking stored in Supabase</p>
+              <p className="text-xs text-gray-500">Scheduled EMI auto-deductions with strict amortization tracking and automated payroll ledger sync</p>
             </div>
 
             <Button
@@ -715,7 +735,14 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
                         <span className="text-[10px] text-gray-400 font-mono">{adv.employee_code}</span>
                       </td>
                       <td className="p-3 font-mono font-bold text-rose-700">₹ {adv.advance_amount.toLocaleString('en-IN')}</td>
-                      <td className="p-3 font-semibold text-gray-800">{adv.recovery_period}</td>
+                      <td className="p-3 font-semibold text-gray-800">
+                        <div>{adv.recovery_period}</div>
+                        <span className="text-[10px] font-bold text-emerald-700">
+                          {(adv.recovery_installments_count || 1) > 1
+                            ? `Monthly EMI: ₹${(adv.monthly_recovery_amount || Math.ceil(adv.advance_amount / (adv.recovery_installments_count || 1))).toLocaleString('en-IN')}/mo × ${adv.recovery_installments_count} mos`
+                            : 'Single Stretch (100%)'}
+                        </span>
+                      </td>
                       <td className="p-3 text-gray-600">{adv.reason}</td>
                       <td className="p-3 text-gray-500 font-mono">{adv.disbursement_date || 'Immediate'}</td>
                       <td className="p-3">
@@ -1098,66 +1125,170 @@ export const DeductionsView: React.FC<DeductionsViewProps> = ({ initialSubTab })
           title="Sanction & Disburse Salary Advance"
           size="md"
         >
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block text-gray-700 font-bold mb-1">Select Employee *</label>
-              <select
-                value={advEmpId}
-                onChange={e => setAdvEmpId(e.target.value)}
-                className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold"
-              >
-                {salaries.map(s => (
-                  <option key={s.id} value={s.employee_id}>
-                    {s.employee_name} ({s.employee_code} - Gross: ₹{s.gross_monthly.toLocaleString('en-IN')})
-                  </option>
-                ))}
-              </select>
-            </div>
+          {(() => {
+            const matchedEmp = salaries.find(s => s.employee_id === advEmpId) || salaries[0];
+            const maxAllowed = matchedEmp
+              ? Math.round(matchedEmp.gross_monthly * ((policy?.max_salary_advance_percent || 50) / 100))
+              : 0;
+            const installments = advRecoveryMode === 'SINGLE_STRETCH' ? 1 : Math.max(2, advInstallments);
+            const monthlyEmi = advAmount > 0 ? Math.ceil(advAmount / installments) : 0;
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-gray-700 font-bold mb-1">Advance Amount (₹) *</label>
-                <input
-                  type="number"
-                  placeholder="0"
-                  value={advAmount === 0 ? '' : advAmount}
-                  onChange={e => setAdvAmount(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold"
-                />
+            const upcomingMonths = Array.from({ length: 7 }).map((_, i) => {
+              const d = new Date();
+              d.setDate(1);
+              d.setMonth(d.getMonth() + i);
+              const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+              const label = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+              return { val, label };
+            });
+
+            return (
+              <div className="space-y-4 text-xs">
+                <div>
+                  <label className="block text-gray-700 font-bold mb-1">Select Employee *</label>
+                  <select
+                    value={advEmpId}
+                    onChange={e => setAdvEmpId(e.target.value)}
+                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold"
+                  >
+                    {salaries.map(s => (
+                      <option key={s.id} value={s.employee_id}>
+                        {s.employee_name} ({s.employee_code} - Gross: ₹{s.gross_monthly.toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
+                  {matchedEmp && (
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-gray-500 px-1">
+                      <span>Policy Limit ({policy?.max_salary_advance_percent || 50}% Gross):</span>
+                      <span className="font-mono font-bold text-[#07563D]">Max ₹{maxAllowed.toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Recovery Schedule Mode */}
+                <div>
+                  <label className="block text-gray-700 font-bold mb-1.5">Recovery Schedule Option *</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAdvRecoveryMode('SINGLE_STRETCH')}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        advRecoveryMode === 'SINGLE_STRETCH'
+                          ? 'border-[#07563D] bg-emerald-50/70 text-[#07563D]'
+                          : 'border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      <div className="font-bold">Single Stretch (1 Month)</div>
+                      <div className="text-[10px] opacity-80">100% recovered in selected payroll</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdvRecoveryMode('MONTHLY_EMI')}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        advRecoveryMode === 'MONTHLY_EMI'
+                          ? 'border-[#07563D] bg-emerald-50/70 text-[#07563D]'
+                          : 'border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      <div className="font-bold">Monthly Installments</div>
+                      <div className="text-[10px] opacity-80">Split equally month-by-month</div>
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`grid gap-3 ${advRecoveryMode === 'MONTHLY_EMI' ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">Advance Amount (₹) *</label>
+                    <input
+                      type="number"
+                      placeholder="0"
+                      value={advAmount === 0 ? '' : advAmount}
+                      onChange={e => setAdvAmount(Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">
+                      {advRecoveryMode === 'MONTHLY_EMI' ? 'Start Recovery Month' : 'Recovery Payroll Period'}
+                    </label>
+                    <select
+                      value={advPeriod}
+                      onChange={e => setAdvPeriod(e.target.value)}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold"
+                    >
+                      {upcomingMonths.map(m => (
+                        <option key={m.val} value={m.val}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {advRecoveryMode === 'MONTHLY_EMI' && (
+                    <div>
+                      <label className="block text-gray-700 font-bold mb-1">Tenure (Months)</label>
+                      <select
+                        value={advInstallments}
+                        onChange={e => setAdvInstallments(Number(e.target.value) || 2)}
+                        className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold"
+                      >
+                        {[2, 3, 4, 6, 9, 12].map(n => (
+                          <option key={n} value={n}>{n} Months</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {advAmount > 0 && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-emerald-900">
+                      {advRecoveryMode === 'SINGLE_STRETCH'
+                        ? `One-time deduction in ${upcomingMonths.find(m => m.val === advPeriod)?.label || advPeriod}:`
+                        : `Monthly payroll deduction (${installments} months from ${upcomingMonths.find(m => m.val === advPeriod)?.label || advPeriod}):`}
+                    </span>
+                    <span className="font-mono font-black text-[#07563D]">
+                      ₹{monthlyEmi.toLocaleString('en-IN')}{advRecoveryMode === 'MONTHLY_EMI' ? ' / mo' : ''}
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">Reason Category *</label>
+                    <select
+                      value={advReasonCategory}
+                      onChange={e => setAdvReasonCategory(e.target.value)}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold"
+                    >
+                      <option value="Festival Advance">Festival Advance</option>
+                      <option value="Medical Emergency">Medical Emergency</option>
+                      <option value="Family / Personal Need">Family / Personal Need</option>
+                      <option value="Education / School Fees">Education / School Fees</option>
+                      <option value="Relocation / Housing">Relocation / Housing</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-gray-700 font-bold mb-1">Justification / Remarks *</label>
+                    <input
+                      type="text"
+                      placeholder="Enter clear reason & approval justification..."
+                      value={advReason}
+                      onChange={e => setAdvReason(e.target.value)}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+                  <Button variant="outline" size="sm" onClick={() => setIsAdvanceModalOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={handleCreateAdvance} className="bg-[#07563D] hover:bg-[#064e37] text-white font-bold">
+                    Sanction &amp; Confirm Advance
+                  </Button>
+                </div>
               </div>
-              <div>
-                <label className="block text-gray-700 font-bold mb-1">Recovery Payroll Period</label>
-                <select
-                  value={advPeriod}
-                  onChange={e => setAdvPeriod(e.target.value)}
-                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold"
-                >
-                  <option value="2026-10">October 2026</option>
-                  <option value="2026-11">November 2026</option>
-                  <option value="2026-12">December 2026</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-gray-700 font-bold mb-1">Reason / Justification</label>
-              <input
-                type="text"
-                value={advReason}
-                onChange={e => setAdvReason(e.target.value)}
-                className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
-              <Button variant="outline" size="sm" onClick={() => setIsAdvanceModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" variant="primary" onClick={handleCreateAdvance} className="bg-[#07563D] hover:bg-[#064e37] text-white font-bold">
-                Sanction & Save to Supabase
-              </Button>
-            </div>
-          </div>
+            );
+          })()}
         </Modal>
       )}
 

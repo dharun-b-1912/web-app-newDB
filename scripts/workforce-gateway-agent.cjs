@@ -189,53 +189,12 @@ async function notifyReportingManager(emp, punchType, timeFormatted, organizatio
     const targetUserId = profileId || authUserId || mgr.id;
     const nowIso = new Date().toISOString();
 
-    // 1. Insert In-App Notification into notification_events for manager
-    try {
-      await supabase.from('notification_events').insert([{
-        organization_id: organizationId,
-        recipient_user_id: targetUserId,
-        channel: 'IN_APP',
-        title,
-        message: body,
-        action_url: `/attendance?emp=${emp.id}&date=${nowIso.split('T')[0]}`,
-        is_read: false,
-        is_sent: true,
-        sent_at: nowIso,
-        created_at: nowIso,
-      }]);
-    } catch (e) {
-      console.warn('[AGENT-NOTIF] In-app notification error:', e.message);
-    }
-
-    // 2. Dispatch FCM Push Notification using send-push edge function
-    try {
-      const sendPushUrl = `${SUPABASE_URL}/functions/v1/send-push`;
-      await fetch(sendPushUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          employee_id: mgr.id,
-          auth_user_id: authUserId,
-          title,
-          body,
-          route: 'attendance',
-          data: {
-            route: 'attendance',
-            eventType: isOut ? 'attendance.check_out.accepted' : 'attendance.check_in.accepted',
-            employeeId: emp.id,
-            employeeName: empName,
-            source: 'BIOMETRIC',
-            timestamp: String(Date.now()),
-          },
-        }),
-      });
-      console.log(`[AGENT-NOTIF] ✓ Biometric alert sent to manager ${mgr.first_name} for ${empName}`);
-    } catch (e) {
-      console.warn('[AGENT-NOTIF] Push notification error:', e.message);
-    }
+    // Authoritative Notification Gateway (Migration 189/190):
+    // Centralized notification deduplication is managed idempotently by PostgreSQL trigger
+    // trg_fn_notify_daily_attendance on public.attendance_daily.
+    // Direct redundant notification_events write and duplicate fetch to send-push are omitted
+    // to strictly prevent duplicate push alerts on manager & employee mobile devices.
+    console.log(`[AGENT-NOTIF] Attendance event recorded for ${empName} (${emp.employee_code || ''}). Authoritative gateway handles notification idempotently.`);
   } catch (err) {
     console.warn('[AGENT-NOTIF] Manager notification notice:', err.message);
   }

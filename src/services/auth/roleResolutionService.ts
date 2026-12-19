@@ -340,7 +340,8 @@ export const roleResolutionService = {
 
             if (vUser) {
               vendorId = vUser.vendor_id;
-              rawRoles.push('Vendor Admin');
+              organizationId = organizationId || vUser.organization_id || vUser.vendors?.organization_id;
+              rawRoles.push(vUser.role || 'Vendor Admin');
               if (vUser.full_name) fullName = vUser.full_name;
               if (vUser.phone) phone = vUser.phone;
               accountStatus = vUser.status || 'ACTIVE';
@@ -405,9 +406,10 @@ export const roleResolutionService = {
       name: authContext.identity.fullName,
       phone: authContext.identity.phone,
       avatar_url: authContext.identity.avatarUrl || '',
-      organization_id: authContext.tenant?.organizationId || '0c621892-e938-4707-9957-13534ea32c19',
-      tenant_id: authContext.tenant?.organizationId || '0c621892-e938-4707-9957-13534ea32c19',
+      organization_id: authContext.tenant?.organizationId || (authContext.scopes.platform ? 'platform-root' : ''),
+      tenant_id: authContext.tenant?.organizationId || (authContext.scopes.platform ? 'platform-root' : ''),
       employee_id: authContext.employeeId,
+      ...(authContext.vendorId || vendorId ? { vendor_id: authContext.vendorId || vendorId, userType: 'VENDOR' } : {}),
       status: authContext.accountStatus === 'ACTIVE' ? 'Active' : authContext.accountStatus === 'PENDING_ACTIVATION' ? 'Invited' : 'Suspended',
       account_status: authContext.accountStatus as any,
       must_change_password: authContext.mustChangePassword,

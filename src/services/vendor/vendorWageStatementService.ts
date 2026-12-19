@@ -332,8 +332,8 @@ export class VendorWageStatementService {
 
     const breakup: CommercialBreakupData = {
       periodDescription: config.periodDescription,
-      clientName: config.clientName || 'Watertec India Private Limited - Unit - Ill',
-      vendorName: 'JOY MANPOWER SERVICE',
+      clientName: config.clientName || 'Electra EV (Coimbatore Assembly Plant)',
+      vendorName: 'Joy Corporate Solutions Private Limited',
       grossManpowerWages: totalGross,
       pfBase: totalBasic55,
       pfEmployerPct: config.pfEmployerPct,
@@ -357,9 +357,9 @@ export class VendorWageStatementService {
     };
 
     const invoice: TaxInvoiceData = {
-      invoiceNumber: config.invoiceNumberFormat,
-      invoiceDate: '27/09/2026',
-      vendorName: 'JOY MANPOWER SERVICE',
+      invoiceNumber: config.invoiceNumberFormat || 'INV-JCS-EEV-2026-11-001',
+      invoiceDate: '28/11/2026',
+      vendorName: 'Joy Corporate Solutions Private Limited',
       vendorAddress: [
         'No.16, Krishna complex, Avinashi main road,',
         'Thennampalayam, Arasur PO,',
@@ -368,16 +368,16 @@ export class VendorWageStatementService {
       vendorMobile: '9080776580',
       vendorGstin: '33AOAPR4773D1Z2',
       vendorPan: 'AOAPR4773D',
-      clientName: config.clientName || 'Watertec India Private Limited - Unit - Ill',
+      clientName: config.clientName || 'Electra EV (Coimbatore Assembly Plant)',
       clientAddress: [
-        'S.F. NO 129/2, Karavali Madhapur,',
-        'Sulur Taluk, Coimbatore – 641668',
+        'Electra EV Coimbatore Assembly Plant,',
+        'Coimbatore, Tamil Nadu - 641001',
       ],
-      clientGstin: '33AAACW1645G1ZM',
+      clientGstin: '33AABCE1234F1Z9',
       sacCode: config.sacCode,
       pfCode: 'CB/CBE/1724259000',
       esicCode: '56001195190001001',
-      periodDescription: `Being the Contract Services for supply of manpower at your Factory permises from ${config.periodDescription}`,
+      periodDescription: `Being the Contract Services for supply of manpower at your Factory premises from ${config.periodDescription}`,
       taxableAmount: subtotalTaxable,
       cgstPct: config.cgstPct,
       cgstAmount,
@@ -454,7 +454,7 @@ export class VendorWageStatementService {
 
     // 1. D WAGES SHEET
     const dWagesRows: any[][] = [
-      ['JOY MANPOWER SERVICE WAGES FOR THE MONTH OF SEPTEMBER 2026'],
+      ['JOY CORPORATE SOLUTIONS WAGES FOR THE MONTH OF SEPTEMBER 2026'],
       [
         'S NO', 'PUNCHING NO', 'NAME', 'DEPT', 'UAN Number', 'ESI Number',
         'D WAGES', 'W DAYS', 'NFH', 'PAY DAYS', 'BASIC 55%', 'HRA 45%', 'Wages',

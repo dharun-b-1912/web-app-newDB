@@ -103,6 +103,28 @@ export interface VendorDocumentRecord {
   updatedAt: string;
 }
 
+export interface MonthFolderSummary {
+  year: number;
+  monthNumber: number; // 1..12
+  monthName: string; // 'January'..'December'
+  monthShort: string; // 'Jan'..'Dec'
+  periodKey: string; // 'YYYY-MM'
+  documentCount: number;
+  verifiedCount: number;
+  pendingCount: number;
+  rejectedCount: number;
+  latestUploadedAt: string | null;
+  documents: VendorDocumentRecord[];
+}
+
+export interface YearVaultSummary {
+  year: number;
+  totalDocuments: number;
+  verifiedDocuments: number;
+  pendingReview: number;
+  months: MonthFolderSummary[];
+}
+
 export interface ComplianceRequirementDefinition {
   code: string;
   title: string;
@@ -597,6 +619,8 @@ export class VendorDocumentService {
     scope?: 'VENDOR_ORGANIZATION' | 'WORKFORCE_EMPLOYEE';
     category?: DocumentCategoryType;
     compliancePeriod?: string;
+    periodMonth?: string;
+    year?: number;
     workerId?: string;
   }): Promise<VendorDocumentRecord[]> {
     try {
@@ -611,22 +635,29 @@ export class VendorDocumentService {
             const { data: v } = await supabase
               .from('vendors')
               .select('id')
-              .or(`vendor_code.eq."${params.vendorId}",legal_name.ilike."%${params.vendorId}%"`)
+              .or(`vendor_code.eq."${params.vendorId}",legal_name.ilike."%${params.vendorId}%",display_name.ilike."%${params.vendorId}%"`)
               .limit(1)
               .maybeSingle();
 
             if (v?.id) {
               query = query.eq('vendor_id', v.id);
             }
-            // If vendorId is not a UUID and not found in vendors table, do not add invalid UUID filter to Postgres
           } catch {
             // ignore resolution error
           }
         }
       }
 
-      if (params.organizationId) {
-        query = query.or(`organization_id.eq.${params.organizationId},organization_id.is.null`);
+      if (params.organizationId && /^[0-9a-f-]{36}$/i.test(params.organizationId)) {
+        query = query.eq('organization_id', params.organizationId);
+      }
+
+      if (params.compliancePeriod && params.compliancePeriod !== 'ALL') {
+        query = query.or(`compliance_period.eq.${params.compliancePeriod},period_month.eq.${params.compliancePeriod}`);
+      } else if (params.periodMonth && params.periodMonth !== 'ALL') {
+        query = query.or(`compliance_period.eq.${params.periodMonth},period_month.eq.${params.periodMonth}`);
+      } else if (params.year) {
+        query = query.or(`compliance_period.ilike.${params.year}-%,period_month.ilike.${params.year}-%`);
       }
 
       if (params.scope) {
@@ -758,22 +789,54 @@ export class VendorDocumentService {
     previousDocumentId?: string;
     resubmissionNote?: string;
   }): Promise<{ success: boolean; document?: VendorDocumentRecord; error?: string }> {
-    const orgId = input.organizationId || 'org-joy-main';
-    const cleanVendor = input.vendorId.replace(/[^a-zA-Z0-9_-]/g, '');
-    const cleanOrg = orgId.replace(/[^a-zA-Z0-9_-]/g, '');
     const rawFileName = input.file?.name || input.fileName || 'document.pdf';
     const cleanName = rawFileName.replace(/[^a-zA-Z0-9_.-]/g, '_');
     const rawSize = (input.file as any)?.size || 102400;
     const rawMime = (input.file as any)?.type || 'application/pdf';
     const timestamp = Date.now();
+    const assignedPeriod = input.compliancePeriod || input.periodMonth || new Date().toISOString().substring(0, 7);
 
-    // Determine storage object path
+    // Resolve target vendor and organization IDs
+    const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.vendorId);
+    let targetVendorId: string | null = isUUID ? input.vendorId : null;
+    let targetOrgId: string | null = input.organizationId && /^[0-9a-f-]{36}$/i.test(input.organizationId) ? input.organizationId : null;
+
+    if (!targetVendorId || !targetOrgId) {
+      try {
+        const { data: v } = await supabase
+          .from('vendors')
+          .select('id, organization_id')
+          .or(`id.eq."${input.vendorId}",vendor_code.eq."${input.vendorId}",legal_name.ilike."%${input.vendorId}%",display_name.ilike."%${input.vendorId}%"`)
+          .limit(1)
+          .maybeSingle();
+        if (v?.id) {
+          targetVendorId = v.id;
+          if (!targetOrgId && v.organization_id) {
+            targetOrgId = v.organization_id;
+          }
+        }
+      } catch {
+        // ignore resolution error
+      }
+    }
+
+    if (!targetVendorId) {
+      targetVendorId = input.vendorId;
+    }
+    if (!targetOrgId) {
+      targetOrgId = input.organizationId || 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+    }
+
+    const cleanVendor = targetVendorId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const cleanOrg = targetOrgId.replace(/[^a-zA-Z0-9_-]/g, '');
+
+    // Determine month-wise vault storage object path
     let storagePath: string;
     if (input.scope === 'WORKFORCE_EMPLOYEE' && input.workerId) {
-      storagePath = `tenant/${cleanOrg}/vendor/${cleanVendor}/workers/${input.workerId}/${timestamp}_${cleanName}`;
+      storagePath = `vault/${cleanOrg}/${cleanVendor}/workers/${input.workerId}/${assignedPeriod}/${timestamp}_${cleanName}`;
     } else {
-      const catSlug = String(input.documentCategory || 'registration_tax').toLowerCase();
-      storagePath = `tenant/${cleanOrg}/vendor/${cleanVendor}/${catSlug}/${timestamp}_${cleanName}`;
+      const catSlug = String(input.documentCategory || 'compliance').toLowerCase();
+      storagePath = `vault/${cleanOrg}/${cleanVendor}/${assignedPeriod}/${catSlug}_${timestamp}_${cleanName}`;
     }
 
     // Try Supabase Storage upload
@@ -795,40 +858,17 @@ export class VendorDocumentService {
 
     // Database record insertion
     try {
-      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.vendorId);
-      let targetVendorId: string | null = isUUID ? input.vendorId : null;
-
-      if (!targetVendorId && input.vendorId) {
-        try {
-          const { data: v } = await supabase
-            .from('vendors')
-            .select('id')
-            .or(`vendor_code.eq."${input.vendorId}",legal_name.ilike."%${input.vendorId}%"`)
-            .limit(1)
-            .maybeSingle();
-          if (v?.id) {
-            targetVendorId = v.id;
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      if (!targetVendorId) {
-        throw new Error(`Vendor identifier "${input.vendorId}" handled via local memory vault.`);
-      }
-
       const payload: any = {
         vendor_id: targetVendorId,
-        organization_id: input.organizationId && /^[0-9a-f-]{36}$/i.test(input.organizationId) ? input.organizationId : null,
+        organization_id: targetOrgId,
         site_id: input.siteId || null,
         contract_id: input.contractId || null,
         document_category: input.documentCategory,
         document_type: input.documentType,
         requirement_code: input.requirementCode || null,
         document_number: input.documentNumber || null,
-        period_month: input.compliancePeriod || input.periodMonth || null,
-        compliance_period: input.compliancePeriod || input.periodMonth || null,
+        period_month: assignedPeriod,
+        compliance_period: assignedPeriod,
         period_type: input.periodType || 'MONTHLY',
         file_name: cleanName,
         file_path: storagePath,
@@ -849,7 +889,7 @@ export class VendorDocumentService {
         worker_role: input.workerRole || null,
         previous_document_id: input.previousDocumentId || null,
         resubmission_note: input.resubmissionNote || null,
-        uploaded_by: input.uploadedBy || 'Vendor Admin',
+        uploaded_by: (input.uploadedBy && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.uploadedBy)) ? input.uploadedBy : null,
         audit_trail: [
           {
             action: input.previousDocumentId ? 'RESUBMITTED' : 'SUBMITTED',
@@ -1046,6 +1086,158 @@ export class VendorDocumentService {
       console.warn('[VendorDocumentService] Signed URL generation notice:', e.message);
     }
     return null;
+  }
+
+  /**
+   * Get month-on-month folder vault summary for a given year
+   */
+  public static async getFolderVault(params: {
+    vendorId?: string;
+    organizationId?: string;
+    year?: number;
+  }): Promise<YearVaultSummary> {
+    const year = params.year || new Date().getFullYear();
+    const allDocs = await this.listDocuments({
+      vendorId: params.vendorId,
+      organizationId: params.organizationId,
+      year,
+    });
+
+    const monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    const monthShorts = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    const months: MonthFolderSummary[] = monthNames.map((name, idx) => {
+      const monthNum = idx + 1;
+      const monthPad = String(monthNum).padStart(2, '0');
+      const periodKey = `${year}-${monthPad}`;
+
+      // Match documents assigned to this month & year
+      const folderDocs = allDocs.filter((d) => {
+        const p = d.compliancePeriod || (d as any).periodMonth || (d.createdAt ? d.createdAt.substring(0, 7) : '');
+        return p === periodKey || p.startsWith(periodKey);
+      });
+
+      const verified = folderDocs.filter((d) => d.verificationStatus === 'VERIFIED').length;
+      const pending = folderDocs.filter((d) => d.verificationStatus === 'SUBMITTED' || d.verificationStatus === 'UNDER_REVIEW').length;
+      const rejected = folderDocs.filter((d) => d.verificationStatus === 'REJECTED' || d.verificationStatus === 'CHANGES_REQUESTED').length;
+
+      let latestUploadedAt: string | null = null;
+      if (folderDocs.length > 0) {
+        const sorted = [...folderDocs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        latestUploadedAt = sorted[0].createdAt || null;
+      }
+
+      return {
+        year,
+        monthNumber: monthNum,
+        monthName: name,
+        monthShort: monthShorts[idx],
+        periodKey,
+        documentCount: folderDocs.length,
+        verifiedCount: verified,
+        pendingCount: pending,
+        rejectedCount: rejected,
+        latestUploadedAt,
+        documents: folderDocs,
+      };
+    });
+
+    const totalDocs = months.reduce((acc, m) => acc + m.documentCount, 0);
+    const totalVerified = months.reduce((acc, m) => acc + m.verifiedCount, 0);
+    const totalPending = months.reduce((acc, m) => acc + m.pendingCount, 0);
+
+    return {
+      year,
+      totalDocuments: totalDocs,
+      verifiedDocuments: totalVerified,
+      pendingReview: totalPending,
+      months,
+    };
+  }
+
+  /**
+   * Rename a document title and/or display filename
+   */
+  public static async renameDocument(params: {
+    documentId: string;
+    newTitle: string;
+    newFileName?: string;
+  }): Promise<{ success: boolean; error?: string }> {
+    try {
+      const updatePayload: any = {
+        document_type: params.newTitle,
+        updated_at: new Date().toISOString(),
+      };
+      if (params.newFileName) {
+        updatePayload.file_name = params.newFileName;
+      }
+      const { error } = await supabase
+        .from('vendor_documents')
+        .update(updatePayload)
+        .eq('id', params.documentId);
+
+      if (error) throw error;
+      return { success: true };
+    } catch (e: any) {
+      console.error('[VendorDocumentService] Rename error:', e);
+      return { success: false, error: e.message || 'Failed to rename document' };
+    }
+  }
+
+  /**
+   * Move a document to a different month-on-month folder
+   */
+  public static async moveDocument(params: {
+    documentId: string;
+    targetPeriod: string; // e.g. '2026-11'
+  }): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { error } = await supabase
+        .from('vendor_documents')
+        .update({
+          period_month: params.targetPeriod,
+          compliance_period: params.targetPeriod,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', params.documentId);
+
+      if (error) throw error;
+      return { success: true };
+    } catch (e: any) {
+      console.error('[VendorDocumentService] Move error:', e);
+      return { success: false, error: e.message || 'Failed to move document' };
+    }
+  }
+
+  /**
+   * Delete a document from database and storage
+   */
+  public static async deleteDocument(params: {
+    documentId: string;
+    storagePath?: string;
+  }): Promise<{ success: boolean; error?: string }> {
+    try {
+      if (params.storagePath) {
+        try {
+          await supabase.storage.from(this.CANONICAL_BUCKET).remove([params.storagePath]);
+        } catch {
+          // ignore storage delete errors
+        }
+      }
+      const { error } = await supabase
+        .from('vendor_documents')
+        .delete()
+        .eq('id', params.documentId);
+
+      if (error) throw error;
+      return { success: true };
+    } catch (e: any) {
+      console.error('[VendorDocumentService] Delete error:', e);
+      return { success: false, error: e.message || 'Failed to delete document' };
+    }
   }
 
   // --------------------------------------------------------------------------

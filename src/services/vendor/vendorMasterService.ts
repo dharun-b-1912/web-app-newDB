@@ -242,9 +242,13 @@ export class VendorMasterService {
   /**
    * Fetch a single vendor by vendor_code (e.g. VEN-000001)
    */
-  public static async getVendorByCode(vendorCode: string): Promise<VendorMasterRecord | null> {
+  public static async getVendorByCode(vendorCode: string, organizationId?: string): Promise<VendorMasterRecord | null> {
     try {
-      const { data, error } = await supabase.from('vendors').select('*').eq('vendor_code', vendorCode).maybeSingle();
+      let query = supabase.from('vendors').select('*').eq('vendor_code', vendorCode);
+      if (organizationId) {
+        query = query.eq('organization_id', organizationId);
+      }
+      const { data, error } = await query.maybeSingle();
       if (error || !data) return null;
       return this.mapDbToModel(data);
     } catch {

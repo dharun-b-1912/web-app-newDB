@@ -33,6 +33,7 @@ import {
   Loader2,
   PartyPopper,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import { leaveApi } from '../../../services/leaveApi';
 import { AttendanceDaily, PunchSource } from '../../../types/attendance';
@@ -53,6 +54,7 @@ import { attendanceClassificationEngine, ClassifiedPunchEvent } from '../../../s
 import { biometricGatewayService } from '../../../services/attendance/biometricGatewayService';
 import { formatEmployeeName } from '../../../utils/nameFormat';
 import { SendAttendanceReportModal } from '../components/SendAttendanceReportModal';
+import { DatOfflineImportModal } from '../components/DatOfflineImportModal';
 import {
   attendanceReportExportService,
   computeEmployeeOvertime,
@@ -220,6 +222,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
   });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isSendReportOpen, setIsSendReportOpen] = useState(false);
+  const [isDatImportOpen, setIsDatImportOpen] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => employees.length === 0);
@@ -467,7 +470,9 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
            !String(e?.employee_code || '').toUpperCase().startsWith('CE0') &&
            e?.status !== 'Inactive' &&
            e?.status !== 'Suspended' &&
-           (e as any)?.employment_status !== 'SUSPENDED'
+           e?.status !== 'Resigned' &&
+           e?.status !== 'Terminated' &&
+           !['SUSPENDED', 'RESIGNED', 'TERMINATED', 'INACTIVE'].includes(String((e as any)?.employment_status || '').toUpperCase())
     );
 
     const normSelectedDate = normalizeDateStr(selectedDate);
@@ -514,10 +519,10 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       // Daily roster override has absolute authoritative precedence
       const targetShiftId = roster?.is_override
         ? roster.shift_id
-        : ((record as any)?.shift_id || roster?.shift_id || emp.shift_id || emp.employment?.shift_id);
-      let shift = attendanceRosterService.getShiftById(targetShiftId);
+        : ((record as any)?.shift_id || emp.shift_id || emp.employment?.shift_id || (emp as any)?.shift_code || (roster?.is_override ? roster.shift_id : undefined));
+      let shift = targetShiftId ? attendanceRosterService.getShiftById(targetShiftId) : null;
       if (!shift) {
-        const isNS01 = (record as any)?.shift_code === 'NS-01' || roster.shift_code === 'NS-01' || targetShiftId === '5f36464f-1920-45b4-b692-0d49294a76fa';
+        const isNS01 = (record as any)?.shift_code === 'NS-01' || roster?.shift_code === 'NS-01' || targetShiftId === '5f36464f-1920-45b4-b692-0d49294a76fa';
         if (isElectraEvEmp) {
           shift = {
             id: '659ba299-eb9b-432b-ab42-e456fd630be0',
@@ -530,12 +535,12 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
           } as any;
         } else {
           shift = {
-            shift_name: isNS01 ? 'Night Shift (7:30 PM - 7:30 AM)' : roster.shift_name,
-            shift_code: isNS01 ? 'NS-01' : (roster.shift_code || 'GEN-09'),
+            shift_name: isNS01 ? 'Night Shift (7:30 PM - 7:30 AM)' : (roster?.shift_name || 'General Shift'),
+            shift_code: isNS01 ? 'NS-01' : (roster?.shift_code || 'GEN-09'),
             start_time: isNS01 ? '19:30' : '09:00',
             end_time: isNS01 ? '07:30' : '18:00',
             scheduled_duration_minutes: isNS01 ? 720 : 540,
-            cross_midnight: isNS01 || roster.shift_code.includes('NGT') || roster.shift_code.includes('NS'),
+            cross_midnight: isNS01 || Boolean(roster?.shift_code?.includes('NGT') || roster?.shift_code?.includes('NS')),
           } as any;
         }
       }
@@ -957,8 +962,8 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
         organization_id: emp.organization_id || '',
         company_id: emp.company_id || '',
         date: selectedDate,
-        shift_id: roster.shift_id,
-        shift_name: roster.shift_name,
+        shift_id: shift.id || roster.shift_id,
+        shift_name: shift.shift_name || roster.shift_name,
         expected_check_in: shift.start_time,
         expected_check_out: shift.end_time,
         first_check_in: firstIn,
@@ -1015,17 +1020,21 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       const matchVendor = vendorFilter === 'ALL' ||
         (isDirectFilter ? !isVendor : (isVendor && empVendor.toLowerCase() === vendorFilter.toLowerCase()));
 
-      // 4. Shift Filter
+      // 4. Shift Filter (Authoritative effective shift matching)
       const targetShiftFilter = shiftFilter.toLowerCase();
-      const matchShift = shiftFilter === 'ALL' || [
-        shift.shift_code,
-        (shift as any).code,
-        shift.id,
-        roster.shift_code,
-        roster.shift_id,
-        (record as any).shift_code,
-        (record as any).shift_id,
-      ].some(val => val && String(val).toLowerCase() === targetShiftFilter);
+      const effectiveShiftCode = (shift?.shift_code || (shift as any)?.code || '').toLowerCase();
+      const effectiveShiftId = (shift?.id || '').toLowerCase();
+      const effectiveShiftName = (shift?.shift_name || '').toLowerCase();
+
+      const matchShift = shiftFilter === 'ALL' || (
+        effectiveShiftCode === targetShiftFilter ||
+        effectiveShiftId === targetShiftFilter ||
+        effectiveShiftName.includes(targetShiftFilter) ||
+        (Boolean(roster?.is_override) && (
+          String(roster.shift_code || '').toLowerCase() === targetShiftFilter ||
+          String(roster.shift_id || '').toLowerCase() === targetShiftFilter
+        ))
+      );
 
       // 5. Status Filter
       let matchStatus = true;
@@ -1418,6 +1427,16 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
           </Button>
 
           <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsDatImportOpen(true)}
+            leftIcon={<Upload className="w-3.5 h-3.5 text-emerald-700" />}
+            className="text-xs font-bold border-emerald-200 hover:bg-emerald-50/70 text-emerald-900 shadow-2xs"
+          >
+            Import .DAT (Offline)
+          </Button>
+
+          <Button
             size="sm"
             onClick={() => {
               const singleEmpId = filteredData.length === 1 ? filteredData[0].emp.id : undefined;
@@ -1715,16 +1734,14 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
         </div>
       )}
 
-      {/* 4. ENTERPRISE EMPLOYEE ATTENDANCE TABLE (100% RESPONSIVE - ZERO BLEED & PERFECT SPACING) */}
+      {/* 4. ENTERPRISE EMPLOYEE ATTENDANCE TABLE (FLUID ADAPTIVE - ZERO HORIZONTAL SCROLL) */}
       <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs overflow-hidden">
-        <div
-          className="w-full overflow-x-auto max-h-[calc(100vh-230px)] overflow-y-auto no-scrollbar scrollbar-none scroll-smooth"
-          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none', WebkitOverflowScrolling: 'touch' }}
-        >
-          <table className="w-full min-w-full text-left border-separate border-spacing-0 table-fixed">
+        {/* Desktop Fluid 7-Column Table (lg+) */}
+        <div className="hidden lg:block w-full max-h-[calc(100vh-230px)] overflow-y-auto overflow-x-hidden">
+          <table className="w-full text-left border-separate border-spacing-0 table-fixed">
             <thead>
               <tr className="bg-gray-100">
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 w-[3.5%] min-w-[38px] py-3.5 px-2 text-center select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 w-[4%] py-3.5 px-2 text-center select-none">
                   <input
                     type="checkbox"
                     checked={selectedIds.size === filteredData.length && filteredData.length > 0}
@@ -1732,14 +1749,12 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                     className="rounded text-[#07563D] focus:ring-[#07563D] cursor-pointer"
                   />
                 </th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[18.5%] min-w-[180px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Employee</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[13%] min-w-[130px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Department</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[15.5%] min-w-[155px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Shift & Schedule</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[11%] min-w-[110px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Check-In</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[10.5%] min-w-[105px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Check-Out</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[8.5%] min-w-[85px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Net Work</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[8.5%] min-w-[85px] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Timing & OT</th>
-                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 pl-2 pr-4 w-[11.5%] min-w-[115px] text-center text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]">Status</th>
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[22%] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none">Employee</th>
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[19%] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none">Dept & Shift</th>
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[20%] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none">Check-In / Out</th>
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[11%] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none">Net Work</th>
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 px-3 w-[13%] text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none">Timing & OT</th>
+                <th className="sticky top-0 z-20 bg-gray-100 border-b border-gray-200 py-3.5 pl-2 pr-4 w-[11%] text-right text-gray-700 text-[11px] font-bold uppercase tracking-wider select-none">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs">
@@ -1751,18 +1766,16 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                       <div className="h-3.5 bg-gray-200 rounded w-28 mb-1.5" />
                       <div className="h-2.5 bg-gray-100 rounded w-20" />
                     </td>
-                    <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-200 rounded w-20" /></td>
                     <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-200 rounded w-24" /></td>
-                    <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-200 rounded w-16" /></td>
+                    <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-200 rounded w-24" /></td>
+                    <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-100 rounded w-14" /></td>
                     <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-100 rounded w-16" /></td>
-                    <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-100 rounded w-14" /></td>
-                    <td className="py-3 px-3 border-b border-gray-100"><div className="h-3 bg-gray-100 rounded w-14" /></td>
-                    <td className="py-3 pl-2 pr-4 text-center border-b border-gray-100"><div className="h-5 bg-gray-200 rounded-full w-16 mx-auto" /></td>
+                    <td className="py-3 pl-2 pr-4 text-right border-b border-gray-100"><div className="h-5 bg-gray-200 rounded-full w-16 ml-auto" /></td>
                   </tr>
                 ))
               ) : filteredData.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-16 text-gray-400">
+                  <td colSpan={7} className="text-center py-16 text-gray-400">
                     <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto mb-2.5 opacity-80" />
                     <p className="text-sm font-bold text-gray-700">
                       {drilldownTileLabel ? `No ${drilldownTileLabel} records found` : 'No attendance records match your filters'}
@@ -1876,23 +1889,16 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                         </div>
                       </td>
 
-                      {/* Department & Branch */}
-                      <td className="py-2.5 px-3 align-middle border-b border-gray-100">
-                        <div className="font-semibold text-gray-800 text-xs whitespace-nowrap truncate max-w-full" title={dept}>
+                      {/* Dept & Shift (Unified Compact Column) */}
+                      <td className="py-2.5 px-3 align-middle border-b border-gray-100 overflow-hidden">
+                        <div className="font-semibold text-gray-800 text-xs truncate" title={`${dept} • ${cleanBranch}`}>
                           {dept}
                         </div>
-                        <div className="text-[10px] text-gray-400 font-mono mt-0.5 whitespace-nowrap truncate max-w-full" title={cleanBranch}>
-                          {cleanBranch}
-                        </div>
-                      </td>
-
-                      {/* Shift & Schedule */}
-                      <td className="py-2.5 px-3 align-middle border-b border-gray-100 overflow-hidden">
-                        <div className="flex items-center gap-1.5 whitespace-nowrap">
-                          <span className="font-mono font-bold text-gray-900 text-xs bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200 shrink-0">
+                        <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                          <span className="font-mono font-bold text-gray-800 text-[10px] bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200 shrink-0">
                             {shift.shift_code}
                           </span>
-                          <span className="text-gray-700 font-mono font-semibold text-xs whitespace-nowrap">
+                          <span className="text-gray-500 font-mono text-[10.5px] truncate">
                             {formatShiftRange(shift.start_time, shift.end_time)}
                           </span>
                           {isNight && (
@@ -1900,19 +1906,9 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                               NGT
                             </span>
                           )}
-                          {(record as any)?.overnight_work_date && (record as any).overnight_work_date !== selectedDate && (
-                            <span className="text-[9px] bg-amber-50 text-amber-700 px-1 py-0.5 rounded font-semibold border border-amber-200 shrink-0">
-                              Session: {(record as any).overnight_work_date}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                          <span className="text-[10px] text-gray-400 truncate block max-w-[130px]" title={cleanShiftName}>
-                            {cleanShiftName}
-                          </span>
                           {isAdaptiveInferred && (
                             <span
-                              className="text-[9px] bg-emerald-50 text-emerald-700 px-1.5 py-0.2 rounded font-semibold border border-emerald-200 shrink-0 cursor-help"
+                              className="text-[9px] bg-emerald-50 text-emerald-700 px-1 py-0.2 rounded font-semibold border border-emerald-200 shrink-0 cursor-help"
                               title={adaptiveReason || 'Smart Adaptive Shift match based on check-in arrival'}
                             >
                               Adaptive
@@ -1921,57 +1917,58 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                         </div>
                       </td>
 
-                      {/* First Check-In */}
+                      {/* Unified Check-In & Check-Out */}
                       <td className="py-2.5 px-3 align-middle border-b border-gray-100">
-                        {checkInTime ? (
-                          <div className="flex flex-col">
-                            <div className="font-mono font-bold text-gray-900 text-xs flex items-center gap-1 whitespace-nowrap">
-                              <span className={cn(
-                                "w-1.5 h-1.5 rounded-full shrink-0",
-                                String(checkInSource).toUpperCase().includes('MANUAL') ? "bg-amber-500" : "bg-emerald-600"
-                              )} />
-                              {checkInTime}
-                            </div>
-                            <div className={cn(
-                              "text-[9.5px] font-semibold mt-0.5 flex items-center gap-1 whitespace-nowrap",
-                              String(checkInSource).toUpperCase().includes('MANUAL') ? "text-amber-700" : "text-emerald-700"
-                            )}>
-                              <span>● {formatPunchSourceLabel(checkInSource)}</span>
-                            </div>
+                        <div className="flex flex-col gap-1">
+                          {/* Check-In */}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[9.5px] font-bold text-gray-400 w-6 shrink-0">IN</span>
+                            {checkInTime ? (
+                              <>
+                                <span className={cn(
+                                  "w-1.5 h-1.5 rounded-full shrink-0",
+                                  String(checkInSource).toUpperCase().includes('MANUAL') ? "bg-amber-500" : "bg-emerald-600"
+                                )} />
+                                <span className="font-mono font-bold text-gray-900 text-[11.5px] whitespace-nowrap">{checkInTime}</span>
+                                <span className={cn(
+                                  "text-[9.5px] font-semibold truncate",
+                                  String(checkInSource).toUpperCase().includes('MANUAL') ? "text-amber-700" : "text-emerald-700"
+                                )}>
+                                  • {formatPunchSourceLabel(checkInSource)}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-gray-400 font-mono text-xs">—</span>
+                            )}
                           </div>
-                        ) : (
-                          <span className="text-gray-400 font-mono text-xs">—</span>
-                        )}
-                      </td>
 
-                      {/* Last Check-Out */}
-                      <td className="py-2.5 px-3 align-middle border-b border-gray-100">
-                        {checkOutTime ? (
-                          <div className="flex flex-col">
-                            <div className="font-mono font-bold text-gray-900 text-xs flex items-center gap-1 whitespace-nowrap">
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-                              {checkOutTime}
-                            </div>
-                            <div className="text-[9.5px] font-semibold text-blue-700 mt-0.5 whitespace-nowrap">
-                              ● {formatPunchSourceLabel(checkOutSource)}
-                            </div>
+                          {/* Check-Out */}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[9.5px] font-bold text-gray-400 w-6 shrink-0">OUT</span>
+                            {checkOutTime ? (
+                              <>
+                                <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
+                                <span className="font-mono font-bold text-gray-900 text-[11.5px] whitespace-nowrap">{checkOutTime}</span>
+                                <span className="text-[9.5px] font-semibold text-blue-700 truncate">• {formatPunchSourceLabel(checkOutSource)}</span>
+                              </>
+                            ) : isWorking ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                In Shift
+                              </span>
+                            ) : isMissingPunch ? (
+                              <span
+                                onClick={() => onOpenManualModal?.(emp.id, selectedDate)}
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200 whitespace-nowrap cursor-pointer hover:bg-rose-100 transition-colors"
+                                title="Click to resolve missing punch via Manual Punch"
+                              >
+                                Missing Out
+                              </span>
+                            ) : (
+                              <span className="text-gray-400 font-mono text-xs">—</span>
+                            )}
                           </div>
-                        ) : isWorking ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 whitespace-nowrap">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            In Shift
-                          </span>
-                        ) : isMissingPunch ? (
-                          <span
-                            onClick={() => onOpenManualModal?.(emp.id, selectedDate)}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 whitespace-nowrap cursor-pointer hover:bg-rose-100 hover:border-rose-300 transition-colors"
-                            title="Click to resolve missing punch via Manual Punch"
-                          >
-                            Missing Out
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 font-mono text-xs">—</span>
-                        )}
+                        </div>
                       </td>
 
                       {/* Net Working Hours */}
@@ -2065,7 +2062,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
                       </td>
 
                       {/* Attendance Status */}
-                      <td className="py-2.5 pl-2 pr-4 align-middle text-center border-b border-gray-100">
+                      <td className="py-2.5 pl-2 pr-4 align-middle text-right border-b border-gray-100">
                         {isWorking ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs whitespace-nowrap">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
@@ -2139,6 +2136,77 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Mobile & Tablet Responsive Card View (< lg, zero horizontal scroll) */}
+        <div className="lg:hidden divide-y divide-gray-100">
+          {filteredData.length === 0 ? (
+            <div className="text-center py-12 px-4 text-xs text-gray-400">
+              No attendance records match your filters for {selectedDate}.
+            </div>
+          ) : (
+            filteredData.map(({ emp, record, shift, isWorking: rowIsWorking, isMissingPunch: rowIsMissingPunch }) => {
+              const empName = formatEmployeeName(emp);
+              const empCode = emp.employee_code || `WF-${emp.id}`;
+              const dept = formatTitleCase(emp.department_name || emp.department || 'General');
+              const checkInTime = record.first_check_in
+                ? attendanceTimeService.formatAttendanceTime(record.first_check_in, 'Asia/Kolkata', true)
+                : '—';
+              const checkOutTime = record.last_check_out
+                ? attendanceTimeService.formatAttendanceTime(record.last_check_out, 'Asia/Kolkata', true)
+                : null;
+              const isWorking = rowIsWorking ?? (record.first_check_in && !record.last_check_out && record.status !== 'Missing Punch');
+              const isMissingPunch = rowIsMissingPunch || record.status === 'Missing Punch';
+              const ot = computeEmployeeOvertime(record, shift);
+
+              return (
+                <div key={`card-${emp.id}`} className="p-3.5 space-y-2.5 hover:bg-emerald-50/20">
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      onClick={() => onOpenEmployeeProfile?.(emp.id, selectedDate)}
+                      className="min-w-0 cursor-pointer"
+                    >
+                      <div className="font-bold text-gray-900 text-xs truncate">{empName}</div>
+                      <div className="text-[10.5px] text-gray-500 font-mono truncate">
+                        {empCode} &bull; {dept} &bull; {shift.shift_code}
+                      </div>
+                    </div>
+                    <span className={cn(
+                      "px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 border",
+                      isWorking
+                        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                        : isMissingPunch
+                        ? "bg-rose-100 text-rose-800 border-rose-300"
+                        : record.status === 'Half Day' || record.status === 'Late'
+                        ? "bg-amber-50 text-amber-800 border-amber-200"
+                        : "bg-slate-100 text-slate-700 border-slate-200"
+                    )}>
+                      {isWorking ? 'Working' : record.status || 'Absent'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                    <div>
+                      <div className="text-[9.5px] font-bold text-gray-400 uppercase">In</div>
+                      <div className="font-mono font-bold text-gray-900">{checkInTime}</div>
+                    </div>
+                    <div>
+                      <div className="text-[9.5px] font-bold text-gray-400 uppercase">Out</div>
+                      <div className="font-mono font-bold text-gray-900">
+                        {checkOutTime || (isWorking ? 'In Shift' : isMissingPunch ? 'Missing' : '—')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9.5px] font-bold text-gray-400 uppercase">Work / OT</div>
+                      <div className="font-mono font-bold text-emerald-800">
+                        {record.net_working_minutes > 0 ? formatMinutesToHoursStr(record.net_working_minutes) : '—'}
+                        {ot.hasOvertime ? ` (+${ot.formatted})` : ''}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {/* 4. SEND ATTENDANCE & PUNCH REPORT MODAL */}
@@ -2153,6 +2221,22 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
           companyName={activeLegalEntity?.legal_name || organization?.name || api.getActiveCompany()?.legal_name || 'Electra EV'}
           organizationId={organization?.id || api.getActiveCompany()?.organization_id || 'c5ab6b03-adde-47cc-a033-064f4c39b21e'}
           punches={allPunchesForModal}
+        />
+      )}
+
+      {/* 5. UNIVERSAL BIOMETRIC .DAT OFFLINE BACKUP IMPORT MODAL */}
+      {isDatImportOpen && (
+        <DatOfflineImportModal
+          isOpen={isDatImportOpen}
+          onClose={() => setIsDatImportOpen(false)}
+          organizationId={organization?.id || api.getActiveCompany()?.organization_id || ''}
+          employees={employees}
+          defaultShiftId={shifts?.[0]?.id}
+          onImportSuccess={() => {
+            setRosterSyncVersion((v) => v + 1);
+            hrEventBus.emit('attendance.updated', { date: selectedDate });
+            showToast('Offline .DAT attendance punches synced successfully.', 'success');
+          }}
         />
       )}
     </div>

@@ -130,16 +130,16 @@ export const VendorOnboardingWizardModal: React.FC<VendorOnboardingWizardModalPr
       },
     },
     clientAssignment: {
-      clientCompanyId: 'comp-arjuna-main',
-      clientCompanyName: 'Arjuna Natural Pvt Ltd',
-      businessUnit: 'Industrial Manpower Operations',
-      siteName: 'Factory Premises — Unit 1 Plant',
-      serviceCategory: 'Contract Manpower Supply',
-      contractCode: 'CON-ARJUNA-MANPOWER-2026',
-      masterPoNumber: 'PO-ARJUNA-2026-07-001',
-      clraFormVNumber: 'CLRA/TN/2026/889',
-      maxWorkforceCapacity: 150,
-      serviceChargePercentage: 8.0,
+      clientCompanyId: 'c5ab6b03-adde-47cc-a033-064f4c39b21e',
+      clientCompanyName: 'Electra EV',
+      businessUnit: 'EV Powertrain & Battery Assembly Operations',
+      siteName: 'Electra EV Coimbatore Assembly Plant',
+      serviceCategory: 'Contract & Technical Intern Manpower Supply',
+      contractCode: 'CON-EEV-JCS-2026-01',
+      masterPoNumber: 'PO-EEV-JCS-2026-11-001',
+      clraFormVNumber: 'CLRA-TN-CBE-2026-8841',
+      maxWorkforceCapacity: 250,
+      serviceChargePercentage: 8.5,
       contractStartDate: '2026-04-01',
       contractEndDate: '2027-03-31',
       rateCardReference: 'STD-MANPOWER-620',
@@ -429,7 +429,7 @@ export const VendorOnboardingWizardModal: React.FC<VendorOnboardingWizardModalPr
                       setFormData(updated);
                     }}
                     onBlur={() => triggerAutoSave(formData)}
-                    placeholder="e.g. JOY MANPOWER SERVICE"
+                    placeholder="e.g. Joy Corporate Solutions Private Limited"
                     className="mt-1 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-[#047857] focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
                   />
                 </div>
@@ -446,7 +446,7 @@ export const VendorOnboardingWizardModal: React.FC<VendorOnboardingWizardModalPr
                       })
                     }
                     onBlur={() => triggerAutoSave(formData)}
-                    placeholder="e.g. Joy Manpower"
+                    placeholder="e.g. Joy Corporate Solutions"
                     className="mt-1 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-[#047857] focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
                   />
                 </div>
@@ -930,7 +930,7 @@ export const VendorOnboardingWizardModal: React.FC<VendorOnboardingWizardModalPr
                         })
                       }
                       onBlur={() => triggerAutoSave(formData)}
-                      placeholder="JOY MANPOWER SERVICE"
+                      placeholder="Joy Corporate Solutions Private Limited"
                       className="mt-1 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-[#047857] focus:outline-none"
                     />
                   </div>

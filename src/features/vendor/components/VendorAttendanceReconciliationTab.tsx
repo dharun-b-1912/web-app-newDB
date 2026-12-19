@@ -58,13 +58,15 @@ interface VendorAttendanceReconciliationTabProps {
   organizationId?: string;
   vendorId?: string;
   viewMode?: 'COMPANY' | 'VENDOR';
+  selectedPeriod?: string;
   onProceedToInvoice?: (poId: string, reconSummary: AttendanceReconciliationSummary) => void;
 }
 
 export const VendorAttendanceReconciliationTab: React.FC<VendorAttendanceReconciliationTabProps> = ({
   organizationId = 'org-joy-main',
-  vendorId = 'JOY MANPOWER SERVICE',
+  vendorId = 'Joy Corporate Solutions',
   viewMode = 'COMPANY',
+  selectedPeriod,
   onProceedToInvoice,
 }) => {
   const { showToast } = useToast();
@@ -81,11 +83,48 @@ export const VendorAttendanceReconciliationTab: React.FC<VendorAttendanceReconci
 
   // Auto-sync from AttendanceMasterService on mount or when new attendance is staged
   React.useEffect(() => {
+    // Invalidate any legacy cache with old hardcoded pay days
+    try {
+      if (typeof window !== 'undefined') {
+        const legacyKeys = [
+          'JOY_ACTIVE_ATTENDANCE_MASTER_GLOBAL',
+          'JOY_CANONICAL_MASTER_PERSISTENT',
+          'JOY_ATTENDANCE_RECON_MASTER_V2',
+        ];
+        for (const k of legacyKeys) {
+          const raw = window.localStorage?.getItem(k) || window.sessionStorage?.getItem(k);
+          if (raw && (raw.includes('5391') || raw.includes('5380') || raw.includes('WATERTEC') || raw.includes('2026-09'))) {
+            window.localStorage?.removeItem(k);
+            window.sessionStorage?.removeItem(k);
+          }
+        }
+      }
+    } catch {}
+
     const syncFromMaster = () => {
-      const activeMaster = AttendanceMasterService.getActiveMaster();
+      if (selectedPeriod) {
+        AttendanceMasterService.setActiveContext(vendorId, selectedPeriod);
+      }
+      const activeMaster = AttendanceMasterService.getActiveMaster(vendorId, selectedPeriod);
       if (activeMaster && activeMaster.employeeSummaries && activeMaster.employeeSummaries.length > 0) {
+        setBillingConfig((bPrev) => ({
+          ...bPrev,
+          periodMonth: activeMaster.reportingPeriod.id,
+          periodDescription: activeMaster.reportingPeriod.label,
+          companyName: activeMaster.companyInfo.companyName,
+          clientName: activeMaster.companyInfo.companyName,
+          siteName: activeMaster.siteInfo.siteName,
+        }));
+
         setReconData((prev) => {
-          if (prev && prev.workerSummaries && prev.workerSummaries.length > 0 && prev.reconciliationId === activeMaster.ingestionRunId) {
+          if (
+            prev &&
+            prev.workerSummaries &&
+            prev.workerSummaries.length > 0 &&
+            prev.reconciliationId === activeMaster.ingestionRunId &&
+            prev.servicePeriod === activeMaster.reportingPeriod.id &&
+            prev.totalPayDays < 1200
+          ) {
             return prev;
           }
 
@@ -157,7 +196,7 @@ export const VendorAttendanceReconciliationTab: React.FC<VendorAttendanceReconci
     syncFromMaster();
     window.addEventListener('joy_master_dataset_updated', syncFromMaster);
     return () => window.removeEventListener('joy_master_dataset_updated', syncFromMaster);
-  }, [organizationId, vendorId]);
+  }, [organizationId, vendorId, selectedPeriod]);
 
   // Compute 1:1 Complete Wage Statement, Breakup & Invoice
   const wageResult: CompleteWageStatementResult | null = useMemo(() => {
@@ -578,7 +617,7 @@ export const VendorAttendanceReconciliationTab: React.FC<VendorAttendanceReconci
             <div className="flex items-center gap-2">
               <FileSpreadsheet className="w-4 h-4 text-emerald-800" />
               <span className="text-xs font-bold text-emerald-950 uppercase tracking-wider">
-                JOY MANPOWER SERVICE WAGES FOR THE MONTH OF {billingConfig.periodMonth}
+                JOY CORPORATE SOLUTIONS WAGES FOR THE MONTH OF {billingConfig.periodMonth}
               </span>
               <span className="text-[10px] bg-emerald-200/70 text-emerald-900 px-2 py-0.5 rounded font-mono font-bold">
                 {filteredWageRecords.length} / {wageResult.records.length} Employees

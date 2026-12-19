@@ -68,11 +68,12 @@ export class PayrollEligibilityService {
     const blockingSummary: Record<string, number> = {};
 
     for (const emp of employees) {
-      // Exclude terminated / resigned employees prior to period
-      const isExited = emp.status === 'Terminated' || emp.status === 'Exited' || emp.status === 'Resigned';
+      // Exclude terminated / resigned / inactive employees
+      const rawStatus = String((emp as any).employment_status || emp.status || '').toUpperCase();
+      const isExited = ['TERMINATED', 'EXITED', 'RESIGNED', 'INACTIVE'].includes(rawStatus);
       const exitDate = emp.employment?.last_working_date || emp.employment?.resignation_date || (emp.employment as any)?.exit_date;
-      if (isExited && exitDate && new Date(exitDate) < new Date(periodStart)) {
-        continue; // Fully exited before this payroll cycle
+      if (isExited && (!exitDate || new Date(exitDate) < new Date(periodStart))) {
+        continue; // Fully exited or resigned
       }
 
       const issues: EmployeeReadinessIssue[] = [];
@@ -105,7 +106,7 @@ export class PayrollEligibilityService {
           resolutionHint: `Assign an active Salary Structure to ${fullName} (${empCode}) in Salary Management before running payroll.`,
         });
       } else {
-        assignedStructure = structureMap.get(assignment.salary_structure_id);
+        assignedStructure = structureMap.get(assignment.salary_structure_id) || Array.from(structureMap.values()).find(s => s.code === assignment.salary_structure_id || s.name === assignment.salary_structure_name);
         if (!assignedStructure && !assignment.gross_monthly) {
           issues.push({
             code: 'PAYROLL_INVALID_STRUCTURE_REF',
@@ -128,8 +129,8 @@ export class PayrollEligibilityService {
 
       // 3. Check Bank Details for Bank Transfer payment mode
       const paymentMode = assignment?.payment_mode || 'BankTransfer';
-      const accountNum = assignment?.account_number || emp.bank?.account_number || (emp.employment as any)?.bank_account_no || emp.profile?.statutory_and_bank?.bank_account_masked;
-      const ifsc = assignment?.ifsc_code || emp.bank?.ifsc || emp.bank?.ifsc_code || (emp.employment as any)?.bank_ifsc || emp.profile?.statutory_and_bank?.ifsc_code;
+      const accountNum = assignment?.account_number || emp.bank?.account_number || (emp.employment as any)?.bank_account_no || emp.profile?.statutory_and_bank?.bank_account_masked || (emp as any)?.account_number;
+      const ifsc = assignment?.ifsc_code || emp.bank?.ifsc || emp.bank?.ifsc_code || (emp.employment as any)?.bank_ifsc || emp.profile?.statutory_and_bank?.ifsc_code || (emp as any)?.ifsc_code;
 
       if (paymentMode === 'BankTransfer') {
         if (!accountNum || accountNum.trim().length < 6) {

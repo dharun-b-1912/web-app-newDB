@@ -40,6 +40,8 @@ import {
   TenantFeatureKey,
   FEATURE_DISPLAY_NAMES,
 } from '../../../services/tenant/featureEntitlementService';
+import { supabase, supabaseAdmin } from '../../../lib/supabase';
+import { getActiveOrgId } from '../../../services/attendance/biometricCommandService';
 
 interface CommercialModuleCard {
   key: TenantFeatureKey;
@@ -105,7 +107,7 @@ const COMMERCIAL_MODULE_CATALOGUE: CommercialModuleCard[] = [
     category: 'Hardware & IoT',
     minPlan: 'Enterprise',
     icon: Cpu,
-    description: 'Direct daemon push gateway for Mantra, eSSL, Suprema, and ZKTeco biometrics & turnstiles.',
+    description: 'Direct cloud sync connector for Mantra, eSSL, Suprema, and ZKTeco biometrics & turnstiles.',
   },
   {
     key: 'analytics',
@@ -162,28 +164,46 @@ export const SubscriptionView: React.FC = () => {
   const { organization } = useTenant();
   const { user } = useAuth();
   const isPlatformSuperAdmin = user?.role === 'Super Admin' || (user as any)?.is_platform_admin === true;
-  const isDevBenchmarkOrg = organization?.id === '0c621892-e938-4707-9957-13534ea32c19';
-  const showPlanSwitcher = isPlatformSuperAdmin || isDevBenchmarkOrg;
+  // Plan switcher is strictly restricted to Super Admin, never shown to regular tenant admins
+  const showPlanSwitcher = isPlatformSuperAdmin;
 
   const [currentPlan, setCurrentPlan] = useState<PlanTier>(() =>
-    featureEntitlementService.getCurrentTenantPlan()
+    organization?.plan ? (organization.plan as PlanTier) : featureEntitlementService.getCurrentTenantPlan()
   );
   const [features, setFeatures] = useState<Record<TenantFeatureKey, boolean>>(() =>
     featureEntitlementService.getTenantFeatures()
   );
   const [addonStates, setAddonStates] = useState<Record<string, boolean>>({
     garment_workforce: false,
-    face_attend: true,
+    face_attend: false,
   });
-  const [subInfo, setSubInfo] = useState(() => adminApi.getSubscription());
+  const [subInfo, setSubInfo] = useState(() => adminApi.getSubscription(organization));
+  const [realtimeHeadcount, setRealtimeHeadcount] = useState<number | null>(null);
 
   const reloadEntitlements = async () => {
-    const plan = featureEntitlementService.getCurrentTenantPlan();
-    setCurrentPlan(plan);
-    setFeatures(featureEntitlementService.getTenantFeatures());
-    setSubInfo(adminApi.getSubscription());
+    const orgId = organization?.id || getActiveOrgId();
+    if (orgId) {
+      await featureEntitlementService.syncFromSupabase(orgId);
+    }
 
-    const orgId = organization?.id || '0c621892-e938-4707-9957-13534ea32c19';
+    const plan = organization?.plan ? (organization.plan as PlanTier) : featureEntitlementService.getCurrentTenantPlan(orgId);
+    setCurrentPlan(plan);
+    setFeatures(featureEntitlementService.getTenantFeatures(orgId));
+    setSubInfo(adminApi.getSubscription(organization));
+
+    try {
+      const client = supabaseAdmin || supabase;
+      if (client && orgId) {
+        const { count, error } = await client
+          .from('employees')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', orgId);
+        if (!error && typeof count === 'number') {
+          setRealtimeHeadcount(count);
+        }
+      }
+    } catch (_) {}
+
     try {
       const [gEnabled, fEnabled] = await Promise.all([
         garmentEntitlementService.isEnabled(orgId, true),
@@ -363,49 +383,64 @@ export const SubscriptionView: React.FC = () => {
         <div className="bg-gradient-to-r from-emerald-50 via-teal-50/60 to-emerald-50/40 p-6 rounded-3xl border border-emerald-200/90 shadow-2xs space-y-2">
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-emerald-700" />
-            <h3 className="text-base font-black text-gray-900 tracking-tight">Enterprise Tier Evaluation Active</h3>
-            <Badge variant="emerald" className="text-[10px] font-bold">30-Day Enterprise Trial</Badge>
+            <h3 className="text-base font-black text-gray-900 tracking-tight">{currentPlan} Production License Active</h3>
+            <Badge variant="emerald" className="text-[10px] font-bold">{currentPlan} Contract Active</Badge>
           </div>
           <p className="text-xs text-gray-600 max-w-3xl leading-relaxed">
-            Your organization is operating with full enterprise access during the onboarding evaluation period. All enterprise features, including Attendance Roster Matrix, GPS Geofencing, Automated Statutory Onboarding, and Hardware Push, are fully provisioned.
+            {currentPlan === 'Enterprise'
+              ? 'Your organization is fully licensed with Enterprise Tier access. All enterprise features, including Attendance Roster Matrix, GPS Geofencing, Automated Statutory Onboarding, Vendor Management, and Hardware Push Gateway, are active and provisioned centrally by Super Admin.'
+              : `Your organization is licensed on the ${currentPlan} plan. Active modules and seat quotas are provisioned centrally by Super Admin according to your commercial agreement.`}
           </p>
         </div>
       )}
 
       {/* Headcount Capacity & Plan Health */}
-      <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-xs grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div>
-          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">License Capacity</span>
-          <div className="text-2xl font-black text-gray-900 mt-1">
-            {subInfo.active_employees} <span className="text-xs font-semibold text-gray-400">/ {subInfo.employee_limit} Seats</span>
-          </div>
-          <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden mt-3">
-            <div
-              className="bg-[#07563D] h-full transition-all duration-500"
-              style={{ width: `${Math.min(100, (subInfo.active_employees / subInfo.employee_limit) * 100)}%` }}
-            />
-          </div>
-        </div>
+      {(() => {
+        const displayEmployees = realtimeHeadcount ?? subInfo.active_employees;
+        const displaySeatLimit = Number((organization as any)?.seat_limit) || subInfo.employee_limit;
+        const isSeatLocked = Boolean((organization as any)?.seat_limit_locked);
+        const storageQuotaGb = Number((organization as any)?.storage_quota_gb) || 50;
+        const displayCycle = (organization as any)?.billing_cycle || subInfo.billing_cycle;
+        return (
+          <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-xs grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div>
+              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">License Capacity</span>
+              <div className="text-2xl font-black text-gray-900 mt-1 flex items-center gap-2">
+                <span>{displayEmployees} <span className="text-xs font-semibold text-gray-400">/ {displaySeatLimit} Seats</span></span>
+                {isSeatLocked && <Badge variant="emerald" className="text-[10px]">Locked</Badge>}
+              </div>
+              <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden mt-3">
+                <div
+                  className="bg-[#07563D] h-full transition-all duration-500"
+                  style={{ width: `${Math.min(100, displaySeatLimit > 0 ? (displayEmployees / displaySeatLimit) * 100 : 0)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-gray-500 mt-2 font-medium">
+                Document Vault Quota: <span className="font-bold text-gray-800">{storageQuotaGb} GB</span>
+              </p>
+            </div>
 
-        <div>
-          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Commercial Billing Cycle</span>
-          <div className="text-base font-black text-gray-900 mt-1 flex items-center gap-2">
-            <span>{subInfo.billing_cycle} Subscription</span>
-            <Badge variant="emerald" className="text-[10px]">Active</Badge>
-          </div>
-          <p className="text-xs text-gray-500 mt-1">Next scheduled renewal: {subInfo.renewal_date}</p>
-        </div>
+            <div>
+              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Commercial Billing Cycle</span>
+              <div className="text-base font-black text-gray-900 mt-1 flex items-center gap-2">
+                <span>{displayCycle} Subscription</span>
+                <Badge variant="emerald" className="text-[10px]">Active</Badge>
+              </div>
+              <p className="text-xs text-gray-500 mt-1">Next scheduled renewal: {subInfo.renewal_date}</p>
+            </div>
 
-        <div>
-          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Multi-Entity & Domain Scope</span>
-          <div className="text-base font-black text-gray-900 mt-1">
-            Production SaaS Tenant
+            <div>
+              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Organization & Domain Scope</span>
+              <div className="text-base font-black text-gray-900 mt-1">
+                Dedicated {currentPlan} Organization
+              </div>
+              <p className="text-xs text-emerald-800 font-medium mt-1">
+                ✓ Automated statutory compliance & tenant isolation enabled
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-emerald-800 font-medium mt-1">
-            ✓ Automated statutory compliance & daily audit logs enabled
-          </p>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Module Entitlement & Visibility Matrix */}
       <div className="bg-white p-6 rounded-3xl border border-gray-200/80 shadow-xs space-y-4">
@@ -413,10 +448,10 @@ export const SubscriptionView: React.FC = () => {
           <div>
             <h3 className="text-sm font-black text-gray-900 tracking-tight flex items-center gap-2">
               <Zap className="w-4 h-4 text-emerald-600" />
-              <span>Commercial Modules & Live Portal Visibility Matrix</span>
+              <span>Commercial Modules & Live Entitlements Matrix</span>
             </h3>
             <p className="text-xs text-gray-500">
-              Green badges indicate active modules visible in your portal navigation. Gray modules are hidden for this tenant.
+              Centrally managed by Joy PeopleHR Platform Super Admin. Features and enterprise capabilities are provisioned in real-time according to your commercial contract.
             </p>
           </div>
           <span className="text-[11px] font-bold text-gray-500">
@@ -471,19 +506,18 @@ export const SubscriptionView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="shrink-0 pt-0.5">
-                  <Button
-                    size="sm"
-                    variant={isEnabled ? 'outline' : 'primary'}
-                    onClick={() => handleToggleAddon(mod.key, isEnabled)}
-                    className={`text-[11px] font-bold px-3 py-1 rounded-xl cursor-pointer ${
-                      isEnabled
-                        ? 'border-gray-300 text-gray-700 hover:bg-gray-100'
-                        : 'bg-[#07563D] hover:bg-[#0b7a57] text-white shadow-xs'
-                    }`}
-                  >
-                    {isEnabled ? 'Disable Add-on' : 'Enable Add-on'}
-                  </Button>
+                <div className="shrink-0 pt-1">
+                  {isEnabled ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-100/80 border border-emerald-300/80 shadow-2xs">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      Provisioned
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-gray-500 bg-gray-100 border border-gray-200">
+                      <Lock className="w-3 h-3 text-gray-400" />
+                      Super Admin Gated
+                    </span>
+                  )}
                 </div>
               </div>
             );

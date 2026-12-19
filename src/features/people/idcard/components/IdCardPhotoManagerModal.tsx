@@ -227,9 +227,7 @@ export const IdCardPhotoManagerModal: React.FC<IdCardPhotoManagerModalProps> = (
             <input
               ref={folderInputRef}
               type="file"
-              // @ts-ignore
-              webkitdirectory=""
-              directory=""
+              {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
               onChange={onFolderSelected}
               className="hidden"
             />

@@ -28,6 +28,7 @@ import {
   HelpCircle,
   CreditCard,
   Zap,
+  Smartphone,
   Sparkles,
   FolderArchive,
   FileSpreadsheet,
@@ -42,10 +43,12 @@ import { useAuth } from '../../../hooks/useAuth';
 
 import { PayrollWorkflowStepper } from '../components/PayrollWorkflowStepper';
 import { AutoPayrollAndReportsModal } from '../components/AutoPayrollAndReportsModal';
+import { PayslipGeneratorService } from '../../../services/payroll/payslipGeneratorService';
+import { UniversalPayslipPdfService } from '../../../services/payroll/universalPayslipPdfService';
 
 interface PayrollProcessingViewProps {
   initialSubTab?: string;
-  onOpenPayslip?: (employeeId: string) => void;
+  onOpenPayslip?: (employeeId: string, payPeriod?: string) => void;
   onNavigateTab?: (tabKey: string) => void;
 }
 
@@ -106,14 +109,18 @@ export const PayrollProcessingView: React.FC<PayrollProcessingViewProps> = ({
       showToast(`✓ Generated & Exported EPFO ECR File (${periodStr}.txt)`);
     } else if (reportType === 'bank') {
       const header = 'EmpCode,BeneficiaryName,BankName,AccountNumber,IFSCCode,NetPayoutAmount,PaymentMode,Narration\n';
-      const rows = records.map(r => `${r.employee_code},"${r.employee_name}","${r.bank_name || 'Bank Transfer'}","${r.account_number || ''}","${r.ifsc_code || ''}",${r.net_pay},NEFT,"SALARY ${period}"`).join('\n');
-      downloadFile(header + rows, `Bank_Payment_Advice_${periodStr}.csv`, 'text/csv');
+      const rows = records.map(r => {
+        const cleanName = (r.employee_name || '').replace(/[\r\n|,$%&"]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const acct = String(r.account_number || '').replace(/\s+/g, '');
+        const ifsc = String(r.ifsc_code || '').trim().toUpperCase();
+        return `${r.employee_code},"${cleanName}","${r.bank_name || 'Bank Transfer'}","${acct}","${ifsc}",${Number(r.net_pay || 0).toFixed(2)},NEFT,"SALARY ${period}"`;
+      }).join('\n');
+      downloadFile(header + rows, `Bank_Payment_Advice_${periodStr}.csv`, 'text/csv;charset=utf-8;');
       showToast(`✓ Generated & Exported Bank Payment Advice (${periodStr}.csv)`);
     } else if (reportType === 'esic') {
-      const header = 'EmpCode,EmployeeName,IPNumber,GrossWages,EmployeeESIC,EmployerESIC,TotalESIC\n';
-      const rows = records.map(r => `${r.employee_code},"${r.employee_name}","${(r as any).esic_number || (r as any).esi_ip_number || ''}",${r.total_earnings},${r.esic_employee},${r.esic_employer},${r.esic_employee + r.esic_employer}`).join('\n');
-      downloadFile(header + rows, `ESIC_Monthly_Statement_${periodStr}.csv`, 'text/csv');
-      showToast(`✓ Generated & Exported ESIC Statement (${periodStr}.csv)`);
+      const esicCsv = payrollApi.generateESIC_Upload_CSV(selectedRun.id);
+      downloadFile(esicCsv, `ESIC_Monthly_Contribution_${periodStr}.csv`, 'text/csv;charset=utf-8;');
+      showToast(`✓ Generated & Exported Official 6-Col ESIC Upload (${periodStr}.csv)`);
     } else if (reportType === 'pt') {
       const header = 'EmpCode,EmployeeName,State,GrossSalary,PT_Deducted\n';
       const rows = records.map(r => `${r.employee_code},"${r.employee_name}","${(r as any).state || 'Tamil Nadu'}",${r.total_earnings},${r.professional_tax}`).join('\n');
@@ -828,13 +835,57 @@ export const PayrollProcessingView: React.FC<PayrollProcessingViewProps> = ({
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() => onOpenPayslip && onOpenPayslip(emp.employee_id)}
+                            onClick={() => onOpenPayslip && onOpenPayslip(emp.employee_id, selectedRun?.pay_period)}
                             className={cn(
                               "font-bold shadow-2xs cursor-pointer",
                               isVendor ? "text-amber-800 bg-amber-50/70 hover:bg-amber-100 border-amber-200" : "text-gray-700 bg-white hover:bg-gray-100 border-gray-200"
                             )}
                           >
                             <FileText className="w-3.5 h-3.5 mr-1" /> {isVendor ? 'Vendor Slip' : 'Payslip'}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={async () => {
+                              try {
+                                const eb: Record<string, number> = {
+                                  'Basic Wages': Math.round(emp.basic || 0),
+                                  'House Rent Allowance (HRA)': Math.round(emp.hra || 0),
+                                  'Special Allowance': Math.round(emp.special_allowance || 0),
+                                };
+                                const db: Record<string, number> = {};
+                                if ((emp.epf_employee || 0) > 0) db['Provident Fund (PF)'] = Math.round(emp.epf_employee || 0);
+                                if ((emp.esic_employee || 0) > 0) db['ESIC'] = Math.round(emp.esic_employee || 0);
+                                if ((emp.professional_tax || 0) > 0) db['Professional Tax'] = Math.round(emp.professional_tax || 0);
+                                if ((emp.tds_tax || 0) > 0) db['TDS'] = Math.round(emp.tds_tax || 0);
+                                const periodLabel = selectedRun?.pay_period || 'November 2026';
+                                let pdfBase64: string | undefined;
+                                try {
+                                  const { viewModel } = PayslipGeneratorService.buildPayslipViewModel(emp.employee_code || emp.employee_id, periodLabel);
+                                  pdfBase64 = await UniversalPayslipPdfService.generatePdfBase64Async(viewModel).catch(() => undefined);
+                                } catch (_) {}
+                                await payrollApi.publishPayslipsToMobile([{
+                                  employee_id: emp.employee_id,
+                                  employee_code: emp.employee_code,
+                                  gross_earnings: emp.total_earnings ?? emp.gross_earnings ?? 0,
+                                  total_deductions: emp.total_deductions ?? 0,
+                                  net_pay: emp.net_pay ?? 0,
+                                  payable_days: emp.payable_days ?? 26,
+                                  lop_days: emp.lop_days ?? 0,
+                                  total_working_days: emp.total_working_days ?? 26,
+                                  earnings_breakdown: eb,
+                                  deductions_breakdown: db,
+                                  pdf_base64: pdfBase64,
+                                }], periodLabel);
+                                showToast(`✓ Sent ${emp.employee_name} payslip to Mobile App!`);
+                              } catch (err: any) {
+                                showToast(err?.message || 'Failed to send to mobile app', 'error');
+                              }
+                            }}
+                            title="Send Payslip to Employee Mobile App"
+                            className="text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 font-bold shadow-2xs cursor-pointer"
+                          >
+                            <Smartphone className="w-3.5 h-3.5 mr-1" /> Send to Mobile
                           </Button>
                         </div>
                       </td>

@@ -3,7 +3,9 @@ import { payrollApi } from '../../../services/payrollApi';
 import { PayrollRun, EmployeeSalaryAssignment } from '../../../types/payroll';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
-import { FileText, Download, Printer, Eye, Award, Search, Building2, CheckCircle2, ShieldCheck, CreditCard } from 'lucide-react';
+import { FileText, Download, Printer, Eye, Award, Search, Building2, CheckCircle2, ShieldCheck, CreditCard, Smartphone } from 'lucide-react';
+import { PayslipGeneratorService } from '../../../services/payroll/payslipGeneratorService';
+import { UniversalPayslipPdfService } from '../../../services/payroll/universalPayslipPdfService';
 import { cn } from '../../../lib/utils';
 import { hrEventBus } from '../../../services/hrEventBus';
 import { useToast } from '../../../components/ui/Toast';
@@ -25,8 +27,11 @@ export const EmployeeDocumentsView: React.FC<EmployeeDocumentsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const loadData = async () => {
-    const rList = payrollApi.getPayrollRuns();
-    const sList = await payrollApi.getEmployeeSalaries();
+    const [rList, sList] = await Promise.all([
+      payrollApi.getPayrollRunsAsync ? payrollApi.getPayrollRunsAsync() : Promise.resolve(payrollApi.getPayrollRuns()),
+      payrollApi.getEmployeeSalaries(),
+      payrollApi.fetchPayslipTemplateConfigAsync ? payrollApi.fetchPayslipTemplateConfigAsync().catch(() => null) : Promise.resolve(null),
+    ]);
     setRuns(rList);
     setSalaries(sList);
   };
@@ -181,6 +186,50 @@ export const EmployeeDocumentsView: React.FC<EmployeeDocumentsViewProps> = ({
                 <Download className="w-3.5 h-3.5 mr-1.5" />
                 {selectedCodes.length > 0 ? `Download ZIP (${selectedCodes.length})` : 'Download All (ZIP)'}
               </Button>
+
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={async () => {
+                  try {
+                    const targetList = selectedCodes.length > 0
+                      ? filteredEmployees.filter(s => selectedCodes.includes(s.employee_code))
+                      : filteredEmployees;
+                    const activePeriod = payrollApi.getPayrollRuns()[0]?.pay_period || 'November 2026';
+                    showToast(`Sending ${targetList.length} payslip(s) to Mobile App...`);
+                    const recs = await Promise.all(targetList.map(async sal => {
+                      const { viewModel } = PayslipGeneratorService.buildPayslipViewModel(sal.employee_code || sal.employee_id, activePeriod);
+                      const eb: Record<string, number> = {};
+                      (viewModel.earnings || []).forEach(e => { if (e.amount > 0) eb[e.label] = Math.round(e.amount); });
+                      const db: Record<string, number> = {};
+                      (viewModel.deductions || []).forEach(d => { if (d.amount > 0) db[d.label] = Math.round(d.amount); });
+                      const pdfBase64 = await UniversalPayslipPdfService.generatePdfBase64Async(viewModel).catch(() => undefined);
+                      return {
+                        employee_id: sal.employee_id,
+                        employee_code: sal.employee_code,
+                        gross_earnings: viewModel.totals.grossEarnings,
+                        total_deductions: viewModel.totals.totalDeductions,
+                        net_pay: viewModel.totals.netPayable,
+                        payable_days: viewModel.attendance.paidDays,
+                        lop_days: viewModel.attendance.lopDays,
+                        total_working_days: 26,
+                        earnings_breakdown: eb,
+                        deductions_breakdown: db,
+                        pdf_base64: pdfBase64,
+                      };
+                    }));
+                    const res = await payrollApi.publishPayslipsToMobile(recs, activePeriod);
+                    showToast(`✓ Sent ${res.publishedCount} payslip(s) to Mobile App!`);
+                  } catch (err: any) {
+                    showToast(err?.message || 'Failed to send payslips to mobile app', 'error');
+                  }
+                }}
+                className="text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white shadow-2xs rounded-xl cursor-pointer"
+                title="Publish authoritative payslips to employee Mobile App"
+              >
+                <Smartphone className="w-3.5 h-3.5 mr-1.5" />
+                {selectedCodes.length > 0 ? `Send to Mobile (${selectedCodes.length})` : 'Send All to Mobile App'}
+              </Button>
             </div>
           )}
         </div>
@@ -277,6 +326,41 @@ export const EmployeeDocumentsView: React.FC<EmployeeDocumentsViewProps> = ({
                       </td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={async () => {
+                              try {
+                                const activePeriod = payrollApi.getPayrollRuns()[0]?.pay_period || 'November 2026';
+                                const { viewModel } = PayslipGeneratorService.buildPayslipViewModel(sal.employee_code || sal.employee_id, activePeriod);
+                                const eb: Record<string, number> = {};
+                                (viewModel.earnings || []).forEach(e => { if (e.amount > 0) eb[e.label] = Math.round(e.amount); });
+                                const db: Record<string, number> = {};
+                                (viewModel.deductions || []).forEach(d => { if (d.amount > 0) db[d.label] = Math.round(d.amount); });
+                                const pdfBase64 = await UniversalPayslipPdfService.generatePdfBase64Async(viewModel).catch(() => undefined);
+                                await payrollApi.publishPayslipsToMobile([{
+                                  employee_id: sal.employee_id,
+                                  employee_code: sal.employee_code,
+                                  gross_earnings: viewModel.totals.grossEarnings,
+                                  total_deductions: viewModel.totals.totalDeductions,
+                                  net_pay: viewModel.totals.netPayable,
+                                  payable_days: viewModel.attendance.paidDays,
+                                  lop_days: viewModel.attendance.lopDays,
+                                  total_working_days: 26,
+                                  earnings_breakdown: eb,
+                                  deductions_breakdown: db,
+                                  pdf_base64: pdfBase64,
+                                }], activePeriod);
+                                showToast(`✓ Sent ${sal.employee_name} payslip to Mobile App!`);
+                              } catch (err: any) {
+                                showToast(err?.message || 'Failed to send to mobile', 'error');
+                              }
+                            }}
+                            className="text-[#07563D] hover:bg-emerald-100 bg-emerald-50 border border-emerald-200 font-semibold shadow-2xs cursor-pointer px-2"
+                            title="Send Payslip to Employee Mobile App"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                          </Button>
                           <Button
                             size="xs"
                             variant="secondary"

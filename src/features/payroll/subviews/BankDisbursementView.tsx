@@ -40,6 +40,7 @@ import { cn } from '../../../lib/utils';
 import { hrEventBus } from '../../../services/hrEventBus';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTenant } from '../../../hooks/useTenant';
+import { getActiveOrgId } from '../../../services/api';
 import { CreateDisbursementWizardModal } from '../components/CreateDisbursementWizardModal';
 import { DisbursementBatchDetailModal } from '../components/DisbursementBatchDetailModal';
 import { RecordBankConfirmationModal } from '../components/RecordBankConfirmationModal';
@@ -55,7 +56,7 @@ export const BankDisbursementView: React.FC<BankDisbursementViewProps> = ({
   const { showToast } = useToast();
   const { user } = useAuth();
   const { organization, activeCompany } = useTenant();
-  const tenantId = organization?.id || '0c621892-e938-4707-9957-13534ea32c19';
+  const tenantId = organization?.id || activeCompany?.organization_id || getActiveOrgId();
 
   const [batches, setBatches] = useState<BankDisbursementBatch[]>([]);
   const [selectedBatch, setSelectedBatch] = useState<BankDisbursementBatch | null>(null);
@@ -174,12 +175,23 @@ export const BankDisbursementView: React.FC<BankDisbursementViewProps> = ({
     }
   };
 
-  const handleDownloadBankFile = (batchId: string, e: React.MouseEvent) => {
+  const handleDownloadBankFile = async (
+    batchId: string,
+    e: React.MouseEvent,
+    formatOverride?: 'TXT' | 'CSV' | 'XLSX',
+    templateIdOverride?: string
+  ) => {
     e.stopPropagation();
     try {
-      const result = payrollApi.downloadBankFormatFile(batchId, undefined, tenantId);
-      loadData();
-      showToast(`✓ Generated & downloaded ${result.fileName}`);
+      if (formatOverride === 'XLSX') {
+        const res = await payrollApi.downloadBankDisbursementExcel(batchId, templateIdOverride, tenantId);
+        loadData();
+        showToast(`✓ Generated & downloaded ${res.fileName}`);
+      } else {
+        const result = payrollApi.downloadBankFormatFile(batchId, templateIdOverride, tenantId, formatOverride);
+        loadData();
+        showToast(`✓ Generated & downloaded ${result.fileName}`);
+      }
     } catch (err: any) {
       showToast(err.message, 'error');
     }
@@ -651,15 +663,45 @@ export const BankDisbursementView: React.FC<BankDisbursementViewProps> = ({
                           </Button>
                         )}
 
-                        {/* 2. One-Click Bank File Download */}
-                        {(b.status === 'Approved' || b.status === 'FileGenerated' || b.status === 'Submitted' || b.status === 'BankProcessing' || b.status === 'Settled') && (
-                          <button
-                            onClick={(e) => handleDownloadBankFile(b.id, e)}
-                            title="Download formatted Bank CMS File (HDFC, ICICI, SBI, Axis)"
-                            className="p-1.5 rounded-lg border border-gray-200 hover:border-gray-300 text-gray-700 hover:bg-gray-50 cursor-pointer"
-                          >
-                            <FileDown className="w-3.5 h-3.5 text-[#07563D]" />
-                          </button>
+                        {/* 2. Multi-Format Bank File Downloads (1-Click CUB IntraBank / CUB NEFT + TXT / CSV / Excel) */}
+                        {b.status !== 'Cancelled' && (
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            <button
+                              onClick={(e) => handleDownloadBankFile(b.id, e, 'TXT', 'tmpl-joy-cub-intra')}
+                              title="Download City Union Bank IntraBank (.txt) — <Acc>~<Amt>~JOY CORPORATE SALARY"
+                              className="px-2 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-[10px] font-bold text-[#07563D] cursor-pointer"
+                            >
+                              CUB IntraBank (.txt)
+                            </button>
+                            <button
+                              onClick={(e) => handleDownloadBankFile(b.id, e, 'TXT', 'tmpl-joy-cub-neft')}
+                              title="Download City Union Bank NEFT (.txt) — NEFT~<IFSC>~<Amt>~10~..."
+                              className="px-2 py-1 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-[10px] font-bold text-blue-800 cursor-pointer"
+                            >
+                              CUB NEFT (.txt)
+                            </button>
+                            <button
+                              onClick={(e) => handleDownloadBankFile(b.id, e, 'TXT')}
+                              title="Download Bank CMS TXT File"
+                              className="px-1.5 py-1 rounded-lg border border-gray-200 hover:border-gray-300 text-[10px] font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                            >
+                              TXT
+                            </button>
+                            <button
+                              onClick={(e) => handleDownloadBankFile(b.id, e, 'CSV')}
+                              title="Download Bank CMS CSV File"
+                              className="px-1.5 py-1 rounded-lg border border-gray-200 hover:border-gray-300 text-[10px] font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                            >
+                              CSV
+                            </button>
+                            <button
+                              onClick={(e) => handleDownloadBankFile(b.id, e, 'XLSX')}
+                              title="Download Bank CMS Excel (.xlsx) File"
+                              className="px-1.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100 text-[10px] font-bold text-[#07563D] cursor-pointer"
+                            >
+                              XLSX
+                            </button>
+                          </div>
                         )}
 
                         {/* 3. Send to Bank */}

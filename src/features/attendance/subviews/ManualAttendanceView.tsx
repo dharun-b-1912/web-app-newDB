@@ -5,6 +5,8 @@ import { Badge } from '../../../components/ui/Badge';
 import { useToast } from '../../../components/ui/Toast';
 import { supabase } from '../../../lib/supabase';
 import { getActiveOrgId } from '../../../services/attendance/biometricCommandService';
+import { api } from '../../../services/api';
+import { ELECTRA_EV_SHIFTS } from '../../../services/attendance/smartShiftResolutionService';
 import {
   Clock,
   MapPin,
@@ -150,7 +152,7 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
   const [checkInTime, setCheckInTime] = useState<string>('08:20');
   const [checkOutTime, setCheckOutTime] = useState<string>('17:30');
   const [selectedLocationId, setSelectedLocationId] = useState<string>('');
-  const [customLocationName, setCustomLocationName] = useState<string>('Propel Unit 1');
+  const [customLocationName, setCustomLocationName] = useState<string>('Electra EV Plant 1');
   const [reason, setReason] = useState<string>('Employee on-site at assigned plant on time; location mapping pending on mobile app.');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [successInfo, setSuccessInfo] = useState<{ empName: string; timeStr: string; status: string } | null>(null);
@@ -199,81 +201,137 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
     const loadMetadata = async () => {
       try {
         setLoadingInitial(true);
-        const activeOrgId = getActiveOrgId();
-        const isOrgValid = activeOrgId && activeOrgId !== 'platform-root';
+        const activeComp = typeof api !== 'undefined' && api.getActiveCompany ? api.getActiveCompany() : null;
+        const compOrgId = activeComp?.organization_id || (activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342' ? 'c5ab6b03-adde-47cc-a033-064f4c39b21e' : activeComp?.id);
+        const activeOrgId = compOrgId || getActiveOrgId();
+        const effectiveOrgId = (activeOrgId === 'c0bbfb28-1500-4ebb-aba8-453b3681f342' || !activeOrgId || activeOrgId === 'platform-root')
+          ? 'c5ab6b03-adde-47cc-a033-064f4c39b21e'
+          : activeOrgId;
+        const effectiveCompId = activeComp?.id || 'c0bbfb28-1500-4ebb-aba8-453b3681f342';
+        const isOrgValid = Boolean(effectiveOrgId);
 
-        // 1. Fetch Employees
+        // 1. Fetch Employees scoped to active organization / company
         let empQ = supabase
           .from('employees')
-          .select('id, employee_code, first_name, last_name, display_name, department_id, organization_id')
+          .select('id, employee_code, first_name, last_name, display_name, department_id, organization_id, company_id')
           .is('deleted_at', null);
-        if (isOrgValid) empQ = empQ.eq('organization_id', activeOrgId);
+        if (isOrgValid) {
+          empQ = empQ.or(`organization_id.eq.${effectiveOrgId},company_id.eq.${effectiveCompId}`);
+        }
         const { data: empData } = await empQ.order('employee_code', { ascending: true });
 
+        let finalEmpData = empData || [];
+        if (finalEmpData.length === 0 && typeof api !== 'undefined' && api.getEmployeesSync) {
+          const cached = api.getEmployeesSync(effectiveCompId);
+          if (cached && cached.length > 0) {
+            finalEmpData = cached.map((e: any) => ({
+              id: e.id,
+              employee_code: e.employee_code,
+              first_name: e.first_name,
+              last_name: e.last_name,
+              display_name: e.name || `${e.first_name || ''} ${e.last_name || ''}`.trim(),
+              department_id: e.department_id,
+              organization_id: e.organization_id || effectiveOrgId,
+              company_id: effectiveCompId,
+            }));
+          }
+        }
+
         // 2. Fetch Departments
-        let deptQ = supabase.from('departments').select('id, name');
-        if (isOrgValid) deptQ = deptQ.eq('organization_id', activeOrgId);
+        let deptQ = supabase.from('departments').select('id, name, organization_id');
+        if (isOrgValid) {
+          deptQ = deptQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+        }
         const { data: deptData } = await deptQ;
-        const deptMap = new Map((deptData || []).map(d => [d.id, d.name]));
+        const deptMap = new Map((deptData || []).map((d: any) => [d.id, d.name]));
 
         // 3. Fetch Shifts
         let shiftQ = supabase
           .from('shifts')
-          .select('id, name, code, start_time, end_time, grace_entry_minutes, is_overnight');
-        if (isOrgValid) shiftQ = shiftQ.eq('organization_id', activeOrgId);
+          .select('id, name, code, start_time, end_time, grace_entry_minutes, is_overnight, organization_id');
+        if (isOrgValid) {
+          shiftQ = shiftQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+        }
         const { data: shiftData } = await shiftQ;
-        const sMap = new Map<string, ShiftItem>((shiftData || []).map(s => [s.id, s as ShiftItem]));
+        const sMap = new Map<string, ShiftItem>((shiftData || []).map((s: any) => [s.id, s as ShiftItem]));
+
+        // Ensure Electra EV standard shifts are always present
+        if (effectiveOrgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || effectiveCompId === 'c0bbfb28-1500-4ebb-aba8-453b3681f342') {
+          ELECTRA_EV_SHIFTS.forEach((es: any) => {
+            if (!sMap.has(es.id)) {
+              sMap.set(es.id, {
+                id: es.id,
+                name: es.name,
+                code: es.code,
+                start_time: es.start_time,
+                end_time: es.end_time,
+                grace_entry_minutes: es.grace_entry_minutes ?? 15,
+                is_overnight: Boolean(es.is_overnight),
+              });
+            }
+          });
+        }
         setShiftMap(sMap);
 
         // 4. Fetch Shift Assignments
         let assignQ = supabase
           .from('employee_shift_assignments')
-          .select('employee_id, shift_id')
+          .select('employee_id, shift_id, organization_id')
           .is('effective_to', null);
-        if (isOrgValid) assignQ = assignQ.eq('organization_id', activeOrgId);
+        if (isOrgValid) {
+          assignQ = assignQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+        }
         const { data: assignData } = await assignQ;
-        const assignMap = new Map((assignData || []).map(a => [a.employee_id, a.shift_id]));
+        const assignMap = new Map((assignData || []).map((a: any) => [a.employee_id, a.shift_id]));
 
         // 5. Fetch Work Locations
         let locQ = supabase
           .from('work_locations')
-          .select('id, name, address_line1')
+          .select('id, name, address_line1, organization_id')
           .eq('is_active', true);
-        if (isOrgValid) locQ = locQ.eq('organization_id', activeOrgId);
+        if (isOrgValid) {
+          locQ = locQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+        }
         const { data: locData } = await locQ.order('name', { ascending: true });
 
-        const mappedLocs: LocationOption[] = (locData || []).map(l => ({
+        const mappedLocs: LocationOption[] = (locData || []).map((l: any) => ({
           id: l.id,
           name: l.name,
           address: l.address_line1 || '',
         }));
+        if (mappedLocs.length === 0) {
+          mappedLocs.push({
+            id: 'loc-electra-coimbatore',
+            name: `${activeComp?.name || 'Electra EV'} - Global Manufacturing Centre (Coimbatore)`,
+            address: 'Sulur, Tamil Nadu, 641402',
+          });
+        }
         setLocations(mappedLocs);
 
-        // Pre-select Propel Industries if present
-        const propelLoc = mappedLocs.find(l => /propel/i.test(l.name));
-        if (propelLoc) {
-          setSelectedLocationId(propelLoc.id);
-        } else if (mappedLocs.length > 0) {
-          setSelectedLocationId(mappedLocs[0].id);
+        // Pre-select Electra EV plant or primary location if present
+        const defaultLoc = mappedLocs.find((l: any) => /electra/i.test(l.name)) || mappedLocs[0];
+        if (defaultLoc) {
+          setSelectedLocationId(defaultLoc.id);
+          setCustomLocationName(defaultLoc.name);
         }
 
-        // Default Shift Fallback
-        const defaultShift = Array.from(sMap.values())[0] || {
-          id: 'shift-gen',
+        // Default Shift Fallback (GEN-01)
+        const defaultShift = Array.from(sMap.values()).find(s => s.code === 'GEN-01') || Array.from(sMap.values())[0] || {
+          id: 'shift-gen-01',
           code: 'GEN-01',
-          name: 'General Corporate Shift',
+          name: 'General Shift (08:30 AM - 05:00 PM)',
           start_time: '08:30:00',
-          end_time: '17:30:00',
+          end_time: '17:00:00',
           grace_entry_minutes: 30,
           is_overnight: false,
         };
 
-        const baseList: BaseEmployee[] = (empData || []).map(e => ({
+        const baseList: BaseEmployee[] = finalEmpData.map((e: any) => ({
           id: e.id,
           employee_code: e.employee_code,
           name: e.display_name || `${e.first_name || ''} ${e.last_name || ''}`.trim() || 'Employee',
           department: deptMap.get(e.department_id) || 'General Operations',
-          organization_id: e.organization_id,
+          organization_id: e.organization_id || effectiveOrgId,
           default_shift_id: assignMap.get(e.id) || defaultShift.id,
         }));
 
@@ -358,34 +416,49 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
     try {
       setLoadingAudit(true);
 
-      // Fetch manual punches
-      const { data: punchesData, error: pErr } = await supabase
+      const activeComp = typeof api !== 'undefined' && api.getActiveCompany ? api.getActiveCompany() : null;
+      const compOrgId = activeComp?.organization_id || (activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342' ? 'c5ab6b03-adde-47cc-a033-064f4c39b21e' : activeComp?.id);
+      const activeOrgId = compOrgId || getActiveOrgId();
+      const effectiveOrgId = (activeOrgId === 'c0bbfb28-1500-4ebb-aba8-453b3681f342' || !activeOrgId || activeOrgId === 'platform-root')
+        ? 'c5ab6b03-adde-47cc-a033-064f4c39b21e'
+        : activeOrgId;
+      const effectiveCompId = activeComp?.id || 'c0bbfb28-1500-4ebb-aba8-453b3681f342';
+      const isOrgValid = Boolean(effectiveOrgId);
+
+      // Fetch manual punches scoped to organization
+      let punchQ = supabase
         .from('attendance_punches')
         .select('*')
-        .eq('punch_source', 'MANUAL')
-        .order('created_at', { ascending: false });
+        .eq('punch_source', 'MANUAL');
+      if (isOrgValid) {
+        punchQ = punchQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+      }
+      const { data: punchesData, error: pErr } = await punchQ.order('created_at', { ascending: false });
 
       if (pErr) console.warn('Notice loading manual punches:', pErr);
 
-      const activeOrgId = getActiveOrgId();
-      const isOrgValid = activeOrgId && activeOrgId !== 'platform-root';
-
       // Fetch regularizations
       let regQ = supabase.from('attendance_regularizations').select('*');
-      if (isOrgValid) regQ = regQ.eq('organization_id', activeOrgId);
+      if (isOrgValid) {
+        regQ = regQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+      }
       const { data: regData, error: rErr } = await regQ.order('created_at', { ascending: false });
 
       if (rErr) console.warn('Notice loading regularizations:', rErr);
 
       // Fetch locations lookup
-      let locsQ = supabase.from('work_locations').select('id, name');
-      if (isOrgValid) locsQ = locsQ.eq('organization_id', activeOrgId);
+      let locsQ = supabase.from('work_locations').select('id, name, organization_id');
+      if (isOrgValid) {
+        locsQ = locsQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+      }
       const { data: locs } = await locsQ;
       const locMap = new Map((locs || []).map(l => [l.id, l.name]));
 
       // Fetch shifts lookup
-      let shsQ = supabase.from('shifts').select('id, name, code, start_time, end_time, is_overnight');
-      if (isOrgValid) shsQ = shsQ.eq('organization_id', activeOrgId);
+      let shsQ = supabase.from('shifts').select('id, name, code, start_time, end_time, is_overnight, organization_id');
+      if (isOrgValid) {
+        shsQ = shsQ.or(`organization_id.eq.${effectiveOrgId},organization_id.eq.${effectiveCompId}`);
+      }
       const { data: shs } = await shsQ;
       const sLookup = new Map((shs || []).map(s => [s.id, s]));
 
@@ -653,10 +726,14 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
         lateMinutes = checkInMinutes - shiftStartMinutes;
       }
 
+      const targetOrgId = (selectedEmployee.organization_id && selectedEmployee.organization_id.length === 36 && selectedEmployee.organization_id !== 'c0bbfb28-1500-4ebb-aba8-453b3681f342')
+        ? selectedEmployee.organization_id
+        : 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+
       // 2. Insert authoritative Punch Record into attendance_punches
       if (punchAction === 'CHECK_IN' || punchAction === 'BOTH') {
         const { error: pInErr } = await supabase.from('attendance_punches').insert({
-          organization_id: selectedEmployee.organization_id,
+          organization_id: targetOrgId,
           employee_id: selectedEmployee.id,
           punch_time: checkInUtc,
           punch_type: 'CHECK_IN',
@@ -674,7 +751,7 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
       if (punchAction === 'CHECK_OUT' || punchAction === 'BOTH') {
         if (checkOutUtc) {
           const { error: pOutErr } = await supabase.from('attendance_punches').insert({
-            organization_id: selectedEmployee.organization_id,
+            organization_id: targetOrgId,
             employee_id: selectedEmployee.id,
             punch_time: checkOutUtc,
             punch_type: 'CHECK_OUT',
@@ -710,7 +787,7 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
       }
 
       const dailyPayload: any = {
-        organization_id: selectedEmployee.organization_id,
+        organization_id: targetOrgId,
         employee_id: selectedEmployee.id,
         attendance_date: date,
         shift_id: selectedEmployee.shift_id,
@@ -718,8 +795,13 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
         last_check_out: updatedCheckOut,
         late_entry_minutes: lateMinutes,
         total_work_minutes: totalWorkMinutes,
+        net_working_minutes: totalWorkMinutes,
+        payable_status: 1.00,
         is_regularized: true,
         status: 'PRESENT',
+        check_in_source: 'MANUAL',
+        check_out_source: 'MANUAL',
+        source: 'MANUAL',
         check_in_work_location_id: selectedLocationId || null,
         check_in_location_name: locName,
         updated_at: new Date().toISOString(),
@@ -747,7 +829,7 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
 
       // 4. Insert Audit Ledger entry in attendance_regularizations for compliance transparency
       await supabase.from('attendance_regularizations').insert({
-        organization_id: selectedEmployee.organization_id,
+        organization_id: targetOrgId,
         employee_id: selectedEmployee.id,
         attendance_date: date,
         requested_check_in: updatedCheckIn,
@@ -757,6 +839,57 @@ export const ManualAttendanceView: React.FC<ManualAttendanceViewProps> = ({
         approved_at: new Date().toISOString(),
         created_at: new Date().toISOString(),
       });
+
+      // Synchronize in-memory/localStorage daily cache so table & dashboard update instantaneously
+      try {
+        if (typeof window !== 'undefined') {
+          const storageKeys = [
+            'workforceos_attendance_daily_v2',
+            `workforceos_attendance_daily_v2_${targetOrgId}`,
+          ];
+          for (const sKey of storageKeys) {
+            const raw = localStorage.getItem(sKey);
+            let list: any[] = raw ? JSON.parse(raw) : [];
+            const idx = list.findIndex(
+              (r: any) =>
+                (r.employee_id === selectedEmployee.id || r.employee_code === selectedEmployee.employee_code) &&
+                (r.date === date || r.attendance_date === date)
+            );
+            const inTimeIst = checkInTime ? `${checkInTime}:00` : undefined;
+            const outTimeIst = checkOutTime ? `${checkOutTime}:00` : undefined;
+            const entry = {
+              id: `daily-${selectedEmployee.id}-${date}`,
+              organization_id: targetOrgId,
+              company_id: selectedEmployee.organization_id || targetOrgId,
+              employee_id: selectedEmployee.id,
+              employee_code: selectedEmployee.employee_code,
+              employee_name: selectedEmployee.name,
+              department: selectedEmployee.department,
+              date: date,
+              attendance_date: date,
+              shift_id: selectedEmployee.shift_id,
+              shift_name: selectedEmployee.shift_name,
+              first_check_in: inTimeIst,
+              last_check_out: punchAction !== 'CHECK_IN' ? outTimeIst : undefined,
+              status: 'Present',
+              net_working_minutes: totalWorkMinutes,
+              total_work_minutes: totalWorkMinutes,
+              late_minutes: lateMinutes,
+              punch_source: 'MANUAL',
+            };
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], ...entry };
+            } else {
+              list.push(entry);
+            }
+            localStorage.setItem(sKey, JSON.stringify(list));
+          }
+          localStorage.setItem('workforce_last_punch_timestamp', Date.now().toString());
+          window.dispatchEvent(new CustomEvent('workforce_attendance_updated'));
+        }
+      } catch (cacheErr) {
+        console.warn('Local cache sync notice:', cacheErr);
+      }
 
       // Call database authoritative recalculation RPC
       if (canonicalDailyId) {

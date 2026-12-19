@@ -8,7 +8,7 @@ import { PayrollTemplate } from '../../types/payrollTemplate';
 
 export const JOY_MANPOWER_SALARY_STATEMENT_TEMPLATE: PayrollTemplate = {
   templateId: 'TMPL_JOY_MANPOWER_SALARY_STATEMENT',
-  templateName: 'Joy Manpower Services — Monthly Salary Statement Format',
+  templateName: 'Joy Corporate Solutions — Monthly Salary Statement Format',
   vendorId: 'VND-JOY-01',
   version: '2.0',
   description: 'Client-mandated salary statement with explicit D WAGE, BASIC 55%, HRA 45%, WAGES, Allowances, and Statutory Deductions.',

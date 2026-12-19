@@ -29,6 +29,7 @@ import { useToast } from '../../components/ui/Toast';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { approvalService } from '../../services/notification/approvalService';
+import { realtimeChannelManager } from '../../services/realtime/realtimeChannelManager';
 import { ApprovalRequestItem } from '../../types/notification';
 import { ApprovalConfigView } from '../admin/subviews/ApprovalConfigView';
 import { cn } from '../../lib/utils';
@@ -76,12 +77,16 @@ export const RequestsApprovalsWorkspace: React.FC<{ initialTab?: ApprovalsTab }>
     window.addEventListener('tenant:switched', handleSync);
     window.addEventListener('leave:updated', handleSync);
     window.addEventListener('attendance:regularized', handleSync);
+    const unsubReg = realtimeChannelManager.subscribeToTable('attendance_regularizations', handleSync);
+    const unsubLeave = realtimeChannelManager.subscribeToTable('leave_requests', handleSync);
 
     return () => {
       window.removeEventListener('approval:processed', handleSync);
       window.removeEventListener('tenant:switched', handleSync);
       window.removeEventListener('leave:updated', handleSync);
       window.removeEventListener('attendance:regularized', handleSync);
+      unsubReg();
+      unsubLeave();
     };
   }, [loadRequests]);
 
@@ -93,6 +98,7 @@ export const RequestsApprovalsWorkspace: React.FC<{ initialTab?: ApprovalsTab }>
         decision: 'Approved',
         decidedByName: user?.name || user?.email || 'Company Administrator',
         comment: 'Approved by Company Administrator via Approval Hub',
+        organizationId: organization?.id || activeCompany?.organization_id,
       });
       setRequests((prev) => prev.filter((r) => r.id !== id));
       showToast(`✓ Request for ${name} approved successfully`, 'success');
@@ -113,6 +119,7 @@ export const RequestsApprovalsWorkspace: React.FC<{ initialTab?: ApprovalsTab }>
         decision: 'Rejected',
         decidedByName: user?.name || user?.email || 'Company Administrator',
         comment: 'Rejected by Company Administrator via Approval Hub',
+        organizationId: organization?.id || activeCompany?.organization_id,
       });
       setRequests((prev) => prev.filter((r) => r.id !== id));
       showToast(`Request for ${name} rejected`, 'info');

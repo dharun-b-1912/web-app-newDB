@@ -42,6 +42,7 @@ import { formatTimeToIST } from '../../../services/attendance/attendanceDeviatio
 import { useToast } from '../../../components/ui/Toast';
 import { cn } from '../../../lib/utils';
 import { hrEventBus } from '../../../services/hrEventBus';
+import { realtimeChannelManager } from '../../../services/realtime/realtimeChannelManager';
 import { useAuth } from '../../../hooks/useAuth';
 import { api } from '../../../services/api';
 
@@ -111,12 +112,14 @@ export const RegularizationView: React.FC<RegularizationViewProps> = ({
     const unsub2 = hrEventBus.subscribe('regularization.approved', () => loadData());
     const unsub3 = hrEventBus.subscribe('regularization.rejected', () => loadData());
     const unsub4 = hrEventBus.subscribe('regularization.updated' as any, () => loadData());
+    const unsubRt = realtimeChannelManager.subscribeToTable('attendance_regularizations', () => loadData());
 
     return () => {
       unsub1();
       unsub2();
       unsub3();
       unsub4();
+      unsubRt();
     };
   }, [loadData, selectedEmpId]);
 
@@ -468,9 +471,15 @@ export const RegularizationView: React.FC<RegularizationViewProps> = ({
                       {req.attendance_date}
                     </td>
                     <td className="p-3 font-medium whitespace-nowrap">
-                      <span className="px-2 py-0.5 bg-rose-50 border border-rose-100 rounded text-[11px] text-rose-700 font-semibold">
-                        {req.original_check_in ? 'Missing Out / Late' : 'Missing Punch (Absent)'}
-                      </span>
+                      {typeof req.reason === 'string' && req.reason.trim().startsWith('[ON_DUTY]') ? (
+                        <span className="px-2 py-0.5 bg-teal-50 border border-teal-200 rounded text-[11px] text-teal-800 font-bold">
+                          On-Duty (OD)
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 bg-rose-50 border border-rose-100 rounded text-[11px] text-rose-700 font-semibold">
+                          {req.original_check_in ? 'Missing Out / Late' : 'Missing Punch (Absent)'}
+                        </span>
+                      )}
                     </td>
                     <td className="p-3 font-mono text-gray-500 whitespace-nowrap text-[11px]">
                       {formatTimeToIST(req.original_check_in, '—')} → {formatTimeToIST(req.original_check_out, '—')}
