@@ -2046,7 +2046,15 @@ app.post('/api/tracking/live-ping', requireAuth, async (req, res) => {
   }
 });
 
-// 1b. FleetTrack GPS ID Card Live Telemetry Proxy
+// 1b. FleetTrack GPS ID Card Live Telemetry Proxy (with 35s server cache to prevent FleetTrack 30s rate-limit 429)
+const fleetTrackCache = {
+  devices: [],
+  fetchedAt: 0,
+  lastAttemptAt: 0,
+  key: '',
+};
+const FLEETTRACK_CACHE_TTL_MS = 35 * 1000;
+
 app.get('/api/gps-id-cards/live', async (req, res) => {
   try {
     const token =
@@ -2062,13 +2070,44 @@ app.get('/api/gps-id-cards/live', async (req, res) => {
       process.env.FLEETTRACK_API_URL ||
       'https://app.gpstrack.in/api/get_current_data';
 
+    const cacheKey = `${baseUrl}|${email}|${token}`;
+    const now = Date.now();
+
+    // Serve cached devices if fetched within the last 35s (avoids FleetTrack 1 req / 30s limit)
+    if (
+      fleetTrackCache.key === cacheKey &&
+      fleetTrackCache.devices.length > 0 &&
+      now - fleetTrackCache.lastAttemptAt < FLEETTRACK_CACHE_TTL_MS
+    ) {
+      return res.json({
+        success: true,
+        provider: 'FleetTrack',
+        cached: true,
+        fetchedAt: fleetTrackCache.fetchedAt,
+        count: fleetTrackCache.devices.length,
+        devices: fleetTrackCache.devices,
+      });
+    }
+
     const targetUrl = `${baseUrl}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+    fleetTrackCache.lastAttemptAt = now;
     const upstream = await fetch(targetUrl, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
 
     if (!upstream.ok) {
+      if (fleetTrackCache.key === cacheKey && fleetTrackCache.devices.length > 0) {
+        return res.json({
+          success: true,
+          provider: 'FleetTrack',
+          cached: true,
+          stale: true,
+          fetchedAt: fleetTrackCache.fetchedAt,
+          count: fleetTrackCache.devices.length,
+          devices: fleetTrackCache.devices,
+        });
+      }
       const errText = await upstream.text().catch(() => '');
       return res.status(upstream.status).json({
         success: false,
@@ -2078,18 +2117,52 @@ app.get('/api/gps-id-cards/live', async (req, res) => {
     }
 
     const raw = await upstream.json();
-    const list = Array.isArray(raw) ? raw : [];
-    const fetchedAt = Date.now();
+    // FleetTrack returns { response: 429, message: "Rate limit reached..." } on HTTP 200
+    if (!Array.isArray(raw)) {
+      if (fleetTrackCache.key === cacheKey && fleetTrackCache.devices.length > 0) {
+        return res.json({
+          success: true,
+          provider: 'FleetTrack',
+          cached: true,
+          rateLimited: true,
+          message: raw?.message || 'Rate limited by FleetTrack (showing last known location)',
+          fetchedAt: fleetTrackCache.fetchedAt,
+          count: fleetTrackCache.devices.length,
+          devices: fleetTrackCache.devices,
+        });
+      }
+      return res.status(raw?.response === 429 ? 429 : 502).json({
+        success: false,
+        rateLimited: raw?.response === 429,
+        error: raw?.message || 'Unexpected FleetTrack response',
+      });
+    }
+
+    fleetTrackCache.devices = raw;
+    fleetTrackCache.fetchedAt = now;
+    fleetTrackCache.key = cacheKey;
 
     return res.json({
       success: true,
       provider: 'FleetTrack',
-      fetchedAt,
-      count: list.length,
-      devices: list,
+      cached: false,
+      fetchedAt: now,
+      count: raw.length,
+      devices: raw,
     });
   } catch (err) {
     console.error('[FleetTrack Proxy Error]:', err);
+    if (fleetTrackCache.devices.length > 0) {
+      return res.json({
+        success: true,
+        provider: 'FleetTrack',
+        cached: true,
+        stale: true,
+        fetchedAt: fleetTrackCache.fetchedAt,
+        count: fleetTrackCache.devices.length,
+        devices: fleetTrackCache.devices,
+      });
+    }
     return res.status(502).json({
       success: false,
       error: err?.message || 'Failed to fetch live FleetTrack telemetry',

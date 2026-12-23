@@ -56,7 +56,7 @@ interface SimpleEmployee {
   last_name?: string;
 }
 
-const REFRESH_INTERVAL_SEC = 30;
+const REFRESH_INTERVAL_SEC = 45;
 
 function statusColors(category: GpsCardCategory) {
   switch (category) {
