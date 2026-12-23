@@ -646,6 +646,52 @@ export async function checkWebAppHealth() {
   }
 }
 
+// ── Scheduled Effective-Date Shift Policy Cutover (Jawin Jan 1, 2027) ───────
+// Dec 2026 (<= 2026-12-31 IST): 9h span, 60m break, 8.0h net payable
+// Jan 1, 2027 (>= 2027-01-01 00:00 IST / 2026-12-31 18:30 UTC): 9h span, 30m break, 8.5h net payable
+const JAWIN_ORG_ID = 'c2946ee3-a16b-4691-8192-4f5a56ca5005';
+const JAWIN_JAN1_2027_UTC_MS = Date.parse('2026-12-31T18:30:00Z');
+let jawinJan2027CutoverDone = false;
+
+export async function checkJawinJan2027ShiftCutover() {
+  if (jawinJan2027CutoverDone) return;
+  if (Date.now() < JAWIN_JAN1_2027_UTC_MS) return;
+
+  try {
+    const res = await sbFetch(
+      `shifts?organization_id=eq.${JAWIN_ORG_ID}&code=in.(GEN-01,NGT-01)&select=id,code,min_full_day_hours`
+    );
+    const rows = Array.isArray(res.data) ? res.data : [];
+    const needsUpdate = rows.filter(r => Number(r.min_full_day_hours) !== 8.5);
+    if (needsUpdate.length === 0) {
+      jawinJan2027CutoverDone = true;
+      return;
+    }
+
+    const patchRes = await sbFetch(
+      `shifts?organization_id=eq.${JAWIN_ORG_ID}&code=in.(GEN-01,NGT-01)`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify({
+          min_full_day_hours: 8.5,
+          updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+
+    if (patchRes.ok) {
+      jawinJan2027CutoverDone = true;
+      console.log('[ShiftCutover] ✓ Jawin GEN-01 & NGT-01 automatically updated to 8.5h payable (30m break) for Jan 1, 2027.');
+      await sendTelegramAlert(
+        `✅ <b>[SHIFT POLICY CUTOVER APPLIED]</b>\n<b>Org:</b> Jawin Technocrafts\n<b>Effective:</b> 01 Jan 2027 (00:00 IST)\n<b>Shifts:</b> <code>GEN-01</code>, <code>NGT-01</code>\n<b>New Rule:</b> 9h span • 30m break • <b>8h 30m payable</b>`
+      );
+    }
+  } catch (err) {
+    console.warn('[ShiftCutover] Jawin Jan 2027 check notice:', err?.message || err);
+  }
+}
+
 /**
  * Start the 24/7 attendance notification daemon
  */
@@ -680,4 +726,9 @@ export function startAttendanceRealtimeDaemon() {
   setTimeout(checkWebAppHealth, 3000);
   setInterval(checkWebAppHealth, 60000);
   console.log('[AttendanceDaemon] ✓ 24/7 Web App Uptime Telegram Watchdog active (60s interval)');
+
+  // Automated effective-date shift cutover monitor (checks every 5 minutes)
+  setTimeout(checkJawinJan2027ShiftCutover, 10000);
+  setInterval(checkJawinJan2027ShiftCutover, 5 * 60 * 1000);
+  console.log('[AttendanceDaemon] ✓ Jawin Jan 1, 2027 Shift Cutover Monitor active (8.0h Dec -> 8.5h Jan 1)');
 }
