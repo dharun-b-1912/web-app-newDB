@@ -699,10 +699,13 @@ const BiometricIntegrationViewInner: React.FC<BiometricIntegrationViewProps> = (
   console.log('[DEBUG_STEP 2] Before useMemo KPI calculations');
   // KPI Calculations (Memoized to avoid overhead during mouse interaction)
   const isConnectorOnline = connectorStatus === 'online';
+  // Realtime Heartbeat Rule — matches Telegram Bot Watchdog (3 min timeout)
   const isDeviceOnline = React.useCallback((d: BiometricDevice) => {
-    if (d.last_heartbeat_at && (Date.now() - new Date(d.last_heartbeat_at).getTime() < 15 * 60 * 1000)) return true;
-    if (d.status === 'Online' && d.last_sync && (Date.now() - new Date(d.last_sync).getTime() < 15 * 60 * 1000)) return true;
-    return false;
+    const hb = d.last_heartbeat_at || d.last_attendance_sync_at || d.last_sync;
+    if (!hb) return false;
+    const ms = new Date(hb).getTime();
+    if (isNaN(ms)) return false;
+    return Date.now() - ms < 3 * 60 * 1000;
   }, []);
 
   const onlineDevicesCount = React.useMemo(() => {
@@ -1337,8 +1340,10 @@ const BiometricIntegrationViewInner: React.FC<BiometricIntegrationViewProps> = (
                   <span className="text-gray-400">None connected</span>
                 ) : (
                   <>
-                    <span className={cn("w-1.5 h-1.5 rounded-full", onlineDevicesCount > 0 ? "bg-emerald-500" : "bg-amber-500")} />
-                    <span>{onlineDevicesCount} Online • {offlineDevicesCount} Standby</span>
+                    <span className={cn("w-1.5 h-1.5 rounded-full", onlineDevicesCount > 0 ? "bg-emerald-500" : "bg-rose-500 animate-pulse")} />
+                    <span className={offlineDevicesCount > 0 ? "text-rose-600" : "text-emerald-700"}>
+                      {onlineDevicesCount} Online • {offlineDevicesCount} Offline
+                    </span>
                   </>
                 )}
               </p>
@@ -1444,8 +1449,8 @@ const BiometricIntegrationViewInner: React.FC<BiometricIntegrationViewProps> = (
             <div className="flex items-center gap-2">
               <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
               <h3 className="font-black text-gray-900 text-base tracking-tight">BIOMETRIC TERMINAL FLEET</h3>
-              <Badge variant={onlineDevicesCount > 0 ? "emerald" : "amber"} size="sm">
-                ● {filteredDevices.length} Registered ({onlineDevicesCount} Online • {Math.max(0, filteredDevices.length - onlineDevicesCount)} Standby)
+              <Badge variant={offlineDevicesCount > 0 ? "rose" : "emerald"} size="sm">
+                ● {filteredDevices.length} Registered ({onlineDevicesCount} Online • {Math.max(0, filteredDevices.length - onlineDevicesCount)} Offline)
               </Badge>
             </div>
             <p className="text-xs text-gray-500 mt-1">
@@ -1607,36 +1612,32 @@ const BiometricIntegrationViewInner: React.FC<BiometricIntegrationViewProps> = (
                         <p className="text-[11px] text-gray-400">{d.location_description}</p>
                       </TableCell>
 
-                      {/* Device Status */}
+                      {/* Device Status (Realtime 3m Heartbeat Rule — matches Telegram Watchdog) */}
                       <TableCell>
-                        <Badge variant={isOnline ? 'emerald' : d.status === 'Standby' ? 'amber' : 'rose'} size="sm" className="gap-1 font-semibold">
+                        <Badge variant={isOnline ? 'emerald' : 'rose'} size="sm" className="gap-1 font-semibold">
                           <span
                             className={cn(
                               'w-1.5 h-1.5 rounded-full',
-                              isOnline ? 'bg-emerald-500' : d.status === 'Standby' ? 'bg-amber-500' : 'bg-rose-500'
+                              isOnline ? 'bg-emerald-500' : 'bg-rose-500 animate-pulse'
                             )}
                           />
-                          {isOnline ? '● Online' : d.status || 'Offline'}
+                          {isOnline ? '● Online' : `● Offline (${formatTimeAgo(d.last_heartbeat_at || d.last_sync)})`}
                         </Badge>
                       </TableCell>
 
                       {/* Connector Status */}
                       <TableCell>
-                        {(d.serial_number === 'JNP2263200782' || d.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || d.ip_address?.startsWith('100.')) ? (
+                        {!isOnline ? (
+                          <span className="text-xs text-rose-700 font-semibold flex items-center gap-1">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" /> Offline (No Heartbeat)
+                          </span>
+                        ) : (d.serial_number === 'JNP2263200782' || d.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || d.ip_address?.startsWith('100.')) ? (
                           <span className="text-xs text-emerald-800 font-semibold flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Active (ADMS Cloud / 4G)
                           </span>
-                        ) : isConnectorOnline ? (
-                          <span className="text-xs text-emerald-800 font-semibold flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Online (LAN)
-                          </span>
-                        ) : isOnline ? (
-                          <span className="text-xs text-emerald-800 font-semibold flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Active (Direct/ADMS)
-                          </span>
                         ) : (
-                          <span className="text-xs text-amber-700 font-semibold flex items-center gap-1">
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> Standby
+                          <span className="text-xs text-emerald-800 font-semibold flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Online (ADMS / LAN)
                           </span>
                         )}
                       </TableCell>
@@ -1650,9 +1651,9 @@ const BiometricIntegrationViewInner: React.FC<BiometricIntegrationViewProps> = (
                         )}
                       </TableCell>
 
-                      {/* Last Sync (Separate from Punch) */}
-                      <TableCell className="text-xs text-gray-700 font-mono">
-                        {formatTimeAgo(d.last_attendance_sync_at || d.last_sync)}
+                      {/* Last Sync (Real Heartbeat Age) */}
+                      <TableCell className={cn("text-xs font-mono", isOnline ? "text-gray-700" : "text-rose-600 font-semibold")}>
+                        {formatTimeAgo(d.last_heartbeat_at || d.last_attendance_sync_at || d.last_sync)}
                       </TableCell>
 
                       {/* Users Mapped / Total */}

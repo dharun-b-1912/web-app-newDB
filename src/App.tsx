@@ -8,6 +8,7 @@ import { AuthPage } from './features/auth/AuthPage';
 import { AppShell } from './components/shell/AppShell';
 import { RouteGuard } from './components/auth/RouteGuard';
 import { getPrimaryRole, canViewModule, isPublicModule } from './lib/rbac/permissionEngine';
+import { hrAuthorizationService } from './services/hrAuthorizationService';
 import { SessionExpiryModal } from './components/states/SessionExpiryModal';
 import { parseRouteFromUrl, syncUrlWithRoute, ROUTE_ALIASES } from './lib/router/urlRouter';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -168,6 +169,9 @@ const AppContent: React.FC = () => {
       return 'executive-overview';
     }
     if (primaryRole === 'HR Head' || primaryRole === 'HR Admin') {
+      return 'dashboard';
+    }
+    if (primaryRole === 'Employee' && stored?.email && hrAuthorizationService.hasActiveAuthorization(stored.email)) {
       return 'dashboard';
     }
     if (primaryRole === 'Manager') return 'dashboard';
@@ -1108,6 +1112,9 @@ const AppContent: React.FC = () => {
       case 'attendance/tracking':
       case 'tracking':
       case 'shift-tracking':
+      case 'gps-id-cards':
+      case 'id-card-tracker':
+      case 'fleettrack':
       case 'gps-travel-fare':
       case 'travel-fare':
       case 'gps':

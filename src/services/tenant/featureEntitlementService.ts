@@ -576,6 +576,9 @@ export const featureEntitlementService = {
       r === 'live-shift-tracking' ||
       r === 'shift-tracking' ||
       r === 'gps-tracking-radar' ||
+      r === 'gps-id-cards' ||
+      r === 'id-card-tracker' ||
+      r === 'fleettrack' ||
       r === 'gps-travel-fare' ||
       r === 'travel-fare' ||
       r === 'km-fare' ||

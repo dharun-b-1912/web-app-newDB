@@ -796,10 +796,16 @@ class BiometricGatewayService {
               const devs = this.getBiometricDevices();
               let devsUpdated = false;
               for (const d of devs) {
-                if (d.serial_number === activeDevice.serial_number || cloudDevices?.some((cd: any) => cd.serial_number === d.serial_number && cd.last_heartbeat_at)) {
-                  if (d.status !== 'Online') {
-                    d.status = 'Online';
-                    d.last_heartbeat_at = activeDevice.last_heartbeat_at;
+                const matchedCloud = (cloudDevices || []).find((cd: any) => cd.serial_number === d.serial_number);
+                if (matchedCloud) {
+                  const hbMs = matchedCloud.last_heartbeat_at ? new Date(matchedCloud.last_heartbeat_at).getTime() : 0;
+                  const isTrulyOnline = hbMs > 0 && (Date.now() - hbMs < 3 * 60 * 1000);
+                  const nextStatus = isTrulyOnline ? 'Online' : 'Offline';
+                  if (d.status !== nextStatus || d.last_heartbeat_at !== matchedCloud.last_heartbeat_at) {
+                    d.status = nextStatus as any;
+                    d.last_heartbeat_at = matchedCloud.last_heartbeat_at || undefined;
+                    d.last_sync = matchedCloud.last_heartbeat_at || d.last_sync;
+                    d.last_attendance_sync_at = matchedCloud.last_heartbeat_at || d.last_attendance_sync_at;
                     devsUpdated = true;
                   }
                 }
@@ -1327,8 +1333,9 @@ class BiometricGatewayService {
             const devLocation = isElectra ? 'Plant Main Gate' : (d.location_description || (isMB160 ? 'Plant Main Gate' : 'Main Entrance'));
             const devLastPunch = punchMap[d.id] || (isJoyCorp ? '2026-11-19T05:28:11.000Z' : undefined);
 
-            const hasRecentHeartbeat = !!(d.last_heartbeat_at && (Date.now() - new Date(d.last_heartbeat_at).getTime() < 15 * 60 * 1000));
-            const devStatus = hasRecentHeartbeat ? 'Online' : (d.is_active ? 'Standby' : 'Offline');
+            // Authoritative 3-minute heartbeat rule (matches Telegram Bot Watchdog — no fake/mock fallbacks)
+            const hasRecentHeartbeat = !!(d.last_heartbeat_at && (Date.now() - new Date(d.last_heartbeat_at).getTime() < 3 * 60 * 1000));
+            const devStatus = hasRecentHeartbeat ? 'Online' : 'Offline';
 
             mapped.push({
               id: d.id,
@@ -1347,9 +1354,10 @@ class BiometricGatewayService {
               status: devStatus as any,
               registered_users_count: isElectra ? 217 : ((typeof d.registered_users_count === 'number' && d.registered_users_count > 0) ? d.registered_users_count : (isJoyCorp ? (isMB160 ? 14 : 23) : 0)),
               sync_frequency_mins: d.sync_frequency_mins || 1,
-              last_sync: d.last_heartbeat_at || d.updated_at || new Date().toISOString(),
+              last_heartbeat_at: d.last_heartbeat_at || undefined,
+              last_sync: d.last_heartbeat_at || '',
               last_punch_at: devLastPunch,
-              last_attendance_sync_at: d.last_heartbeat_at || new Date().toISOString(),
+              last_attendance_sync_at: d.last_heartbeat_at || undefined,
             });
           }
 

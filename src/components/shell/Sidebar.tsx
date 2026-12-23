@@ -108,6 +108,7 @@ import { onboardingService } from '../../services/onboardingService';
 import { hrEventBus } from '../../services/hrEventBus';
 import { supabase } from '../../lib/supabase';
 import { canUseFeature, featureEntitlementService } from '../../services/tenant/featureEntitlementService';
+import { hrAuthorizationService } from '../../services/hrAuthorizationService';
 import { moduleRegistryService } from '../../services/platform/moduleRegistryService';
 import { garmentEntitlementService } from '../../services/garment/garmentEntitlementService';
 import { isActiveRoute } from '../../lib/router/routeRegistry';
@@ -240,6 +241,14 @@ const isItemActive = (itemId: string, currentNav: string): boolean => {
       currentNav === '/attendance/tracking' ||
       currentNav === 'gps-tracking-radar' ||
       (currentNav.includes('biometric/gps') && (typeof window !== 'undefined' && (window.location.search.includes('subTab=tracking') || window.location.search.includes('tab=tracking'))))
+    ) return true;
+  }
+  if (itemId === 'gps-id-cards') {
+    if (
+      currentNav === 'gps-id-cards' ||
+      currentNav === '/gps-id-cards' ||
+      currentNav === 'id-card-tracker' ||
+      currentNav === 'fleettrack'
     ) return true;
   }
   if (itemId === 'gps-travel-fare') {
@@ -483,6 +492,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     const activeOrgId = user?.organization_id;
     if (activeOrgId && activeOrgId !== 'platform-root') {
       void featureEntitlementService.syncFromSupabase(activeOrgId);
+      void hrAuthorizationService.syncFromSupabase(activeOrgId);
     }
 
     const handleEntitlementChange = () => {
@@ -492,12 +502,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     window.addEventListener('tenant:features_updated', handleEntitlementChange);
     window.addEventListener('tenant:addons_updated', handleEntitlementChange);
     window.addEventListener('organization:context_updated', handleEntitlementChange);
+    window.addEventListener('hr-authorizations:updated', handleEntitlementChange);
 
     return () => {
       window.removeEventListener('tenant:plan_updated', handleEntitlementChange);
       window.removeEventListener('tenant:features_updated', handleEntitlementChange);
       window.removeEventListener('tenant:addons_updated', handleEntitlementChange);
       window.removeEventListener('organization:context_updated', handleEntitlementChange);
+      window.removeEventListener('hr-authorizations:updated', handleEntitlementChange);
     };
   }, [user?.organization_id]);
 
@@ -790,6 +802,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'gps', label: 'GPS & Mobile Clocking', icon: MapPin },
         { id: 'geofences', label: 'Geofence Boundaries', icon: Crosshair },
         { id: 'live-tracking', label: 'Shift Route & Live Fleet Radar', icon: Navigation, badge: 'Live' },
+        { id: 'gps-id-cards', label: 'GPS ID Cards', icon: Radio, badge: 'Live', badgeVariant: 'info' },
         { id: 'gps-travel-fare', label: 'Field Travel & KM Fare Config', icon: Car },
       ],
     },
@@ -1082,6 +1095,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'gps', label: 'GPS & Mobile Clocking', icon: MapPin },
         { id: 'geofences', label: 'Geofence Boundaries', icon: Crosshair },
         { id: 'live-tracking', label: 'Shift Route & Live Fleet Radar', icon: Navigation, badge: 'Live' },
+        { id: 'gps-id-cards', label: 'GPS ID Cards', icon: Radio, badge: 'Live', badgeVariant: 'info' },
         { id: 'gps-travel-fare', label: 'Field Travel & KM Fare Config', icon: Car },
       ],
     },
@@ -1229,6 +1243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'gps', label: 'GPS & Mobile Clocking', icon: MapPin },
         { id: 'geofences', label: 'Geofence Boundaries', icon: Crosshair },
         { id: 'live-tracking', label: 'Shift Route & Live Fleet Radar', icon: Navigation, badge: 'Live' },
+        { id: 'gps-id-cards', label: 'GPS ID Cards', icon: Radio, badge: 'Live', badgeVariant: 'info' },
         { id: 'gps-travel-fare', label: 'Field Travel & KM Fare Config', icon: Car },
       ],
     },
@@ -1436,6 +1451,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
     if (isVendorRole) return vendorPortalGroups;
     if (primaryRole === 'Company Admin' || primaryRole === 'Organization Admin') return companyAdminGroups;
     if (primaryRole === 'HR Head' || primaryRole === 'HR Admin') return hrHeadGroups;
+    if (primaryRole === 'Employee' && user?.email && hrAuthorizationService.hasActiveAuthorization(user.email)) {
+      return hrHeadGroups;
+    }
     if (primaryRole === 'Manager') return managerGroups;
     if (primaryRole === 'Team Lead') return teamLeadGroups;
     if (primaryRole === 'Employee') return employeeGroups;

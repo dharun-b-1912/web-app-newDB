@@ -77,6 +77,12 @@ const ignoredPatterns = [
   'recordings',
   'flight-records',
   'flutter_app',
+  'JOY FacePoint',
+  '.claude',
+  '.playwright',
+  '.shannon',
+  '.superpowers',
+  '*.xlsx',
   '1.FlutterApp',
   '1.FlutterApp new version (27-08).rar',
   'Essl Support files',
@@ -99,6 +105,7 @@ const ignoredPatterns = [
   'JoyPeopleHR-mapping*',
   'Whatapp resouncers*',
   'server_whatsapp_bot_phase1.js',
+  'public',
   'public/downloads',
   '*.csv',
   '*.log',
@@ -113,7 +120,7 @@ const ignoredPatterns = [
 function shouldIgnore(relPath) {
   const normalized = relPath.replace(/\\/g, '/');
   // Never package APKs, installers, rars, or heavy binaries inside dist/downloads or root
-  if (normalized.endsWith('.apk') || normalized.endsWith('.aab') || normalized.endsWith('.exe') || normalized.endsWith('.rar')) {
+  if (normalized.endsWith('.apk') || normalized.endsWith('.aab') || normalized.endsWith('.exe') || normalized.endsWith('.rar') || normalized.endsWith('.pdf')) {
     return true;
   }
   // Never ignore any actual source code inside src/ or built client assets inside dist/

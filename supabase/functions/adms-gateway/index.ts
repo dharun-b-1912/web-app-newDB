@@ -193,6 +193,66 @@ async function dispatchAndLogAirtelSms(
   return smsRes;
 }
 
+function normalizePersonName(name: string | null | undefined): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getEmployeeDisplayName(emp: any): string {
+  return (
+    String(emp?.display_name || '').trim() ||
+    `${emp?.first_name || ''} ${emp?.last_name || ''}`.trim() ||
+    String(emp?.employee_code || '').trim()
+  );
+}
+
+function isRealDeviceName(name: string | null | undefined, pin: string): boolean {
+  const cleaned = String(name || '').trim();
+  if (!cleaned || /^\d+$/.test(cleaned)) return false;
+  const norm = normalizePersonName(cleaned);
+  if (!norm || norm === 'user') return false;
+  const pinNorm = normalizePersonName(pin);
+  const pinDigits = String(pin || '').replace(/\D/g, '');
+  const pinInt = pinDigits ? String(parseInt(pinDigits, 10)) : '';
+  if (
+    norm === `user ${pinNorm}` ||
+    (pinDigits && norm === `user ${pinDigits}`) ||
+    (pinInt && norm === `user ${pinInt}`)
+  ) {
+    return false;
+  }
+  return /[a-z]{2,}/.test(norm);
+}
+
+function namesCompatible(deviceName: string, emp: any): boolean {
+  const devNorm = normalizePersonName(deviceName);
+  if (!devNorm) return true;
+  const candidates = [
+    emp?.display_name,
+    `${emp?.first_name || ''} ${emp?.last_name || ''}`,
+    emp?.first_name,
+    emp?.last_name,
+  ]
+    .map(normalizePersonName)
+    .filter(Boolean);
+  if (candidates.length === 0) return true;
+
+  const devTokens = devNorm.split(' ').filter((t) => t.length >= 2);
+  for (const cand of candidates) {
+    if (cand === devNorm || cand.includes(devNorm) || devNorm.includes(cand)) {
+      return true;
+    }
+    const candTokens = cand.split(' ').filter((t) => t.length >= 2);
+    if (devTokens.some((t) => candTokens.includes(t))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function notifyReportingManager(
   supabase: any,
   emp: any,
@@ -218,21 +278,23 @@ async function notifyReportingManager(
       return;
     }
 
-    // Fetch manager details
+    // Fetch manager details strictly within the same organization
     const { data: mgr } = await supabase
       .from('employees')
       .select('id, employee_code, first_name, last_name, display_name, phone, user_id')
       .eq('id', managerId)
+      .eq('organization_id', organizationId)
       .maybeSingle();
 
     if (!mgr) return;
 
-    // Resolve manager profile / auth ID
+    // Resolve manager profile / auth ID strictly within the same organization
     let authUserId = mgr.user_id;
     let profileId = mgr.user_id;
     const { data: prof } = await supabase
       .from('user_profiles')
       .select('id, auth_user_id')
+      .eq('organization_id', organizationId)
       .or(`employee_id.eq.${mgr.id},id.eq.${mgr.user_id || 'none'},auth_user_id.eq.${mgr.user_id || 'none'}`)
       .limit(1)
       .maybeSingle();
@@ -866,7 +928,7 @@ serve(async (req: Request) => {
           try {
             const { data: devRow } = await supabase
               .from('biometric_devices')
-              .select('organization_id')
+              .select('id, organization_id')
               .eq('serial_number', sn)
               .maybeSingle();
             if (devRow?.organization_id) {
@@ -883,6 +945,115 @@ serve(async (req: Request) => {
                 reason: `Synced ${usersList.length} device users from ${sn}`,
                 raw_payload: { users: usersList },
               });
+
+              // Auto-map newly enrolled device PINs to unmapped employees in the same organization
+              const [{ data: orgEmps }, { data: existingMaps }] = await Promise.all([
+                supabase
+                  .from('employees')
+                  .select('id, employee_code, display_name, first_name, last_name')
+                  .eq('organization_id', devRow.organization_id),
+                supabase
+                  .from('biometric_employee_mappings')
+                  .select('employee_id, biometric_user_id')
+                  .eq('organization_id', devRow.organization_id),
+              ]);
+
+              const mappedEmpIds = new Set((existingMaps || []).map((m: any) => m.employee_id).filter(Boolean));
+              const mappedPins = new Set<string>();
+              for (const m of existingMaps || []) {
+                const p = String(m.biometric_user_id || '').trim();
+                if (!p) continue;
+                mappedPins.add(p.toLowerCase());
+                const digits = p.replace(/\D/g, '');
+                if (digits) {
+                  mappedPins.add(digits);
+                  mappedPins.add(String(parseInt(digits, 10)));
+                }
+              }
+
+              const newMappings: any[] = [];
+              for (const du of usersList as any[]) {
+                const rawPin = String(du?.pin || '').trim();
+                if (!rawPin) continue;
+                const pinDigits = rawPin.replace(/\D/g, '');
+                const pinInt = pinDigits ? String(parseInt(pinDigits, 10)) : '';
+                if (
+                  mappedPins.has(rawPin.toLowerCase()) ||
+                  (pinDigits && mappedPins.has(pinDigits)) ||
+                  (pinInt && mappedPins.has(pinInt))
+                ) {
+                  continue;
+                }
+
+                const hasRealName = isRealDeviceName(du?.name, rawPin);
+                const pinMatches = (orgEmps || []).filter((e: any) => {
+                  if (mappedEmpIds.has(e.id)) return false;
+                  const code = String(e.employee_code || '').trim();
+                  if (!code) return false;
+                  if (code.toLowerCase() === rawPin.toLowerCase()) return true;
+                  const codeDigits = code.replace(/\D/g, '');
+                  const codeInt = codeDigits ? String(parseInt(codeDigits, 10)) : '';
+                  return Boolean(pinInt && codeInt && pinInt === codeInt);
+                });
+
+                let matchedEmp: any = null;
+                if (pinMatches.length === 1) {
+                  if (hasRealName && !namesCompatible(du.name, pinMatches[0])) {
+                    console.warn(
+                      `[ADMS-EDGE] Skipped auto-map for PIN #${rawPin} (${du.name}): conflicts with employee ${pinMatches[0].employee_code} (${getEmployeeDisplayName(pinMatches[0])})`
+                    );
+                    continue;
+                  }
+                  matchedEmp = pinMatches[0];
+                } else if (pinMatches.length > 1 && hasRealName) {
+                  const narrowed = pinMatches.filter((e: any) => namesCompatible(du.name, e));
+                  if (narrowed.length === 1) {
+                    matchedEmp = narrowed[0];
+                  }
+                } else if (pinMatches.length === 0 && hasRealName) {
+                  const devNameNorm = normalizePersonName(du.name);
+                  const nameMatches = (orgEmps || []).filter((e: any) => {
+                    if (mappedEmpIds.has(e.id)) return false;
+                    const fullNorm = normalizePersonName(getEmployeeDisplayName(e));
+                    const firstLastNorm = normalizePersonName(`${e.first_name || ''} ${e.last_name || ''}`);
+                    return Boolean(devNameNorm && (fullNorm === devNameNorm || firstLastNorm === devNameNorm));
+                  });
+                  if (nameMatches.length === 1) {
+                    matchedEmp = nameMatches[0];
+                  }
+                }
+
+                if (matchedEmp) {
+                  mappedEmpIds.add(matchedEmp.id);
+                  mappedPins.add(rawPin.toLowerCase());
+                  if (pinDigits) mappedPins.add(pinDigits);
+                  if (pinInt) mappedPins.add(pinInt);
+                  const empName = getEmployeeDisplayName(matchedEmp);
+                  newMappings.push({
+                    organization_id: devRow.organization_id,
+                    employee_id: matchedEmp.id,
+                    device_id: devRow.id,
+                    biometric_user_id: rawPin,
+                    biometric_user_code: matchedEmp.employee_code,
+                    device_user_name: empName,
+                    face_enrolled: Boolean(du.faceEnrolled),
+                    fingerprint_enrolled: Number(du.fingerprintCount || 0) > 0,
+                    sync_status: 'SYNCED',
+                    last_synced_at: new Date().toISOString(),
+                  });
+                }
+              }
+
+              if (newMappings.length > 0) {
+                const { error: mapInsErr } = await supabase
+                  .from('biometric_employee_mappings')
+                  .insert(newMappings);
+                if (mapInsErr) {
+                  console.warn('[ADMS-EDGE] Auto-mapping insert notice:', mapInsErr.message);
+                } else {
+                  console.log(`[ADMS-EDGE] ✓ Auto-mapped ${newMappings.length} new device PIN(s) for ${sn}`);
+                }
+              }
             }
           } catch (uErr) {
             console.warn('[ADMS-EDGE] Postgres userinfo save notice:', uErr);
@@ -918,13 +1089,26 @@ serve(async (req: Request) => {
           empByIdMap.set(ce.id, ce);
         }
         const mappingByPin = new Map<string, any>();
+        const mappedEmpIdsInAttlog = new Set<string>();
+        const mappedPinsInAttlog = new Set<string>();
         for (const bm of (bioMappings || [])) {
+          if (bm.employee_id) mappedEmpIdsInAttlog.add(bm.employee_id);
+          const rawBmPin = String(bm.biometric_user_id || '').trim();
+          if (rawBmPin) {
+            mappedPinsInAttlog.add(rawBmPin.toLowerCase());
+            const d = rawBmPin.replace(/\D/g, '');
+            if (d) {
+              mappedPinsInAttlog.add(d);
+              mappedPinsInAttlog.add(String(parseInt(d, 10)));
+            }
+          }
           const mappedEmp = empByIdMap.get(bm.employee_id);
           if (mappedEmp) {
             if (bm.biometric_user_id) mappingByPin.set(String(bm.biometric_user_id).trim().toLowerCase(), mappedEmp);
             if (bm.biometric_user_code) mappingByPin.set(String(bm.biometric_user_code).trim().toLowerCase(), mappedEmp);
           }
         }
+        const autoMappedAttlogRows: any[] = [];
         const historicalPunches: any[] = [];
         const tenantShiftCache = new Map<string, any[]>();
 
@@ -944,16 +1128,52 @@ serve(async (req: Request) => {
           continue;
         }
 
-        // 1. Check explicit biometric_employee_mappings first, then match numeric PIN against employee_code
+        // 1. Check explicit biometric_employee_mappings first, then match unique numeric PIN against unmapped employee_code
         const numericPin = pin.replace(/\D/g, '');
-        const emp =
+        const pinInt = numericPin ? String(parseInt(numericPin, 10)) : '';
+        let emp =
           mappingByPin.get(pin.toLowerCase()) ||
           mappingByPin.get(numericPin.toLowerCase()) ||
-          candidateEmployees.find((e: any) => {
-            const codeNum = String(e.employee_code || '').replace(/\D/g, '');
-            if (!codeNum || !numericPin) return false;
-            return codeNum === numericPin || parseInt(codeNum, 10) === parseInt(numericPin, 10);
+          (pinInt ? mappingByPin.get(pinInt.toLowerCase()) : undefined);
+
+        if (!emp) {
+          const pinCandidates = candidateEmployees.filter((e: any) => {
+            if (mappedEmpIdsInAttlog.has(e.id)) return false;
+            const code = String(e.employee_code || '').trim();
+            if (!code) return false;
+            if (code.toLowerCase() === pin.toLowerCase()) return true;
+            const codeNum = code.replace(/\D/g, '');
+            const codeInt = codeNum ? String(parseInt(codeNum, 10)) : '';
+            return Boolean(pinInt && codeInt && pinInt === codeInt);
           });
+          if (pinCandidates.length === 1) {
+            emp = pinCandidates[0];
+            if (
+              !mappedPinsInAttlog.has(pin.toLowerCase()) &&
+              !(numericPin && mappedPinsInAttlog.has(numericPin)) &&
+              !(pinInt && mappedPinsInAttlog.has(pinInt))
+            ) {
+              mappedEmpIdsInAttlog.add(emp.id);
+              mappedPinsInAttlog.add(pin.toLowerCase());
+              if (numericPin) mappedPinsInAttlog.add(numericPin);
+              if (pinInt) mappedPinsInAttlog.add(pinInt);
+              mappingByPin.set(pin.toLowerCase(), emp);
+              const targetDevice = (devices || []).find((d: any) => d.organization_id === emp.organization_id) || defaultDevice;
+              autoMappedAttlogRows.push({
+                organization_id: emp.organization_id,
+                employee_id: emp.id,
+                device_id: targetDevice?.id || null,
+                biometric_user_id: pin,
+                biometric_user_code: emp.employee_code,
+                device_user_name: getEmployeeDisplayName(emp),
+                face_enrolled: verificationMode === 'FACE',
+                fingerprint_enrolled: verificationMode === 'FINGERPRINT',
+                sync_status: 'SYNCED',
+                last_synced_at: new Date().toISOString(),
+              });
+            }
+          }
+        }
 
         if (!emp) {
           console.log(`[ADMS-EDGE] PIN #${pin} not matched across authorized tenants: ${authorizedOrgIds.join(', ')}`);
@@ -1124,8 +1344,9 @@ serve(async (req: Request) => {
             // Genuine Shift 2 Overtime Checkout: Checked in afternoon (12:00-18:00 IST), punched out 00:00-05:00 IST next morning
             const isShift2Overtime = yInIstHour >= 12.0 && yInIstHour < 18.0 && eventIstHour <= 5.0 && yTotalMins >= 300 && yTotalMins <= 960;
 
-            // Genuine Shift 3 Night Checkout: Checked in night/early morning (>= 18:00 or < 05:00), punched out morning <= 09:00 IST
-            const isShift3Night = (yInIstHour >= 18.0 || yInIstHour < 5.0) && eventIstHour <= 9.0 && yTotalMins >= 180 && yTotalMins <= 840;
+            // Genuine Shift 3 Night Checkout: Checked in night/early morning (>= 18:00 or < 05:00), punched out morning <= 11:00 IST
+            // Supports extended 12h+ manufacturing night shifts (e.g., 8:30 PM -> 9:31 AM checkout next day)
+            const isShift3Night = (yInIstHour >= 18.0 || yInIstHour < 5.0) && eventIstHour <= 11.0 && yTotalMins >= 180 && yTotalMins <= 960;
 
             if (isShift2Overtime || isShift3Night) {
               const yOvertimeMins = Math.max(0, yTotalMins - 480);
@@ -1451,6 +1672,15 @@ serve(async (req: Request) => {
           console.log(`[ADMS-EDGE] 📦 Ingested ${historicalPunches.length} historical backlog punches.`);
         } catch (hErr: any) {
           console.warn('[ADMS-EDGE] Historical backlog insert notice:', hErr?.message || hErr);
+        }
+      }
+
+      if (autoMappedAttlogRows.length > 0) {
+        try {
+          await supabase.from('biometric_employee_mappings').insert(autoMappedAttlogRows);
+          console.log(`[ADMS-EDGE] ✓ Auto-mapped ${autoMappedAttlogRows.length} PIN(s) from ATTLOG for ${sn}`);
+        } catch (mErr: any) {
+          console.warn('[ADMS-EDGE] ATTLOG auto-map insert notice:', mErr?.message || mErr);
         }
       }
       })());

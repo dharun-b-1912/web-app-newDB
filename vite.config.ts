@@ -14,7 +14,7 @@ async function getSupabaseAdmin(env: Record<string, string>) {
   if (_supabaseAdminInstance) return _supabaseAdminInstance;
   const { createClient } = await import('@supabase/supabase-js');
   const supabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
-  const supabaseServiceKey = env.SUPABASE_SERVICE_ROLE_KEY || env.VITE_SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzaWFqZW1ycWFrZm5nYXNlaGhpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODQxNDEwOSwiZXhwIjoyMTAzOTkwMTA5fQ.D6xZ3REU8mTG9DmSufj8DnAH6qSyMvbukqyf5z9lvxc';
+  const supabaseServiceKey = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || env.VITE_SUPABASE_SERVICE_ROLE_KEY || '';
   _supabaseAdminInstance = createClient(supabaseUrl, supabaseServiceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -127,6 +127,53 @@ export default defineConfig(({ mode }) => {
                   );
                 }
               });
+            } else if (req.method === 'GET' && req.url && req.url.startsWith('/api/gps-id-cards/live')) {
+              try {
+                const parsedUrl = new URL(req.url, 'http://localhost');
+                const token =
+                  (parsedUrl.searchParams.get('token') || '').trim() ||
+                  env.FLEETTRACK_API_TOKEN ||
+                  'vfBP06xretHtCV4qFJVX2COYrCH1MzPA';
+                const email =
+                  (parsedUrl.searchParams.get('email') || '').trim() ||
+                  env.FLEETTRACK_API_EMAIL ||
+                  'info@joycorporatesolutions.com';
+                const baseUrl =
+                  (parsedUrl.searchParams.get('baseUrl') || '').trim() ||
+                  env.FLEETTRACK_API_URL ||
+                  'https://app.gpstrack.in/api/get_current_data';
+                const targetUrl = `${baseUrl}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+                const upstream = await fetch(targetUrl, {
+                  method: 'GET',
+                  headers: { Accept: 'application/json' },
+                });
+                res.statusCode = upstream.ok ? 200 : upstream.status;
+                res.setHeader('Content-Type', 'application/json');
+                if (!upstream.ok) {
+                  const errText = await upstream.text().catch(() => '');
+                  return res.end(JSON.stringify({
+                    success: false,
+                    error: `FleetTrack API returned HTTP ${upstream.status}`,
+                    details: errText.slice(0, 300),
+                  }));
+                }
+                const raw = await upstream.json();
+                const list = Array.isArray(raw) ? raw : [];
+                return res.end(JSON.stringify({
+                  success: true,
+                  provider: 'FleetTrack',
+                  fetchedAt: Date.now(),
+                  count: list.length,
+                  devices: list,
+                }));
+              } catch (err: any) {
+                res.statusCode = 502;
+                res.setHeader('Content-Type', 'application/json');
+                return res.end(JSON.stringify({
+                  success: false,
+                  error: err?.message || 'Failed to fetch live FleetTrack telemetry',
+                }));
+              }
             } else {
               next();
             }
@@ -980,9 +1027,21 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 3000,
       strictPort: false,
-      cors: true,
+      cors: {
+        origin: [/localhost/, /127\.0\.0\.1/, /host\.docker\.internal/, /joypeoplehr\.com$/],
+        credentials: true,
+      },
+      allowedHosts: true,
       headers: {
-        'Access-Control-Allow-Origin': '*',
+        'X-Frame-Options': 'SAMEORIGIN',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.resend.com; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self';",
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Cache-Control': 'no-cache, must-revalidate',
         'Connection': 'keep-alive',
         'Keep-Alive': 'timeout=120, max=1000',
       },

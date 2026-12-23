@@ -18,6 +18,7 @@ if (typeof globalThis.WebSocket === 'undefined') {
 const initialPort = process.env.PORT;
 import 'dotenv/config';
 import express from 'express';
+import compression from 'compression';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -37,7 +38,7 @@ const __dirname = path.dirname(__filename);
 
 export const supabaseAdminClient = createClient(
   process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
-  process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   {
     auth: { persistSession: false, autoRefreshToken: false },
     realtime: { createSocket: () => null }
@@ -65,6 +66,36 @@ async function requireAuth(req, res, next) {
   } catch (err) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
+}
+
+async function enforceOrgScope(req, res, requestedOrgId) {
+  const user = req.authUser;
+  if (!user) {
+    res.status(401).json({ success: false, error: 'Unauthorized' });
+    return false;
+  }
+  const email = String(user.email || '').toLowerCase();
+  const { data: profile } = await supabaseAdminClient
+    .from('user_profiles')
+    .select('role, organization_id')
+    .eq('auth_user_id', user.id)
+    .maybeSingle();
+
+  const roleRaw = String(
+    profile?.role || user.user_metadata?.role || user.app_metadata?.role || ''
+  ).toUpperCase();
+  const isPlatformSuperAdmin =
+    email === 'superadmin@joypeoplehr.com' ||
+    email === 'superadmin@joycorp.internal' ||
+    roleRaw === 'SUPER_ADMIN' ||
+    roleRaw === 'PLATFORM_ADMIN';
+
+  const userOrgId = profile?.organization_id || user.user_metadata?.organization_id || user.app_metadata?.organization_id;
+  if (!isPlatformSuperAdmin && requestedOrgId && userOrgId && requestedOrgId !== userOrgId) {
+    res.status(403).json({ success: false, error: 'Forbidden: Cross-organization access denied' });
+    return false;
+  }
+  return true;
 }
 
 async function requireAdmin(req, res, next) {
@@ -155,6 +186,9 @@ const ALLOWED_ORIGINS = new Set([
   'capacitor://localhost',
   'ionic://localhost',
 ]);
+
+// 0. Gzip/Deflate Response Compression (reduces JSON & HTML payload size 4-6x)
+app.use(compression({ threshold: 1024 }));
 
 // 1. Enterprise Security Headers Middleware
 app.use((req, res, next) => {
@@ -281,7 +315,12 @@ const RATE_PROFILES = {
 };
 
 app.use('/api', async (req, res, next) => {
-  const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const clientIp = String(
+    req.headers['cf-connecting-ip'] ||
+    req.headers['x-forwarded-for'] ||
+    req.socket.remoteAddress ||
+    'unknown'
+  ).split(',')[0].trim();
   const path = req.path.toLowerCase();
 
   // Determine rate profile by route
@@ -867,6 +906,97 @@ connectorRouter.use((req, res) => {
 
 app.use('/api/connector', connectorRouter);
 
+// Authoritative Biometric Employee PIN Mappings (RLS-safe via supabaseAdminClient, tenant-scoped)
+const biometricMappingsCache = new Map();
+const BIOMETRIC_MAPPINGS_TTL_MS = 30_000;
+
+app.get('/api/biometric/mappings', requireAuth, async (req, res) => {
+  try {
+    const orgId = req.query.organizationId || req.query.orgId || req.headers['x-organization-id'];
+    if (!orgId || !isValidUUID(orgId)) {
+      return res.status(400).json({ success: false, error: 'Valid organizationId is required' });
+    }
+    if (!supabaseAdminClient) {
+      return res.status(503).json({ success: false, error: 'Database admin client unavailable' });
+    }
+    if (!(await enforceOrgScope(req, res, orgId))) return;
+
+    const cached = biometricMappingsCache.get(orgId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.status(200).json(cached.payload);
+    }
+
+    const [{ data: mappings, error: mapErr }, { data: admsLogs }] = await Promise.all([
+      supabaseAdminClient
+        .from('biometric_employee_mappings')
+        .select('employee_id, biometric_user_id, biometric_user_code, device_id, sync_status')
+        .eq('organization_id', orgId),
+      supabaseAdminClient
+        .from('attendance_ingestion_audit_logs')
+        .select('raw_payload, device_id')
+        .eq('organization_id', orgId)
+        .eq('source', 'ADMS_USERINFO')
+        .order('created_at', { ascending: false })
+        .limit(5),
+    ]);
+
+    if (mapErr) {
+      return res.status(500).json({ success: false, error: mapErr.message });
+    }
+
+    const result = [...(mappings || [])];
+    const mappedEmpIds = new Set(result.map((m) => m.employee_id).filter(Boolean));
+    const mappedPins = new Set(result.map((m) => String(m.biometric_user_id || '').trim()).filter(Boolean));
+
+    // Enrich any unmapped employees from latest ADMS_USERINFO device users by numeric employee_code
+    const admsUsers = [];
+    for (const log of admsLogs || []) {
+      const users = log?.raw_payload?.users;
+      if (Array.isArray(users)) {
+        for (const u of users) {
+          if (u?.pin) admsUsers.push(String(u.pin).trim());
+        }
+      }
+    }
+
+    if (admsUsers.length > 0) {
+      const { data: orgEmps } = await supabaseAdminClient
+        .from('employees')
+        .select('id, employee_code')
+        .eq('organization_id', orgId);
+
+      const admsPinSet = new Set(admsUsers);
+      for (const emp of orgEmps || []) {
+        if (mappedEmpIds.has(emp.id)) continue;
+        const rawCode = String(emp.employee_code || '').trim();
+        const numCode = rawCode.replace(/\D/g, '');
+        const normalizedNum = numCode ? String(parseInt(numCode, 10)) : '';
+        const matchedPin = [rawCode, numCode, normalizedNum].find(
+          (candidate) => candidate && admsPinSet.has(candidate) && !mappedPins.has(candidate)
+        );
+        if (matchedPin) {
+          mappedEmpIds.add(emp.id);
+          mappedPins.add(matchedPin);
+          result.push({
+            employee_id: emp.id,
+            biometric_user_id: matchedPin,
+            biometric_user_code: emp.employee_code,
+            device_id: null,
+            sync_status: 'ADMS_AUTO_MATCHED',
+          });
+        }
+      }
+    }
+
+    const payload = { success: true, count: result.length, mappings: result };
+    if (biometricMappingsCache.size > 200) biometricMappingsCache.clear();
+    biometricMappingsCache.set(orgId, { expiresAt: Date.now() + BIOMETRIC_MAPPINGS_TTL_MS, payload });
+    return res.status(200).json(payload);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Session Validation Endpoint (Anti-Hijack & Token Freshness check)
 app.post('/api/auth/validate-session', (req, res) => {
   const { fingerprint, userId } = req.body || {};
@@ -1140,6 +1270,79 @@ app.get(['/api/workforce/sync', '/api/employees/sync'], requireAdmin, async (req
     });
   } catch (err) {
     console.error('[Workforce Sync Exception]:', err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Workforce Administration: Authoritative Create / Upsert Employee (bypasses client FK/RLS edge cases safely)
+app.post(['/api/workforce/create-employee', '/api/employees/create'], requireAdmin, async (req, res) => {
+  try {
+    const payload = { ...(req.body || {}) };
+    const orgId = payload.organization_id || req.authProfile?.organization_id;
+    if (!orgId || !isValidUUID(orgId)) {
+      return res.status(400).json({ success: false, error: 'Valid organization_id is required' });
+    }
+    payload.organization_id = orgId;
+
+    // Resolve company_id strictly within orgId if missing/invalid
+    if (!payload.company_id || !isValidUUID(payload.company_id)) {
+      const { data: comp } = await supabaseAdminClient
+        .from('companies')
+        .select('id')
+        .eq('organization_id', orgId)
+        .limit(1)
+        .maybeSingle();
+      if (comp?.id) payload.company_id = comp.id;
+    }
+
+    // Validate branch_id strictly within orgId (never allow fake UUIDs to fail FK)
+    if (payload.branch_id) {
+      const { data: br } = await supabaseAdminClient
+        .from('branches')
+        .select('id')
+        .eq('id', payload.branch_id)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (!br) delete payload.branch_id;
+    }
+    if (!payload.branch_id) {
+      const { data: firstBr } = await supabaseAdminClient
+        .from('branches')
+        .select('id')
+        .eq('organization_id', orgId)
+        .limit(1)
+        .maybeSingle();
+      if (firstBr?.id) payload.branch_id = firstBr.id;
+    }
+
+    const { data: created, error } = await supabaseAdminClient
+      .from('employees')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .single();
+
+    if (error) {
+      console.error('[Workforce Create] Supabase upsert error:', error);
+      return res.status(500).json({ success: false, error: error.message });
+    }
+
+    // Link user_profiles.employee_id if an auth profile already exists for this email/user_id
+    const email = (created.work_email || created.personal_email || '').trim().toLowerCase();
+    if (created.id && (created.user_id || email)) {
+      const matchFilter = created.user_id
+        ? `id.eq.${created.user_id},auth_user_id.eq.${created.user_id}`
+        : `email.ilike.${email}`;
+      await supabaseAdminClient
+        .from('user_profiles')
+        .update({ employee_id: created.id, updated_at: new Date().toISOString() })
+        .eq('organization_id', orgId)
+        .or(matchFilter)
+        .is('employee_id', null);
+    }
+
+    return res.status(200).json({ success: true, employee: created });
+  } catch (err) {
+    console.error('[Workforce Create Exception]:', err);
     return res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -1780,6 +1983,120 @@ app.post('/api/work-locations/save', requireAdmin, async (req, res) => {
   }
 });
 
+// 2b. Authoritative Live GPS Ping Ingestion (Mobile & Background Sync Fallback)
+app.post('/api/tracking/live-ping', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const organizationId = body.organization_id || body.organizationId || req.user?.organizationId;
+    const employeeId = body.employee_id || body.employeeId || req.user?.employeeId;
+    const lat = Number(body.latitude);
+    const lng = Number(body.longitude);
+    const accuracy = body.accuracy != null ? Number(body.accuracy) : 15;
+
+    if (!organizationId || !employeeId) {
+      return res.status(400).json({ success: false, error: 'organization_id and employee_id are required' });
+    }
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+      return res.status(400).json({ success: false, error: 'Invalid GPS coordinates' });
+    }
+    if (lat >= 37.41 && lat <= 37.43 && lng >= -122.09 && lng <= -122.07) {
+      return res.status(400).json({ success: false, error: 'Rejected emulator default coordinates' });
+    }
+    if (Number.isFinite(accuracy) && accuracy > 500) {
+      return res.status(400).json({ success: false, error: 'Coarse GPS accuracy rejected' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const payload = {
+      organization_id: organizationId,
+      employee_id: employeeId,
+      employee_name: body.employee_name || undefined,
+      employee_code: body.employee_code || undefined,
+      department_name: body.department_name || undefined,
+      latitude: lat,
+      longitude: lng,
+      accuracy,
+      speed: body.speed != null ? Number(body.speed) : 0,
+      battery_level: body.battery_level != null ? Number(body.battery_level) : undefined,
+      is_charging: Boolean(body.is_charging),
+      is_moving: Boolean(body.is_moving),
+      status: body.status || 'on_duty',
+      cumulative_distance_meters: body.cumulative_distance_meters != null ? Number(body.cumulative_distance_meters) : 0,
+      last_pinged_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    Object.keys(payload).forEach((k) => {
+      if (payload[k] === undefined) delete payload[k];
+    });
+
+    const { error } = await supabaseAdminClient
+      .from('employee_live_locations')
+      .upsert(payload, { onConflict: 'organization_id,employee_id' });
+
+    if (error) {
+      console.error('[Backend Live Ping Upsert Error]:', error);
+      return res.status(500).json({ success: false, error: error.message });
+    }
+
+    return res.json({ success: true, last_pinged_at: nowIso });
+  } catch (err) {
+    console.error('[Backend Live Ping Error]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Internal error' });
+  }
+});
+
+// 1b. FleetTrack GPS ID Card Live Telemetry Proxy
+app.get('/api/gps-id-cards/live', async (req, res) => {
+  try {
+    const token =
+      String(req.query.token || '').trim() ||
+      process.env.FLEETTRACK_API_TOKEN ||
+      'vfBP06xretHtCV4qFJVX2COYrCH1MzPA';
+    const email =
+      String(req.query.email || '').trim() ||
+      process.env.FLEETTRACK_API_EMAIL ||
+      'info@joycorporatesolutions.com';
+    const baseUrl =
+      String(req.query.baseUrl || '').trim() ||
+      process.env.FLEETTRACK_API_URL ||
+      'https://app.gpstrack.in/api/get_current_data';
+
+    const targetUrl = `${baseUrl}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
+    const upstream = await fetch(targetUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return res.status(upstream.status).json({
+        success: false,
+        error: `FleetTrack API returned HTTP ${upstream.status}`,
+        details: errText.slice(0, 300),
+      });
+    }
+
+    const raw = await upstream.json();
+    const list = Array.isArray(raw) ? raw : [];
+    const fetchedAt = Date.now();
+
+    return res.json({
+      success: true,
+      provider: 'FleetTrack',
+      fetchedAt,
+      count: list.length,
+      devices: list,
+    });
+  } catch (err) {
+    console.error('[FleetTrack Proxy Error]:', err);
+    return res.status(502).json({
+      success: false,
+      error: err?.message || 'Failed to fetch live FleetTrack telemetry',
+    });
+  }
+});
+
 // 2. Assign Employee Work Locations
 app.post('/api/work-locations/assign', requireAdmin, async (req, res) => {
   try {
@@ -2025,6 +2342,7 @@ app.get('/api/shift-rosters', requireAuth, async (req, res) => {
   try {
     const { startDate, endDate, organizationId, employeeId } = req.query || {};
     const orgId = organizationId || '0c621892-e938-4707-9957-13534ea32c19';
+    if (!(await enforceOrgScope(req, res, orgId))) return;
 
     let query = supabaseAdminClient
       .from('shift_rosters')
@@ -3414,7 +3732,7 @@ app.post('/api/payroll/publish-payslips', requireAdmin, express.json({ limit: '5
     const errors = [];
     const nowIso = new Date().toISOString();
     const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY;
+    const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY;
 
     for (const rec of records) {
       const emp =
@@ -3724,7 +4042,7 @@ app.post('/api/mobile/app-version', requireAdmin, async (req, res) => {
     if (!supabaseAdminClient) return res.status(503).json({ error: 'Supabase admin unavailable' });
     const authHeader = String(req.headers.authorization || '');
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
     if (!token || token !== serviceKey) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
@@ -3776,6 +4094,813 @@ app.post('/api/mobile/app-version', requireAdmin, async (req, res) => {
     return res.json({ ok: true, data: result.data });
   } catch (err) {
     return res.status(500).json({ error: err?.message || 'Failed to update app version monitor' });
+  }
+});
+
+// ============================================================================
+// NSDL Connected Banking (Maker-Checker & UTR), KYC Encrypted Vault & ERP Handoff
+// Strictly protected by requireAuth + enforceOrgScope; zero raw PII or keys exposed
+// ============================================================================
+
+function getKycVaultKeyBuffer() {
+  const secret = process.env.KYC_VAULT_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!secret) return null;
+  return crypto.createHash('sha256').update(secret).digest();
+}
+
+function maskSensitiveValue(value, recordType) {
+  const clean = String(value || '').trim();
+  if (!clean) return '****';
+  if (recordType === 'PAN' && clean.length >= 10) {
+    return `${clean.slice(0, 2)}XXXX${clean.slice(-4)}`;
+  }
+  if (clean.length <= 4) return 'XXXX';
+  return `${'X'.repeat(Math.max(4, clean.length - 4))}${clean.slice(-4)}`;
+}
+
+// 1. Idempotent Maker Batch Creation (NSDL / Connected Banking)
+app.post('/api/disbursement/batches', requireAuth, async (req, res) => {
+  try {
+    const {
+      organizationId,
+      companyId,
+      payrollRunId,
+      batchNumber,
+      payPeriod,
+      paymentMode = 'NEFT',
+      idempotencyKey,
+      items = [],
+    } = req.body || {};
+
+    if (!organizationId || !isValidUUID(organizationId) || !payrollRunId || !batchNumber || !payPeriod) {
+      return res.status(400).json({ success: false, error: 'organizationId, payrollRunId, batchNumber, and payPeriod are required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+    if (!(await enforceOrgScope(req, res, organizationId))) return;
+
+    const effectiveKey = String(idempotencyKey || `${organizationId}:${payrollRunId}:${batchNumber}`).trim();
+    const { data: existingBatch } = await supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .select('id, batch_number, status, total_amount, total_transactions, idempotency_key')
+      .eq('organization_id', organizationId)
+      .eq('idempotency_key', effectiveKey)
+      .maybeSingle();
+
+    if (existingBatch) {
+      return res.status(200).json({ success: true, deduplicated: true, batch: existingBatch });
+    }
+
+    const totalAmount = Array.isArray(items)
+      ? items.reduce((sum, item) => sum + Number(item?.amount || 0), 0)
+      : 0;
+
+    const { data: batch, error: batchErr } = await supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .insert({
+        organization_id: organizationId,
+        company_id: isValidUUID(companyId) ? companyId : null,
+        payroll_run_id: String(payrollRunId),
+        batch_number: String(batchNumber),
+        pay_period: String(payPeriod),
+        payment_mode: String(paymentMode),
+        total_transactions: Array.isArray(items) ? items.length : 0,
+        total_amount: Number(totalAmount.toFixed(2)),
+        status: 'PENDING_CHECKER_APPROVAL',
+        funding_status: 'AWAITING_FUNDS',
+        idempotency_key: effectiveKey,
+        maker_user_id: req.user.id,
+        maker_name: req.user.email || 'Maker',
+        maker_signed_at: new Date().toISOString(),
+      })
+      .select()
+      .single();
+
+    if (batchErr) return res.status(500).json({ success: false, error: batchErr.message });
+
+    if (Array.isArray(items) && items.length > 0) {
+      const rows = items.map((it, idx) => ({
+        batch_id: batch.id,
+        organization_id: organizationId,
+        employee_id: String(it.employeeId || it.employee_id || ''),
+        employee_code: it.employeeCode || it.employee_code || null,
+        employee_name: String(it.employeeName || it.employee_name || 'Employee'),
+        bank_name: it.bankName || it.bank_name || null,
+        account_number_masked: maskSensitiveValue(it.accountNumber || it.account_number_masked || '', 'BANK_ACCOUNT'),
+        ifsc_code: it.ifscCode || it.ifsc_code || null,
+        amount: Number(Number(it.amount || 0).toFixed(2)),
+        payment_method: String(paymentMode),
+        idempotency_key: `${effectiveKey}:row:${it.employeeId || it.employee_id || idx}`,
+        bank_status: 'Pending',
+      }));
+      await supabaseAdminClient.from('bank_disbursement_items').insert(rows);
+    }
+
+    return res.status(201).json({ success: true, deduplicated: false, batch });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to create disbursement batch' });
+  }
+});
+
+// 2. Strict Maker != Checker Batch Approval
+app.post('/api/disbursement/batches/:batchId/approve', requireAuth, async (req, res) => {
+  try {
+    const { batchId } = req.params;
+    const { checkerNotes } = req.body || {};
+    if (!isValidUUID(batchId)) return res.status(400).json({ success: false, error: 'Valid batchId is required' });
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+
+    const { data: batch, error: findErr } = await supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .select('id, organization_id, maker_user_id, status, batch_number')
+      .eq('id', batchId)
+      .single();
+
+    if (findErr || !batch) return res.status(404).json({ success: false, error: 'Batch not found' });
+    if (!(await enforceOrgScope(req, res, batch.organization_id))) return;
+
+    if (batch.maker_user_id && batch.maker_user_id === req.user.id) {
+      return res.status(403).json({
+        success: false,
+        error: 'Maker-Checker Violation: The Maker who created this batch cannot approve it.',
+      });
+    }
+
+    const { data: updated, error: updErr } = await supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .update({
+        status: 'APPROVED_FOR_BANK',
+        checker_user_id: req.user.id,
+        checker_name: req.user.email || 'Checker',
+        checker_approved_at: new Date().toISOString(),
+        checker_notes: checkerNotes ? String(checkerNotes) : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', batchId)
+      .select()
+      .single();
+
+    if (updErr) return res.status(500).json({ success: false, error: updErr.message });
+
+    try {
+      await supabaseAdminClient.from('audit_logs').insert({
+        organization_id: batch.organization_id,
+        actor_id: req.user.id,
+        action: 'DISBURSEMENT_BATCH_APPROVED',
+        entity_type: 'bank_disbursement_batches',
+        entity_id: batchId,
+        metadata: { batch_number: batch.batch_number },
+      });
+    } catch (_) {}
+
+    return res.status(200).json({ success: true, batch: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to approve batch' });
+  }
+});
+
+// 3. Per-Row UTR & Return Reconciliation (Manual Statement or Bank Webhook)
+app.post('/api/disbursement/batches/:batchId/reconcile', requireAuth, async (req, res) => {
+  try {
+    const { batchId } = req.params;
+    const { results = [], bankUtrMaster } = req.body || {};
+    if (!isValidUUID(batchId)) return res.status(400).json({ success: false, error: 'Valid batchId is required' });
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+
+    const { data: batch } = await supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .select('id, organization_id')
+      .eq('id', batchId)
+      .single();
+
+    if (!batch) return res.status(404).json({ success: false, error: 'Batch not found' });
+    if (!(await enforceOrgScope(req, res, batch.organization_id))) return;
+
+    let successCount = 0;
+    let failedCount = 0;
+    let successAmount = 0;
+    let failedAmount = 0;
+
+    for (const row of Array.isArray(results) ? results : []) {
+      if (!row?.itemId || !isValidUUID(row.itemId)) continue;
+      const isSettled = String(row.status || '').toUpperCase() === 'SETTLED';
+      const amt = Number(row.amount || 0);
+      if (isSettled) {
+        successCount++;
+        successAmount += amt;
+      } else {
+        failedCount++;
+        failedAmount += amt;
+      }
+      await supabaseAdminClient
+        .from('bank_disbursement_items')
+        .update({
+          bank_status: isSettled ? 'SETTLED' : 'RETURNED',
+          utr_number: row.utrNumber ? String(row.utrNumber).trim() : null,
+          bank_return_code: !isSettled && row.returnCode ? String(row.returnCode) : null,
+          bank_return_reason: !isSettled && row.returnReason ? String(row.returnReason) : null,
+          settled_at: isSettled ? new Date().toISOString() : null,
+          returned_at: !isSettled ? new Date().toISOString() : null,
+        })
+        .eq('id', row.itemId)
+        .eq('batch_id', batchId);
+    }
+
+    const { data: updatedBatch, error: updErr } = await supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .update({
+        status: failedCount > 0 ? 'PARTIALLY_SETTLED' : 'SETTLED',
+        bank_utr_master: bankUtrMaster ? String(bankUtrMaster) : null,
+        successful_count: successCount,
+        failed_count: failedCount,
+        successful_amount: Number(successAmount.toFixed(2)),
+        failed_amount: Number(failedAmount.toFixed(2)),
+        reconciled_at: new Date().toISOString(),
+        reconciled_by: req.user.email || req.user.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', batchId)
+      .select()
+      .single();
+
+    if (updErr) return res.status(500).json({ success: false, error: updErr.message });
+    return res.status(200).json({ success: true, batch: updatedBatch });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Reconciliation failed' });
+  }
+});
+
+// 4. Immutable KYC Consent Capture (Required before DigiLocker / Protean PAN / API Setu)
+app.post('/api/kyc/consent', requireAuth, async (req, res) => {
+  try {
+    const { organizationId, employeeId, provider, purpose, scope = [], consentTextVersion = 'v1.0' } = req.body || {};
+    if (!isValidUUID(organizationId) || !isValidUUID(employeeId) || !provider || !purpose) {
+      return res.status(400).json({ success: false, error: 'organizationId, employeeId, provider, and purpose are required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+    if (!(await enforceOrgScope(req, res, organizationId))) return;
+
+    const clientIp = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const { data, error } = await supabaseAdminClient
+      .from('kyc_consent_logs')
+      .insert({
+        organization_id: organizationId,
+        employee_id: employeeId,
+        provider: String(provider).toUpperCase(),
+        purpose: String(purpose),
+        scope: Array.isArray(scope) ? scope.map(String) : [],
+        consent_granted: true,
+        consent_text_version: String(consentTextVersion),
+        granted_by_user_id: req.user.id,
+        ip_address: clientIp || null,
+        user_agent: String(req.headers['user-agent'] || '').slice(0, 255) || null,
+      })
+      .select()
+      .single();
+
+    if (error) return res.status(500).json({ success: false, error: error.message });
+    return res.status(201).json({ success: true, consent: data });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to record KYC consent' });
+  }
+});
+
+// 5. AES-256-GCM Encrypted KYC Vault Write (Never stores or returns raw PII in plaintext)
+app.post('/api/kyc/vault', requireAuth, async (req, res) => {
+  try {
+    const { organizationId, employeeId, recordType, rawValue, consentId, verificationStatus = 'PENDING' } = req.body || {};
+    if (!isValidUUID(organizationId) || !isValidUUID(employeeId) || !recordType || !rawValue || !isValidUUID(consentId)) {
+      return res.status(400).json({ success: false, error: 'organizationId, employeeId, recordType, rawValue, and valid consentId are required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+    if (!(await enforceOrgScope(req, res, organizationId))) return;
+
+    const keyBuf = getKycVaultKeyBuffer();
+    if (!keyBuf) return res.status(503).json({ success: false, error: 'Vault encryption key unavailable' });
+
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
+    const encrypted = Buffer.concat([cipher.update(String(rawValue).trim(), 'utf8'), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    const maskedValue = maskSensitiveValue(rawValue, String(recordType).toUpperCase());
+
+    const { data, error } = await supabaseAdminClient
+      .from('kyc_encrypted_vault')
+      .insert({
+        organization_id: organizationId,
+        employee_id: employeeId,
+        record_type: String(recordType).toUpperCase(),
+        masked_value: maskedValue,
+        ciphertext_b64: encrypted.toString('base64'),
+        iv_b64: iv.toString('base64'),
+        auth_tag_b64: authTag.toString('base64'),
+        key_version: 'v1',
+        consent_id: consentId,
+        verification_status: String(verificationStatus).toUpperCase(),
+        created_by: req.user.id,
+      })
+      .select('id, organization_id, employee_id, record_type, masked_value, consent_id, verification_status, created_at')
+      .single();
+
+    if (error) return res.status(500).json({ success: false, error: error.message });
+    return res.status(201).json({ success: true, record: data });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to store encrypted KYC record' });
+  }
+});
+
+// 6. Masked-Only KYC Vault Read
+app.get('/api/kyc/vault/:employeeId', requireAuth, async (req, res) => {
+  try {
+    const { employeeId } = req.params;
+    const orgId = req.query.organizationId || req.headers['x-organization-id'];
+    if (!isValidUUID(employeeId) || !isValidUUID(orgId)) {
+      return res.status(400).json({ success: false, error: 'Valid employeeId and organizationId are required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+    if (!(await enforceOrgScope(req, res, orgId))) return;
+
+    const { data, error } = await supabaseAdminClient
+      .from('kyc_encrypted_vault')
+      .select('id, record_type, masked_value, verification_status, provider_reference, verified_at, consent_id, created_at')
+      .eq('organization_id', orgId)
+      .eq('employee_id', employeeId)
+      .order('created_at', { ascending: false });
+
+    if (error) return res.status(500).json({ success: false, error: error.message });
+    return res.status(200).json({ success: true, records: data || [] });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to read KYC vault' });
+  }
+});
+
+// 7. JOY PeopleHR -> JOY Industrial ERP Approved Payroll Expense Handoff
+app.get('/api/erp/payroll-handoff', requireAuth, async (req, res) => {
+  try {
+    const orgId = req.query.organizationId || req.headers['x-organization-id'];
+    const payPeriod = req.query.payPeriod;
+    if (!isValidUUID(orgId)) return res.status(400).json({ success: false, error: 'Valid organizationId is required' });
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+    if (!(await enforceOrgScope(req, res, orgId))) return;
+
+    let query = supabaseAdminClient
+      .from('bank_disbursement_batches')
+      .select('id, batch_number, payroll_run_id, pay_period, status, total_transactions, total_amount, successful_amount, bank_utr_master, reconciled_at')
+      .eq('organization_id', orgId)
+      .in('status', ['APPROVED_FOR_BANK', 'SETTLED', 'PARTIALLY_SETTLED'])
+      .order('created_at', { ascending: false });
+
+    if (payPeriod) query = query.eq('pay_period', String(payPeriod));
+
+    const { data, error } = await query.limit(50);
+    if (error) return res.status(500).json({ success: false, error: error.message });
+
+    return res.status(200).json({
+      success: true,
+      source: 'JOY_PEOPLEHR',
+      target: 'JOY_INDUSTRIAL_ERP',
+      entries: data || [],
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to export ERP payroll handoff' });
+  }
+});
+
+// ============================================================================
+// Digital Candidate Onboarding: Public Token Form + HR Review & Zero-Conflict Hire
+// ============================================================================
+
+function parseInvitationNotes(rawNotes) {
+  if (!rawNotes) return { hrMeta: {}, candidateSubmission: null };
+  if (typeof rawNotes === 'object') return rawNotes;
+  try {
+    const parsed = JSON.parse(String(rawNotes));
+    if (parsed && typeof parsed === 'object') {
+      return {
+        hrMeta: parsed.hrMeta || {},
+        candidateSubmission: parsed.candidateSubmission || null,
+      };
+    }
+  } catch (_) {}
+  return { hrMeta: { rawNote: String(rawNotes) }, candidateSubmission: null };
+}
+
+// Public: Fetch invitation by secure token (no login required, zero PII/salary leak)
+app.get('/api/onboarding/public/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 12 || !/^[a-zA-Z0-9_-]+$/.test(token)) {
+      return res.status(400).json({ success: false, error: 'Valid onboarding token is required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+
+    const { data: inv, error } = await supabaseAdminClient
+      .from('onboarding_invitations')
+      .select('id, organization_id, token, candidate_name, status, expires_at, completed_at, notes, created_at')
+      .eq('token', token)
+      .maybeSingle();
+
+    if (error || !inv) {
+      return res.status(404).json({ success: false, error: 'Invitation not found or expired' });
+    }
+    if (inv.expires_at && new Date(inv.expires_at) < new Date() && inv.status === 'PENDING') {
+      return res.status(410).json({ success: false, error: 'This onboarding link has expired. Please request a fresh link from HR.' });
+    }
+
+    const { data: org } = await supabaseAdminClient
+      .from('organizations')
+      .select('name, display_name, legal_name')
+      .eq('id', inv.organization_id)
+      .maybeSingle();
+
+    const parsed = parseInvitationNotes(inv.notes);
+    const hr = parsed.hrMeta || {};
+
+    return res.status(200).json({
+      success: true,
+      invitation: {
+        id: inv.id,
+        token: inv.token,
+        candidate_name: inv.candidate_name,
+        organization_name: org?.display_name || org?.name || org?.legal_name || 'Organization',
+        status: inv.status,
+        expires_at: inv.expires_at,
+        completed_at: inv.completed_at,
+        created_at: inv.created_at,
+        hrMeta: {
+          designation: hr.designation || '',
+          department: hr.department || '',
+          shiftCode: hr.shiftCode || '',
+          workLocationName: hr.workLocationName || '',
+          dateOfJoining: hr.dateOfJoining || '',
+        },
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to load onboarding invitation' });
+  }
+});
+
+// Public: Submit candidate self-onboarding dossier via token (write-only, never echoes PII back)
+app.post('/api/onboarding/public/:token/submit', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    const body = req.body || {};
+    if (!token || token.length < 12 || !/^[a-zA-Z0-9_-]+$/.test(token) || !body.fullName) {
+      return res.status(400).json({ success: false, error: 'Valid token and fullName are required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+
+    const { data: inv, error: findErr } = await supabaseAdminClient
+      .from('onboarding_invitations')
+      .select('*')
+      .eq('token', token)
+      .maybeSingle();
+
+    if (findErr || !inv) return res.status(404).json({ success: false, error: 'Invalid onboarding invitation token' });
+    if (inv.status === 'APPROVED' || inv.status === 'SUBMITTED') {
+      return res.status(409).json({ success: false, error: 'This onboarding form has already been submitted.' });
+    }
+    if (inv.expires_at && new Date(inv.expires_at) < new Date()) {
+      return res.status(410).json({ success: false, error: 'Onboarding link expired. Please ask HR to resend.' });
+    }
+
+    const sanitizedPayload = {
+      fullName: String(body.fullName || '').trim().slice(0, 120),
+      dob: String(body.dob || '').trim().slice(0, 20),
+      gender: String(body.gender || '').trim().slice(0, 20),
+      fatherName: String(body.fatherName || '').trim().slice(0, 120),
+      maritalStatus: String(body.maritalStatus || '').trim().slice(0, 30),
+      phone: String(body.phone || '').trim().slice(0, 25),
+      email: String(body.email || '').trim().slice(0, 120),
+      bloodGroup: String(body.bloodGroup || '').trim().slice(0, 10),
+      presentAddress: String(body.presentAddress || '').trim().slice(0, 400),
+      permanentAddress: String(body.permanentAddress || '').trim().slice(0, 400),
+      bankAccountNo: String(body.bankAccountNo || '').trim().slice(0, 40),
+      bankIfsc: String(body.bankIfsc || '').trim().toUpperCase().slice(0, 20),
+      panNumber: String(body.panNumber || '').trim().toUpperCase().slice(0, 20),
+      aadhaarNumber: String(body.aadhaarNumber || '').trim().slice(0, 20),
+      previousEpfMember: Boolean(body.previousEpfMember),
+      previousUan: String(body.previousUan || '').trim().slice(0, 30),
+      previousExitDate: String(body.previousExitDate || '').trim().slice(0, 20),
+      nominees: Array.isArray(body.nominees) ? body.nominees.slice(0, 5) : [],
+      signatureName: String(body.signatureName || '').trim().slice(0, 120),
+      submittedAt: new Date().toISOString(),
+    };
+
+    const existing = parseInvitationNotes(inv.notes);
+    const mergedNotes = JSON.stringify({
+      hrMeta: existing.hrMeta || {},
+      candidateSubmission: sanitizedPayload,
+    });
+
+    const { error: updErr } = await supabaseAdminClient
+      .from('onboarding_invitations')
+      .update({
+        candidate_name: sanitizedPayload.fullName,
+        phone: sanitizedPayload.phone || inv.phone,
+        email: sanitizedPayload.email || inv.email,
+        status: 'SUBMITTED',
+        completed_at: new Date().toISOString(),
+        notes: mergedNotes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', inv.id);
+
+    if (updErr) return res.status(500).json({ success: false, error: updErr.message });
+
+    return res.status(200).json({ success: true, status: 'SUBMITTED' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Submission failed' });
+  }
+});
+
+// HR Authenticated: Review, Confirm & Add Employee cleanly (Zero-Conflict)
+app.post('/api/onboarding/approve-candidate', requireAuth, async (req, res) => {
+  try {
+    const {
+      invitationId,
+      organizationId,
+      employeeCode,
+      officialEmail,
+      departmentName,
+      designation,
+      shiftId,
+      workLocationId,
+      dateOfJoining,
+      monthlyGross,
+      employmentType = 'FULL_TIME',
+      createAuthLogin = true,
+    } = req.body || {};
+
+    if (!isValidUUID(invitationId) || !isValidUUID(organizationId)) {
+      return res.status(400).json({ success: false, error: 'Valid invitationId and organizationId are required' });
+    }
+    if (!supabaseAdminClient) return res.status(503).json({ success: false, error: 'Database unavailable' });
+    if (!(await enforceOrgScope(req, res, organizationId))) return;
+
+    const { data: inv, error: invErr } = await supabaseAdminClient
+      .from('onboarding_invitations')
+      .select('*')
+      .eq('id', invitationId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (invErr || !inv) return res.status(404).json({ success: false, error: 'Invitation not found' });
+    if (inv.status === 'APPROVED') {
+      return res.status(409).json({ success: false, error: 'Candidate is already approved and added as an employee.' });
+    }
+
+    const parsed = parseInvitationNotes(inv.notes);
+    const sub = parsed.candidateSubmission || {};
+    const hr = parsed.hrMeta || {};
+
+    const finalName = String(sub.fullName || inv.candidate_name || '').trim();
+    const nameParts = finalName.split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || finalName || 'Employee';
+    const lastName = nameParts.slice(1).join(' ');
+    const finalEmail = String(officialEmail || sub.email || inv.email || '').trim().toLowerCase();
+    const finalCode = String(employeeCode || hr.employeeCode || '').trim().toUpperCase();
+    const finalPhone = String(sub.phone || inv.phone || '').replace(/\s+/g, '');
+
+    if (!finalCode) {
+      return res.status(400).json({ success: false, error: 'Employee Code (e.g. JCS-030) is required before confirming.' });
+    }
+
+    // Conflict guard: check duplicate employee_code or email within same organization
+    const { data: dupCode } = await supabaseAdminClient
+      .from('employees')
+      .select('id, employee_code, display_name')
+      .eq('organization_id', organizationId)
+      .ilike('employee_code', finalCode)
+      .maybeSingle();
+
+    if (dupCode) {
+      return res.status(409).json({
+        success: false,
+        error: `Conflict: Employee Code "${finalCode}" is already assigned to ${dupCode.display_name || dupCode.employee_code}.`,
+      });
+    }
+
+    if (finalEmail) {
+      const { data: dupEmail } = await supabaseAdminClient
+        .from('employees')
+        .select('id, employee_code, display_name')
+        .eq('organization_id', organizationId)
+        .ilike('work_email', finalEmail)
+        .maybeSingle();
+      if (dupEmail) {
+        return res.status(409).json({
+          success: false,
+          error: `Conflict: Email "${finalEmail}" is already used by ${dupEmail.display_name || dupEmail.employee_code}.`,
+        });
+      }
+    }
+
+    // Resolve company_id, branch_id, department_id & designation_id
+    const { data: sampleEmp } = await supabaseAdminClient
+      .from('employees')
+      .select('company_id, branch_id, department_id, designation_id')
+      .eq('organization_id', organizationId)
+      .not('company_id', 'is', null)
+      .limit(1)
+      .maybeSingle();
+
+    let departmentId = sampleEmp?.department_id || null;
+    const targetDept = String(departmentName || hr.department || '').trim();
+    if (targetDept) {
+      const { data: deptRow } = await supabaseAdminClient
+        .from('departments')
+        .select('id')
+        .eq('organization_id', organizationId)
+        .ilike('name', targetDept)
+        .limit(1)
+        .maybeSingle();
+      if (deptRow?.id) departmentId = deptRow.id;
+    }
+
+    // Optional Auth provisioning
+    let authUserId = null;
+    if (createAuthLogin && finalEmail && finalEmail.includes('@')) {
+      const { data: existingUsers } = await supabaseAdminClient.auth.admin.listUsers({ perPage: 1000 });
+      const matched = (existingUsers?.users || []).find((u) => String(u.email || '').toLowerCase() === finalEmail);
+      if (matched) {
+        authUserId = matched.id;
+      } else {
+        const tempPass = `Joy@${finalCode.replace(/[^A-Z0-9]/g, '') || '2026'}`;
+        const createdAuth = await supabaseAdminClient.auth.admin.createUser({
+          email: finalEmail,
+          password: tempPass,
+          email_confirm: true,
+          user_metadata: { full_name: finalName, organization_id: organizationId, employee_code: finalCode },
+        });
+        if (!createdAuth.error && createdAuth.data?.user?.id) {
+          authUserId = createdAuth.data.user.id;
+        }
+      }
+    }
+
+    const newEmpId = authUserId || crypto.randomUUID();
+    if (authUserId && finalEmail) {
+      await supabaseAdminClient.from('user_profiles').upsert({
+        id: authUserId,
+        auth_user_id: authUserId,
+        organization_id: organizationId,
+        email: finalEmail,
+        full_name: finalName,
+        phone: finalPhone || null,
+        status: 'ACTIVE',
+        role: 'EMPLOYEE',
+      }, { onConflict: 'id' });
+    }
+
+    const { data: newEmp, error: empErr } = await supabaseAdminClient
+      .from('employees')
+      .insert({
+        id: newEmpId,
+        user_id: authUserId || null,
+        organization_id: organizationId,
+        company_id: sampleEmp?.company_id || null,
+        branch_id: sampleEmp?.branch_id || null,
+        department_id: departmentId,
+        designation_id: sampleEmp?.designation_id || null,
+        employee_code: finalCode,
+        first_name: firstName,
+        last_name: lastName,
+        display_name: finalName,
+        work_email: finalEmail || null,
+        personal_email: sub.email ? String(sub.email).trim().toLowerCase() : null,
+        phone: finalPhone || null,
+        doj: dateOfJoining || hr.dateOfJoining || new Date().toISOString().slice(0, 10),
+        employment_status: 'ACTIVE',
+        employment_type: employmentType,
+        gender: sub.gender ? String(sub.gender).toUpperCase() : null,
+        dob: sub.dob || null,
+      })
+      .select()
+      .single();
+
+    if (empErr) return res.status(500).json({ success: false, error: empErr.message });
+
+    if (authUserId) {
+      await supabaseAdminClient.from('user_profiles').update({ employee_id: newEmp.id }).eq('id', authUserId);
+    }
+
+    if (isValidUUID(shiftId || hr.shiftId)) {
+      await supabaseAdminClient.from('employee_shift_assignments').insert({
+        organization_id: organizationId,
+        company_id: sampleEmp?.company_id || null,
+        employee_id: newEmp.id,
+        shift_id: shiftId || hr.shiftId,
+        valid_from: dateOfJoining || hr.dateOfJoining || new Date().toISOString().slice(0, 10),
+        effective_from: dateOfJoining || hr.dateOfJoining || new Date().toISOString().slice(0, 10),
+      });
+    }
+
+    if (isValidUUID(workLocationId || hr.workLocationId)) {
+      await supabaseAdminClient.from('employee_work_location_assignments').insert({
+        organization_id: organizationId,
+        employee_id: newEmp.id,
+        work_location_id: workLocationId || hr.workLocationId,
+        is_primary: true,
+      });
+    }
+
+    // Persist Statutory Details (PAN, Aadhaar, UAN, ESIC) dynamically
+    if (sub.panNumber || sub.aadhaarNumber || sub.previousUan || sub.esicNumber) {
+      await supabaseAdminClient.from('employee_statutory_details').insert({
+        organization_id: organizationId,
+        employee_id: newEmp.id,
+        pan_number: sub.panNumber ? String(sub.panNumber).trim().toUpperCase() : null,
+        aadhaar_number: sub.aadhaarNumber ? String(sub.aadhaarNumber).replace(/\s+/g, '') : null,
+        uan_number: sub.previousUan ? String(sub.previousUan).trim() : null,
+        esi_number: sub.esicNumber ? String(sub.esicNumber).trim() : null,
+        is_pf_eligible: true,
+        is_esi_eligible: true,
+        is_pt_eligible: true,
+      });
+    }
+
+    // Persist Bank Account Details dynamically
+    if (sub.bankAccountNo && sub.bankIfsc) {
+      await supabaseAdminClient.from('employee_bank_details').insert({
+        organization_id: organizationId,
+        employee_id: newEmp.id,
+        account_holder_name: finalName,
+        bank_name: sub.bankName || 'Bank',
+        branch_name: sub.bankBranch || null,
+        account_number: String(sub.bankAccountNo).trim(),
+        ifsc_code: String(sub.bankIfsc).trim().toUpperCase(),
+        account_type: 'SAVINGS',
+        is_verified: false,
+      });
+    }
+
+    const grossAmt = Number(monthlyGross || hr.monthlyGross || 0);
+    if (grossAmt > 0) {
+      await supabaseAdminClient.from('salary_structures').insert({
+        organization_id: organizationId,
+        employee_id: newEmp.id,
+        monthly_gross: grossAmt,
+        basic_salary: Math.round(grossAmt * 0.5),
+        hra: Math.round(grossAmt * 0.2),
+        special_allowance: Math.max(0, grossAmt - Math.round(grossAmt * 0.5) - Math.round(grossAmt * 0.2)),
+        effective_from: dateOfJoining || hr.dateOfJoining || new Date().toISOString().slice(0, 10),
+        is_active: true,
+      });
+    }
+
+    // Store encrypted PAN & Bank Account if provided
+    const keyBuf = getKycVaultKeyBuffer();
+    if (keyBuf && (sub.panNumber || sub.bankAccountNo)) {
+      const { data: consentRow } = await supabaseAdminClient
+        .from('kyc_consent_logs')
+        .insert({
+          organization_id: organizationId,
+          employee_id: newEmp.id,
+          provider: 'DIGILOCKER',
+          purpose: 'Employee Onboarding KYC & Salary Setup',
+          scope: ['PAN', 'BANK_ACCOUNT'],
+          consent_granted: true,
+          granted_by_user_id: req.user.id,
+        })
+        .select('id')
+        .single();
+
+      if (consentRow?.id) {
+        for (const [rtype, rval] of [['PAN', sub.panNumber], ['BANK_ACCOUNT', sub.bankAccountNo]]) {
+          if (!rval) continue;
+          const iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
+          const enc = Buffer.concat([cipher.update(String(rval).trim(), 'utf8'), cipher.final()]);
+          await supabaseAdminClient.from('kyc_encrypted_vault').insert({
+            organization_id: organizationId,
+            employee_id: newEmp.id,
+            record_type: rtype,
+            masked_value: maskSensitiveValue(rval, rtype),
+            ciphertext_b64: enc.toString('base64'),
+            iv_b64: iv.toString('base64'),
+            auth_tag_b64: cipher.getAuthTag().toString('base64'),
+            key_version: 'v1',
+            consent_id: consentRow.id,
+            verification_status: 'PENDING',
+            created_by: req.user.id,
+          });
+        }
+      }
+    }
+
+    await supabaseAdminClient
+      .from('onboarding_invitations')
+      .update({
+        employee_id: newEmp.id,
+        status: 'APPROVED',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', inv.id);
+
+    return res.status(201).json({ success: true, employee: newEmp });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to approve & create employee' });
   }
 });
 

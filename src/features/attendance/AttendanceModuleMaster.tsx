@@ -21,6 +21,7 @@ import { TerminalLogLedgerView } from './subviews/TerminalLogLedgerView';
 import { BiometricEnrolmentDirectoryView } from './subviews/BiometricEnrolmentDirectoryView';
 import { FaceRecognitionChannelView } from './subviews/FaceRecognitionChannelView';
 import { GpsMobileChannelView } from './subviews/GpsMobileChannelView';
+import { GpsIdCardTrackerView } from './subviews/GpsIdCardTrackerView';
 import { ClockingDevicesChannelView } from './subviews/ClockingDevicesChannelView';
 import { PayrollInputsView } from './subviews/PayrollInputsView';
 import { AuditControlView } from './subviews/AuditControlView';
@@ -208,6 +209,13 @@ export const AttendanceModuleMaster: React.FC<AttendanceModuleMasterProps> = ({
       subPath === 'gps-tracking-radar'
     ) {
       return 'live-tracking';
+    }
+    if (
+      subPath === 'gps-id-cards' ||
+      subPath === 'id-card-tracker' ||
+      subPath === 'fleettrack'
+    ) {
+      return 'gps-id-cards';
     }
     if (
       subPath === 'gps-travel-fare' ||
@@ -468,6 +476,8 @@ export const AttendanceModuleMaster: React.FC<AttendanceModuleMasterProps> = ({
         setLocalTab('shifts');
       } else if (urlPath.includes('/biometric/rules') || urlPath.includes('/attendance-rules')) {
         setLocalTab('attendance-rules');
+      } else if (urlPath.includes('/gps-id-cards') || urlPath.includes('/id-card-tracker') || urlPath.includes('/fleettrack')) {
+        setLocalTab('gps-id-cards');
       } else if (urlPath.includes('/gps-travel-fare') || urlPath.includes('/travel-fare') || urlPath.includes('/km-fare')) {
         setLocalTab('gps-travel-fare');
       } else if (urlPath.includes('/biometric/gps') || urlPath.includes('/gps')) {
@@ -743,6 +753,14 @@ export const AttendanceModuleMaster: React.FC<AttendanceModuleMasterProps> = ({
           <BiometricIntegrationView
             currentTab="biometric"
             onNavigateSubPath={sub => handleSelectTab(sub)}
+          />
+        );
+      case 'gps-id-cards':
+      case 'id-card-tracker':
+      case 'fleettrack':
+        return (
+          <GpsIdCardTrackerView
+            onOpenEmployeeProfile={id => setSelectedEmployeeProfileId(id)}
           />
         );
       case 'gps':

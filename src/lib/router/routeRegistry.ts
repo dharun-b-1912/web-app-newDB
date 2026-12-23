@@ -344,6 +344,7 @@ export const ROUTE_MANIFEST: RouteDefinition[] = [
   { id: 'attendance-rules', label: 'Biometric Rules & Automation', canonicalPath: '/biometric/rules', section: 'CLOCKING & DEVICES', aliases: ['/attendance-rules', '/biometric-rules', '/rules-engine'] },
   { id: 'mobile-punch-policy', label: 'Mobile Punch Controls', canonicalPath: '/biometric/punch-policy', section: 'CLOCKING & DEVICES', aliases: ['/mobile-punch-policy', '/punch-policy', '/attendance-mode', '/mobile-policy'] },
   { id: 'gps', label: 'GPS & Mobile Channel', canonicalPath: '/biometric/gps', section: 'CLOCKING & DEVICES', aliases: ['/gps', '/gps-attendance'] },
+  { id: 'gps-id-cards', label: 'GPS ID Cards', canonicalPath: '/gps-id-cards', section: 'CLOCKING & DEVICES', aliases: ['/gps-id-cards', '/id-card-tracker', '/fleettrack'] },
   { id: 'gps-travel-fare', label: 'Field Travel & KM Fare Config', canonicalPath: '/gps-travel-fare', section: 'CLOCKING & DEVICES', aliases: ['/gps-travel-fare', '/travel-fare', '/km-fare', '/fare-config'] },
   { id: 'face-attendance', label: 'Face Recognition', canonicalPath: '/biometric/face', section: 'CLOCKING & DEVICES', aliases: ['/face-attendance', '/face-recognition'] },
   { id: 'geofences', label: 'Geofence Boundaries', canonicalPath: '/biometric/geofences', section: 'CLOCKING & DEVICES', aliases: ['/geofences'] },
