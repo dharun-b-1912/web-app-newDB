@@ -10,10 +10,16 @@ import {
   generateDepartmentReportPdf,
   generateEmployeeStatementPdf
 } from './server_report_generator.js';
+import {
+  getSupabaseUrl,
+  getSupabasePublicKey,
+  getSupabaseAdminKey,
+  resilientSupabaseRest,
+} from './server/supabaseCredentials.js';
 
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
-const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_i_pb_iFcxX0BEJFok_XfZA_gZF3W8mj';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const SUPABASE_URL = getSupabaseUrl();
+const SUPABASE_KEY = getSupabasePublicKey();
+const SUPABASE_SERVICE_ROLE_KEY = getSupabaseAdminKey();
 const PHONE_NUMBER_ID = process.env.META_WA_PHONE_NUMBER_ID || process.env.VITE_META_WA_PHONE_NUMBER_ID || '1352826481241407';
 const ACCESS_TOKEN = process.env.META_WA_ACCESS_TOKEN || process.env.VITE_META_WA_ACCESS_TOKEN || 'EAAVABkQlajUBSjPw0ZChZCPzoO3nFz2aI2tDnnkZBOsgUquxD0Dw8NZCIOKYfCr0vk7hDfWYyIiDuWkZCzqjhwU6CwnxnumN1IDlu9pKhAKFLOMUZAmGT0gOBZBhtcXZApEUGmUSHtNC7or1Nv3z9HKHtyvSVGF3dH5J2GbVGYKzsSMiuRvmJ8KhqdSIQV0kkAZDZD';
 const API_VERSION = process.env.VITE_META_WA_API_VERSION || 'v20.0';
@@ -238,21 +244,12 @@ async function getAdminToken() {
   return null;
 }
 
-// ── Native Supabase REST Helper (Auth-Backed) ──────────────────────────────
+// ── Native Supabase REST Helper (Rotation-Proof) ───────────────────────────
 export async function supabaseFetch(endpoint, options = {}) {
-  const token = await getAdminToken();
-  const url = `${SUPABASE_URL}/rest/v1/${endpoint}`;
-  const headers = {
-    'apikey': SUPABASE_KEY,
-    'Authorization': token ? `Bearer ${token}` : `Bearer ${SUPABASE_KEY}`,
-    'Content-Type': 'application/json',
-    'Prefer': options.prefer || 'return=representation',
-    ...options.headers,
-  };
   try {
-    const res = await fetch(url, { ...options, headers });
-    if (!res.ok) {
-      console.warn(`[Supabase REST] ${endpoint} returned HTTP ${res.status}`);
+    const res = await resilientSupabaseRest(endpoint, options, 'WhatsAppBotEngine');
+    if (!res || !res.ok) {
+      console.warn(`[Supabase REST] ${endpoint} returned HTTP ${res?.status || 'AUTH_FAIL'}`);
       return null;
     }
     return await res.json();

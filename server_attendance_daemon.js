@@ -6,9 +6,16 @@
 // Dispatches In-App Alerts (notification_events) & FCM Push (send-push Edge Function)
 // ============================================================================
 
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
-const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_i_pb_iFcxX0BEJFok_XfZA_gZF3W8mj';
-const SERVICE_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+import {
+  getSupabaseUrl,
+  getSupabasePublicKey,
+  getSupabaseAdminKey,
+  resilientSupabaseRest,
+} from './server/supabaseCredentials.js';
+
+const SUPABASE_URL = getSupabaseUrl();
+const SUPABASE_KEY = getSupabasePublicKey();
+const SERVICE_KEY = getSupabaseAdminKey();
 
 function generateUuid() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -21,22 +28,32 @@ function generateUuid() {
   });
 }
 
-// REST fetch helper with full Supabase Service Role authority
+// Rotation-proof REST fetch helper (auto hot-reloads .env & fails over on 401 key rotation)
 async function sbFetch(endpoint, options = {}) {
-  const url = endpoint.startsWith('http') ? endpoint : `${SUPABASE_URL}/rest/v1/${endpoint}`;
-  const headers = {
-    'apikey': SERVICE_KEY || SUPABASE_KEY,
-    'Authorization': `Bearer ${SERVICE_KEY || SUPABASE_KEY}`,
-    'Content-Type': 'application/json',
-    'Prefer': options.prefer || 'return=representation',
-    ...(options.headers || {}),
-  };
-
-  const res = await fetch(url, {
+  const isFullUrl = endpoint.startsWith('http');
+  const fetchOpts = {
     method: options.method || 'GET',
-    headers,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+    headers: options.headers || {},
+    prefer: options.prefer,
+    body: options.body ? (typeof options.body === 'string' ? options.body : JSON.stringify(options.body)) : undefined,
+  };
+  const res = isFullUrl
+    ? await fetch(endpoint, {
+        method: fetchOpts.method,
+        headers: {
+          apikey: getSupabaseAdminKey() || getSupabasePublicKey(),
+          Authorization: `Bearer ${getSupabaseAdminKey() || getSupabasePublicKey()}`,
+          'Content-Type': 'application/json',
+          Prefer: fetchOpts.prefer || 'return=representation',
+          ...fetchOpts.headers,
+        },
+        body: fetchOpts.body,
+      })
+    : await resilientSupabaseRest(endpoint, fetchOpts, 'AttendanceDaemon');
+
+  if (!res) {
+    return { ok: false, status: 401, data: null };
+  }
 
   const text = await res.text();
   let json = null;
