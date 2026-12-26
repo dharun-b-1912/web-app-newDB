@@ -11,12 +11,97 @@ import {
   generateEmployeeStatementPdf
 } from './server_report_generator.js';
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
-const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_i_pb_iFcxX0BEJFok_XfZA_gZF3W8mj';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
+const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_i_pb_iFcxX0BEJFok_XfZA_gZF3W8mj';
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const PHONE_NUMBER_ID = process.env.META_WA_PHONE_NUMBER_ID || process.env.VITE_META_WA_PHONE_NUMBER_ID || '1352826481241407';
 const ACCESS_TOKEN = process.env.META_WA_ACCESS_TOKEN || process.env.VITE_META_WA_ACCESS_TOKEN || 'EAAVABkQlajUBSjPw0ZChZCPzoO3nFz2aI2tDnnkZBOsgUquxD0Dw8NZCIOKYfCr0vk7hDfWYyIiDuWkZCzqjhwU6CwnxnumN1IDlu9pKhAKFLOMUZAmGT0gOBZBhtcXZApEUGmUSHtNC7or1Nv3z9HKHtyvSVGF3dH5J2GbVGYKzsSMiuRvmJ8KhqdSIQV0kkAZDZD';
 const API_VERSION = process.env.VITE_META_WA_API_VERSION || 'v20.0';
+
+// ── Strict Multi-Tenant Allowlist (Joy Corporate & Electra EV ONLY) ─────────
+export const WHATSAPP_BOT_ENABLED_ORG_IDS = new Set(
+  (process.env.WHATSAPP_BOT_ENABLED_ORG_IDS || '0c621892-e938-4707-9957-13534ea32c19,c5ab6b03-adde-47cc-a033-064f4c39b21e')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+);
+
+export function isOrgWhatsAppBotEnabled(organizationId) {
+  if (!organizationId) return false;
+  return WHATSAPP_BOT_ENABLED_ORG_IDS.has(String(organizationId).trim());
+}
+
+export function diagnoseMetaWhatsAppError(metaErrorPayload, windowMode = '24H_SESSION') {
+  const errObj = metaErrorPayload?.error || metaErrorPayload || {};
+  const code = Number(errObj?.code || 0);
+  const subcode = Number(errObj?.error_subcode || 0);
+  const msg = String(errObj?.message || errObj?.error_user_msg || metaErrorPayload || 'Unknown Meta API error');
+
+  if (code === 131047) {
+    return {
+      code,
+      cause: '24-hour customer service window is closed (employee has not messaged within last 24 hours).',
+      resolution: '1. Send an approved Meta template message instead of free-form text/interactive.\n2. Once the employee replies, the 24h session window re-opens automatically.',
+    };
+  }
+  if (code === 190) {
+    return {
+      code,
+      cause: 'Meta WhatsApp Access Token is expired, revoked, or invalid.',
+      resolution: '1. Generate a permanent System User token in Meta Business Manager.\n2. Update META_WA_ACCESS_TOKEN in .env / Hostinger env and restart Node.js.',
+    };
+  }
+  if (code === 132000 || code === 132001 || code === 132005 || code === 132012) {
+    return {
+      code,
+      cause: 'Non-24h WhatsApp template missing, unapproved, wrong language code, or parameter count mismatch.',
+      resolution: '1. Open Meta WhatsApp Manager → Message Templates.\n2. Confirm template status is APPROVED and body/header parameter count matches payload.',
+    };
+  }
+  if (code === 131026) {
+    return {
+      code,
+      cause: 'Message undeliverable (number not registered on WhatsApp, blocked business, or invalid format).',
+      resolution: '1. Verify employee phone number includes country code (91xxxxxxxxxx).\n2. Confirm recipient has active WhatsApp and has not blocked the business number.',
+    };
+  }
+  if (code === 130429 || code === 4 || code === 80007) {
+    return {
+      code,
+      cause: 'Meta Cloud API rate limit / throughput limit reached.',
+      resolution: '1. Reduce burst send frequency and retry after backoff.\n2. Check WABA messaging tier in Meta Business Manager.',
+    };
+  }
+  if (code === 10 || code === 200) {
+    return {
+      code,
+      cause: 'Token lacks whatsapp_business_messaging permission.',
+      resolution: '1. Assign whatsapp_business_messaging & whatsapp_business_management permissions to the System User token.',
+    };
+  }
+  return {
+    code: code || 0,
+    cause: `[${windowMode}] Meta API error${subcode ? ` (subcode ${subcode})` : ''}: ${msg}`,
+    resolution: '1. Check Meta Cloud API webhook health & META_WA_ACCESS_TOKEN.\n2. Verify template approval if sending outside the 24h window.',
+  };
+}
+
+export async function alertWhatsAppWindowFailure({ windowMode, recipient, error, orgId = null, templateName = null }) {
+  const diag = diagnoseMetaWhatsAppError(error, windowMode);
+  const masked = String(recipient || '').length >= 10
+    ? `+${String(recipient).slice(0, 2)}******${String(recipient).slice(-4)}`
+    : String(recipient || 'unknown');
+  const orgLabel =
+    orgId === '0c621892-e938-4707-9957-13534ea32c19'
+      ? 'Joy Corporate Solutions'
+      : orgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e'
+      ? 'Electra EV'
+      : orgId || 'Unresolved Org';
+
+  const summary = `WhatsApp Bot failed in ${windowMode} mode for ${orgLabel} (${masked})${templateName ? ` [template: ${templateName}]` : ''}.`;
+  const details = `Window: ${windowMode}\nError Code: ${diag.code || 'N/A'}\nCause: ${diag.cause}\nRaw: ${typeof error === 'string' ? error : JSON.stringify(error)}`;
+  await alertDevelopers(`WA_${windowMode}_${diag.code || 'ERR'}`, summary, details, diag.resolution);
+}
 
 // Upstash Serverless Redis for instant punch persistence & sub-millisecond session caching
 const UPSTASH_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.VITE_UPSTASH_REDIS_REST_URL || 'https://powerful-marmot-162532.upstash.io';
@@ -118,6 +203,9 @@ let cachedAdminToken = null;
 let adminTokenExpiresAt = 0;
 
 async function getAdminToken() {
+  if (process.env.SUPABASE_SECRET_KEY) {
+    return process.env.SUPABASE_SECRET_KEY;
+  }
   if (SUPABASE_SERVICE_ROLE_KEY) {
     return SUPABASE_SERVICE_ROLE_KEY;
   }
@@ -271,6 +359,52 @@ export async function markMetaMessageRead(messageId) {
 }
 
 // ── Meta WhatsApp Cloud API Senders ─────────────────────────────────────────
+export async function sendMetaReengagementTemplate(to, templateName = null, orgId = null) {
+  const cleanTo = normalizePhone(to);
+  const tpl = templateName || process.env.META_WA_REENGAGE_TEMPLATE || 'hello_world';
+  try {
+    const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${PHONE_NUMBER_ID}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: cleanTo,
+        type: 'template',
+        template: {
+          name: tpl,
+          language: { code: tpl === 'hello_world' ? 'en_US' : 'en' },
+        },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      await alertWhatsAppWindowFailure({
+        windowMode: 'NON_24H_TEMPLATE',
+        recipient: cleanTo,
+        error: data,
+        orgId,
+        templateName: tpl,
+      });
+      return { success: false, error: data };
+    }
+    console.log('[WhatsApp Bot Engine] Non-24h template dispatched to', cleanTo, 'WAMID:', data.messages?.[0]?.id);
+    return { success: true, messageId: data.messages?.[0]?.id, templateUsed: tpl };
+  } catch (err) {
+    await alertWhatsAppWindowFailure({
+      windowMode: 'NON_24H_TEMPLATE',
+      recipient: cleanTo,
+      error: err.message,
+      orgId,
+      templateName: tpl,
+    });
+    return { success: false, error: err.message };
+  }
+}
+
 export async function sendMetaInteractive(to, interactivePayload) {
   const cleanTo = normalizePhone(to);
   try {
@@ -292,15 +426,19 @@ export async function sendMetaInteractive(to, interactivePayload) {
     const data = await res.json();
     if (!res.ok) {
       if (data?.error?.code === 131047) {
-        console.warn(`[WhatsApp 24h Window] 24-hour customer service window closed for ${cleanTo}. Template re-engagement required.`);
+        console.warn(`[WhatsApp 24h Window] Window closed for ${cleanTo}. Falling back to Non-24h template + alerting Telegram.`);
+        await alertWhatsAppWindowFailure({ windowMode: '24H_SESSION', recipient: cleanTo, error: data });
+        return sendMetaReengagementTemplate(cleanTo);
       }
       console.error('[WhatsApp Bot Engine] Meta Send Error:', JSON.stringify(data));
+      await alertWhatsAppWindowFailure({ windowMode: '24H_SESSION', recipient: cleanTo, error: data });
       return { success: false, error: data };
     }
     console.log('[WhatsApp Bot Engine] Dispatched interactive to', cleanTo, 'WAMID:', data.messages?.[0]?.id);
     return { success: true, messageId: data.messages?.[0]?.id };
   } catch (err) {
     console.error('[WhatsApp Bot Engine] Network error:', err.message);
+    await alertWhatsAppWindowFailure({ windowMode: '24H_SESSION', recipient: cleanTo, error: err.message });
     return { success: false, error: err.message };
   }
 }
@@ -325,14 +463,18 @@ export async function sendMetaText(to, text) {
     const data = await res.json();
     if (!res.ok) {
       if (data?.error?.code === 131047) {
-        console.warn(`[WhatsApp 24h Window] 24-hour customer service window closed for ${cleanTo}. Template re-engagement required.`);
+        console.warn(`[WhatsApp 24h Window] Window closed for ${cleanTo}. Falling back to Non-24h template + alerting Telegram.`);
+        await alertWhatsAppWindowFailure({ windowMode: '24H_SESSION', recipient: cleanTo, error: data });
+        return sendMetaReengagementTemplate(cleanTo);
       }
       console.error('[WhatsApp Bot Engine] Meta Send Text Error:', JSON.stringify(data));
+      await alertWhatsAppWindowFailure({ windowMode: '24H_SESSION', recipient: cleanTo, error: data });
       return { success: false, error: data };
     }
     console.log('[WhatsApp Bot Engine] Text dispatched to', cleanTo, 'WAMID:', data.messages?.[0]?.id);
     return { success: true, messageId: data.messages?.[0]?.id };
   } catch (err) {
+    await alertWhatsAppWindowFailure({ windowMode: '24H_SESSION', recipient: cleanTo, error: err.message });
     return { success: false, error: err.message };
   }
 }
@@ -501,11 +643,23 @@ export async function sendMetaPayslipTemplate(to, params) {
     const data = await res.json();
     if (!res.ok) {
       console.warn('[WhatsApp Bot Engine] Meta Payslip Template Notice:', JSON.stringify(data));
+      await alertWhatsAppWindowFailure({
+        windowMode: 'NON_24H_TEMPLATE',
+        recipient: cleanTo,
+        error: data,
+        templateName: 'payslip',
+      });
       return { success: false, error: data };
     }
     console.log('[WhatsApp Bot Engine] Meta Payslip Template Dispatched to', cleanTo, 'WAMID:', data.messages?.[0]?.id);
     return { success: true, messageId: data.messages?.[0]?.id };
   } catch (err) {
+    await alertWhatsAppWindowFailure({
+      windowMode: 'NON_24H_TEMPLATE',
+      recipient: cleanTo,
+      error: err.message,
+      templateName: 'payslip',
+    });
     return { success: false, error: err.message };
   }
 }
@@ -514,7 +668,7 @@ export async function sendMetaPayslipTemplate(to, params) {
 export async function logCommunicationDispatch(params) {
   try {
     const token = await getAdminToken();
-    const svcKey = process.env.SUPABASE_SERVICE_ROLE_KEY || SUPABASE_KEY;
+    const svcKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || SUPABASE_KEY;
     await fetch(`${SUPABASE_URL}/rest/v1/communication_dispatch_logs`, {
       method: 'POST',
       headers: {
@@ -551,15 +705,18 @@ async function lookupEmployeeAccounts(phone) {
   const tenDigit = getTenDigit(phone);
   try {
     const cleanPhone = normalizePhone(phone);
-    const rows = await supabaseFetch(
+    const rowsRaw = await supabaseFetch(
       `employees?select=id,employee_code,first_name,last_name,phone,employment_status,designation_id,organization_id,company_id,department_id,reporting_manager_id&phone=ilike.*${tenDigit}*&employment_status=in.(ACTIVE,PROBATION)`
     );
+    // Strict Allowlist: Joy Corporate Solutions & Electra EV ONLY
+    const rows = Array.isArray(rowsRaw) ? rowsRaw.filter(r => isOrgWhatsAppBotEnabled(r.organization_id)) : [];
 
     if (!rows || rows.length === 0) {
       // Fallback: Authorize non-employee MIS Executive / HR Representatives registered in mis_report_recipients
-      const misRecs = await supabaseFetch(
+      const misRecsRaw = await supabaseFetch(
         `mis_report_recipients?select=id,name,designation,email,phone,organization_id,department_id,role_type,allow_bot_self_service&is_active=eq.true&is_verified=eq.true&or=(phone.eq.${cleanPhone},phone.eq.${tenDigit},phone.eq.91${tenDigit})`
       );
+      const misRecs = Array.isArray(misRecsRaw) ? misRecsRaw.filter(r => isOrgWhatsAppBotEnabled(r.organization_id)) : [];
       if (!misRecs || misRecs.length === 0) return [];
 
       const resolvedExecs = [];
