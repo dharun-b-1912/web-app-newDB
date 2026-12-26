@@ -340,7 +340,7 @@ async function notifyReportingManager(
     // 2. Trigger Authoritative Notification Dispatcher to flush outbox immediately
     try {
       const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-      const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SECRET_KEY') || '';
+      const supabaseKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
       fetch(`${supabaseUrl}/functions/v1/notification-dispatcher`, {
         method: 'POST',
         headers: {
@@ -363,7 +363,7 @@ async function notifyReportingManager(
 // --------------------------------------------------------------------------
 function getSupabaseAdmin() {
   const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-  const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SECRET_KEY') || '';
+  const supabaseKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
   return createClient(supabaseUrl, supabaseKey);
 }
 
@@ -690,7 +690,7 @@ serve(async (req: Request) => {
 
     // Create authoritative Supabase Admin Client
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SECRET_KEY') || '';
+    const supabaseKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     // --------------------------------------------------------------------------
@@ -707,38 +707,50 @@ serve(async (req: Request) => {
     if (isSync) {
       const targetSn = (url.searchParams.get('sn') || jsonBody?.sn || sn || 'JNP2263200782').trim();
       const commandText = url.searchParams.get('raw_cmd') || jsonBody?.raw_cmd || `C:1001:CHECK\nC:1002:DATA QUERY ATTLOG`;
-      await redisSet(`adms_cmd_queue:${targetSn}`, commandText, 86400);
-      // Also clear auto lock so periodic sync can proceed immediately
-      await redisDel(`adms_auto_lock:${targetSn}`);
-      // Postgres fallback queue (works even if Redis is over quota)
+
+      // 1. Primary durable queue: dedicated indexed Postgres table (zero Redis quota dependency)
+      let queuedInDb = false;
+      let queuedId: string | null = null;
       try {
         const { data: devRow } = await supabase
           .from('biometric_devices')
           .select('organization_id')
           .eq('serial_number', targetSn)
           .maybeSingle();
-        if (devRow?.organization_id) {
-          await supabase.from('attendance_ingestion_audit_logs').insert({
-            organization_id: devRow.organization_id,
-            source: 'ADMS_CMD',
-            punch_type: 'BIOMETRIC',
-            verification_mode: 'FACE',
-            device_id: targetSn,
-            event_timestamp: new Date().toISOString(),
-            received_at: new Date().toISOString(),
-            accepted: false,
-            outcome: 'QUEUED_CMD',
-            reason: `Queued ADMS command for ${targetSn}`,
-            raw_payload: { command: commandText },
-          });
+
+        const { data: inserted, error: insErr } = await supabase
+          .from('adms_command_queue')
+          .insert({
+            organization_id: devRow?.organization_id || null,
+            device_serial: targetSn,
+            command_text: commandText,
+            status: 'PENDING',
+          })
+          .select('id')
+          .single();
+
+        if (!insErr && inserted?.id) {
+          queuedInDb = true;
+          queuedId = inserted.id;
+        } else if (insErr) {
+          console.warn('[ADMS-EDGE] adms_command_queue insert notice:', insErr.message);
         }
       } catch (qErr) {
-        console.warn('[ADMS-EDGE] Postgres queue fallback insert notice:', qErr);
+        console.warn('[ADMS-EDGE] adms_command_queue insert exception:', qErr);
       }
-      console.log(`[ADMS-EDGE] 📥 Command queued for terminal ${targetSn} (length: ${commandText.length} bytes)`);
+
+      // 2. Best-effort Upstash Redis mirror (only if DB queue didn't succeed or for legacy readers)
+      if (!queuedInDb) {
+        await redisSet(`adms_cmd_queue:${targetSn}`, commandText, 86400);
+        await redisDel(`adms_auto_lock:${targetSn}`);
+      }
+
+      console.log(`[ADMS-EDGE] 📥 Command queued for terminal ${targetSn} (db=${queuedInDb}, len=${commandText.length})`);
       return new Response(JSON.stringify({
         success: true,
         sn: targetSn,
+        queue: queuedInDb ? 'adms_command_queue' : 'redis_fallback',
+        queue_id: queuedId,
         message: `Sync command successfully queued for biometric terminal ${targetSn}. It will be picked up on its next poll (<= 10 seconds).`,
         command: commandText.length > 500 ? `${commandText.slice(0, 500)}... (${commandText.split('\n').length} commands)` : commandText,
       }), {
@@ -1715,48 +1727,63 @@ serve(async (req: Request) => {
       await redisSet(`adms_last_getrequest:${sn}`, new Date().toISOString(), 86400);
     }
 
-    // A. Check if explicit command is queued in Upstash Redis (or Postgres fallback)
+    // A. Check dedicated indexed adms_command_queue table FIRST (O(log N), zero Redis dependency)
     const queueKey = `adms_cmd_queue:${sn}`;
-    let queuedCmd = sn ? await redisGet(queueKey) : null;
-    let pgCmdRowId: string | null = null;
-    if (!queuedCmd && sn) {
+    let queuedCmd: string | null = null;
+    let dbCmdRowId: string | null = null;
+    let dbCmdAttempts = 0;
+
+    if (sn) {
       try {
-        const { data: pgCmd } = await supabase
-          .from('attendance_ingestion_audit_logs')
-          .select('id, raw_payload')
-          .eq('device_id', sn)
-          .eq('outcome', 'QUEUED_CMD')
-          .eq('accepted', false)
+        const { data: qRow } = await supabase
+          .from('adms_command_queue')
+          .select('id, command_text, attempts')
+          .eq('device_serial', sn)
+          .eq('status', 'PENDING')
           .order('created_at', { ascending: true })
           .limit(1)
           .maybeSingle();
-        if (pgCmd?.raw_payload?.command) {
-          queuedCmd = String(pgCmd.raw_payload.command);
-          pgCmdRowId = pgCmd.id;
+        if (qRow?.command_text) {
+          queuedCmd = String(qRow.command_text);
+          dbCmdRowId = qRow.id;
+          dbCmdAttempts = Number(qRow.attempts || 0);
         }
       } catch (_) {}
     }
 
+    // Secondary legacy fallback: Upstash Redis (only if dedicated table is empty/not migrated yet)
+    if (!queuedCmd && sn) {
+      queuedCmd = await redisGet(queueKey);
+    }
+
     if (queuedCmd) {
       const allLines = queuedCmd.split('\n').filter((l: string) => l.trim().length > 0);
-      // Chunk max 12 commands per poll so eSSL MB160 embedded buffer never overflows (< 1000 bytes)
+      // Chunk max 12 commands per poll so eSSL embedded buffer never overflows (< 1000 bytes)
       const batchSize = 12;
       const currentBatch = allLines.slice(0, batchSize).join('\n');
       const remaining = allLines.slice(batchSize).join('\n');
 
-      if (remaining.length > 0) {
-        await redisSet(queueKey, remaining, 604800);
-        if (pgCmdRowId) {
-          await supabase.from('attendance_ingestion_audit_logs')
-            .update({ raw_payload: { command: remaining } })
-            .eq('id', pgCmdRowId);
+      if (dbCmdRowId) {
+        if (remaining.length > 0) {
+          await supabase
+            .from('adms_command_queue')
+            .update({ command_text: remaining, attempts: dbCmdAttempts + 1 })
+            .eq('id', dbCmdRowId);
+        } else {
+          await supabase
+            .from('adms_command_queue')
+            .update({
+              status: 'DISPATCHED',
+              attempts: dbCmdAttempts + 1,
+              dispatched_at: new Date().toISOString(),
+            })
+            .eq('id', dbCmdRowId);
         }
       } else {
-        await redisDel(queueKey);
-        if (pgCmdRowId) {
-          await supabase.from('attendance_ingestion_audit_logs')
-            .update({ accepted: true, reason: `Dispatched ADMS command to ${sn}` })
-            .eq('id', pgCmdRowId);
+        if (remaining.length > 0) {
+          await redisSet(queueKey, remaining, 604800);
+        } else {
+          await redisDel(queueKey);
         }
       }
 
