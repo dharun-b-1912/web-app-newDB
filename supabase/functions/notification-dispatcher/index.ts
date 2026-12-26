@@ -16,6 +16,14 @@ const corsHeaders = {
 let cachedAccessToken: string | null = null;
 let cachedTokenExpiry = 0;
 
+function toBase64Url(input: string | Uint8Array): string {
+  const b64 =
+    typeof input === "string"
+      ? btoa(input)
+      : btoa(String.fromCharCode(...input));
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 async function getFirebaseAccessToken(): Promise<string> {
   if (cachedAccessToken && Date.now() < cachedTokenExpiry) return cachedAccessToken;
   const saJson = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
@@ -23,8 +31,9 @@ async function getFirebaseAccessToken(): Promise<string> {
 
   const sa: FirebaseServiceAccount = JSON.parse(saJson);
   const now = Math.floor(Date.now() / 1000);
-  const header = btoa(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claimSet = btoa(
+  // Proper RFC 7515 Base64URL encoding prevents intermittent Google OAuth invalid_grant errors
+  const header = toBase64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claimSet = toBase64Url(
     JSON.stringify({
       iss: sa.client_email,
       scope: "https://www.googleapis.com/auth/firebase.messaging",
@@ -52,10 +61,7 @@ async function getFirebaseAccessToken(): Promise<string> {
     cryptoKey,
     new TextEncoder().encode(dataToSign)
   );
-  const jwt = `${dataToSign}.${btoa(String.fromCharCode(...new Uint8Array(sig)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "")}`;
+  const jwt = `${dataToSign}.${toBase64Url(new Uint8Array(sig))}`;
 
   const resp = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -136,7 +142,9 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const secretKey = Deno.env.get("SUPABASE_SECRET_KEY") || "";
+    const legacyServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const serviceKey = secretKey || legacyServiceKey;
     const supabase = createClient(supabaseUrl, serviceKey);
 
     const authHeader = req.headers.get("authorization") || "";
@@ -147,7 +155,8 @@ serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    if (token !== serviceKey) {
+    const isAdminToken = (secretKey && token === secretKey) || (legacyServiceKey && token === legacyServiceKey);
+    if (!isAdminToken) {
       const { data: userRes, error: userErr } = await supabase.auth.getUser(token);
       if (userErr || !userRes?.user) {
         return new Response(JSON.stringify({ error: "Unauthorized: Invalid token" }), {
@@ -278,13 +287,37 @@ serve(async (req) => {
         continue;
       }
 
-      // Resolve recipient's employee id (if any) to check both auth_user_id and employee_id of the RECIPIENT
+      // Resolve recipient's employee id and profile strictly within item.organization_id
       let recipientEmployeeId: string | null = null;
-      const { data: recEmp } = await supabase
+      if (item.organization_id) {
+        const { data: recProf } = await supabase
+          .from("user_profiles")
+          .select("id, auth_user_id, organization_id")
+          .or(`id.eq.${recipientUserId},auth_user_id.eq.${recipientUserId}`)
+          .maybeSingle();
+        if (recProf?.organization_id && recProf.organization_id !== item.organization_id) {
+          await supabase
+            .from("notification_outbox")
+            .update({
+              delivery_status: "SKIPPED",
+              last_attempt_at: nowIso,
+              error_details: "Cross-organization recipient blocked",
+              updated_at: nowIso,
+            })
+            .eq("id", item.id);
+          skipped++;
+          continue;
+        }
+      }
+
+      let empQuery = supabase
         .from("employees")
         .select("id")
-        .or(`user_id.eq.${recipientUserId},id.eq.${recipientUserId}`)
-        .maybeSingle();
+        .or(`user_id.eq.${recipientUserId},id.eq.${recipientUserId}`);
+      if (item.organization_id) {
+        empQuery = empQuery.eq("organization_id", item.organization_id);
+      }
+      const { data: recEmp } = await empQuery.maybeSingle();
 
       if (recEmp?.id) {
         recipientEmployeeId = recEmp.id;
@@ -294,6 +327,10 @@ serve(async (req) => {
         .from("employee_device_tokens")
         .select("id, fcm_token")
         .eq("token_status", "ACTIVE");
+
+      if (item.organization_id) {
+        tokenQuery = tokenQuery.eq("organization_id", item.organization_id);
+      }
 
       if (recipientEmployeeId) {
         tokenQuery = tokenQuery.or(`auth_user_id.eq.${recipientUserId},employee_id.eq.${recipientEmployeeId}`);
@@ -323,6 +360,7 @@ serve(async (req) => {
 
       const stringData: Record<string, string> = {
         outbox_id: String(item.id),
+        organization_id: String(item.organization_id || ""),
         event_type: String(item.event_type || ""),
         category: String(item.category || "ATTENDANCE"),
         action_url: String(item.action_url || "/attendance"),

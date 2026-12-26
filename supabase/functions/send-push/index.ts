@@ -37,6 +37,14 @@ interface FCMTarget {
 let accessToken: string | null = null;
 let tokenExpiry = 0;
 
+function toBase64Url(input: string | Uint8Array): string {
+  const b64 =
+    typeof input === "string"
+      ? btoa(input)
+      : btoa(String.fromCharCode(...input));
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 async function getFirebaseAccessToken(): Promise<string> {
   if (accessToken && Date.now() < tokenExpiry) return accessToken;
 
@@ -47,8 +55,9 @@ async function getFirebaseAccessToken(): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const expiry = now + 3600;
 
-  const header = btoa(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claimSet = btoa(
+  // Proper RFC 7515 Base64URL encoding prevents intermittent Google OAuth invalid_grant errors
+  const header = toBase64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claimSet = toBase64Url(
     JSON.stringify({
       iss: sa.client_email,
       scope: "https://www.googleapis.com/auth/firebase.messaging",
@@ -82,10 +91,7 @@ async function getFirebaseAccessToken(): Promise<string> {
     new TextEncoder().encode(dataToSign)
   );
 
-  const jwt = `${dataToSign}.${btoa(String.fromCharCode(...new Uint8Array(signature)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "")}`;
+  const jwt = `${dataToSign}.${toBase64Url(new Uint8Array(signature))}`;
 
   const resp = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -176,7 +182,7 @@ serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SECRET_KEY") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     // Developer Test Isolation Gate
@@ -212,11 +218,13 @@ serve(async (req) => {
 
     const notificationTag = `joy_${dedupSource}`;
 
+    const targetOrgId = body?.organization_id || extraData?.organization_id || null;
     const stringData: Record<string, string> = {
       title: String(title),
       body: String(messageBody),
       message: String(messageBody),
       route: String(route || "home"),
+      ...(targetOrgId ? { organization_id: String(targetOrgId) } : {}),
       dedup_key: notificationTag,
       timestamp: String(Date.now()),
       ...(extraData ? Object.fromEntries(
@@ -271,22 +279,26 @@ serve(async (req) => {
     }
 
     if (employee_id) {
-      const { data: dt } = await supabase
+      let q1 = supabase
         .from("employee_device_tokens")
         .select("fcm_token, updated_at")
         .eq("employee_id", employee_id)
-        .order("updated_at", { ascending: false });
+        .eq("token_status", "ACTIVE");
+      if (targetOrgId) q1 = q1.eq("organization_id", targetOrgId);
+      const { data: dt } = await q1.order("updated_at", { ascending: false });
       if (dt && dt.length > 0) {
         tokens.push(dt[0].fcm_token);
       }
     }
 
     if (auth_user_id) {
-      const { data: dt2 } = await supabase
+      let q2 = supabase
         .from("employee_device_tokens")
         .select("fcm_token, updated_at")
         .eq("auth_user_id", auth_user_id)
-        .order("updated_at", { ascending: false });
+        .eq("token_status", "ACTIVE");
+      if (targetOrgId) q2 = q2.eq("organization_id", targetOrgId);
+      const { data: dt2 } = await q2.order("updated_at", { ascending: false });
       if (dt2 && dt2.length > 0) {
         tokens.push(dt2[0].fcm_token);
       }
