@@ -253,6 +253,57 @@ function namesCompatible(deviceName: string, emp: any): boolean {
   return false;
 }
 
+/**
+ * Non-blocking silent FCM wakeup push triggered on biometric CHECK_IN / CHECK_OUT.
+ * Strictly gated on organization_addon_entitlements (addon_key = 'shift_tracking').
+ * Never throws or delays the ADMS OK response to the biometric terminal.
+ */
+async function triggerSilentShiftTrackingPush(
+  supabase: any,
+  emp: { id: string },
+  punchType: 'CHECK_IN' | 'CHECK_OUT',
+  organizationId: string
+): Promise<void> {
+  try {
+    const { data: ent } = await supabase
+      .from('organization_addon_entitlements')
+      .select('is_enabled')
+      .eq('organization_id', organizationId)
+      .eq('addon_key', 'shift_tracking')
+      .maybeSingle();
+
+    if (ent?.is_enabled !== true) return;
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+    const adminKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    if (!supabaseUrl || !adminKey) return;
+
+    const action = punchType === 'CHECK_IN' ? 'BIOMETRIC_PUNCH_IN' : 'BIOMETRIC_PUNCH_OUT';
+    fetch(`${supabaseUrl}/functions/v1/send-push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminKey}`,
+        apikey: adminKey,
+      },
+      body: JSON.stringify({
+        employee_id: emp.id,
+        organization_id: organizationId,
+        title: '',
+        body: '',
+        silent: true,
+        data: {
+          silent: 'true',
+          action,
+          type: action,
+          employee_id: emp.id,
+          organization_id: organizationId,
+        },
+      }),
+    }).catch(() => {});
+  } catch (_) {}
+}
+
 async function notifyReportingManager(
   supabase: any,
   emp: any,
@@ -1410,6 +1461,7 @@ serve(async (req: Request) => {
 
               // Dispatch instant push & in-app alert to reporting manager
               await notifyReportingManager(supabase, emp, 'CHECK_OUT', timeFormatted, organizationId);
+          await triggerSilentShiftTrackingPush(supabase, emp, 'CHECK_OUT', organizationId);
 
               console.log(`[ADMS-EDGE] 🌙 Shift checkout reconciled for ${emp.first_name} on shift ${yesterdayDate} at ${timeFormatted} (${yHours}h ${yMins}m worked, ${Math.floor(yOvertimeMins / 60)}h ${yOvertimeMins % 60}m OT).`);
               parsedCount++;
@@ -1498,6 +1550,7 @@ serve(async (req: Request) => {
 
             // Dispatch instant push & in-app alert to reporting manager
             await notifyReportingManager(supabase, emp, 'CHECK_IN', timeFormatted, organizationId);
+          await triggerSilentShiftTrackingPush(supabase, emp, 'CHECK_IN', organizationId);
           }
           parsedCount++;
           continue;
@@ -1549,6 +1602,7 @@ serve(async (req: Request) => {
 
           // Dispatch instant push & in-app alert to reporting manager
           await notifyReportingManager(supabase, emp, 'CHECK_IN', timeFormatted, organizationId);
+          await triggerSilentShiftTrackingPush(supabase, emp, 'CHECK_IN', organizationId);
           parsedCount++;
           continue;
         }
@@ -1673,6 +1727,7 @@ serve(async (req: Request) => {
         // Dispatch instant push & in-app alert to reporting manager
         if (!alreadyHadCheckout) {
           await notifyReportingManager(supabase, emp, 'CHECK_OUT', timeFormatted, organizationId);
+          await triggerSilentShiftTrackingPush(supabase, emp, 'CHECK_OUT', organizationId);
         }
 
         parsedCount++;
