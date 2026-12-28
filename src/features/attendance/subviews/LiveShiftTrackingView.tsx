@@ -41,6 +41,7 @@ import {
   shiftTrackingService,
   EmployeeLiveLocation,
   EmployeeLocationTrail,
+  resolveDeviceHealthBadge,
 } from '../../../services/location/shiftTrackingService';
 import {
   reverseGeocode,
@@ -53,6 +54,7 @@ import {
 import {
   getEmployeeAvatarUrl,
 } from '../../../utils/snapchatAvatarHelper';
+import { useTenant } from '../../../hooks/useTenant';
 
 // Enterprise Travel Conveyance Reimbursement Rate (₹6.00 / km standard field travel rate)
 export const TRAVEL_REIMBURSEMENT_RATE_PER_KM = 6.0;
@@ -253,6 +255,8 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
   onOpenEmployeeProfile,
 }) => {
   const { showToast } = useToast();
+  const { organization, activeLegalEntity } = useTenant();
+  const activeOrgId = organization?.id || activeLegalEntity?.organization_id || '';
 
   const [liveEmployees, setLiveEmployees] = useState<EmployeeLiveLocation[]>([]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -371,8 +375,8 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
     const bounds = new window.google.maps.LatLngBounds();
     let count = 0;
     liveEmployees.forEach((emp) => {
-      // Only fit bounds around employees actively transmitting live GPS today
-      if (emp.has_live_ping && !emp.is_on_leave && emp.latitude && emp.longitude && emp.latitude !== 0) {
+      // Fit bounds around all non-leave employees with valid coordinates (live or last known)
+      if (!emp.is_on_leave && emp.status !== 'on_leave' && emp.latitude && emp.longitude && emp.latitude !== 0) {
         bounds.extend(new window.google.maps.LatLng(emp.latitude, emp.longitude));
         count++;
       }
@@ -394,7 +398,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
   const loadLiveLocations = useCallback(async (silent: boolean = false) => {
     if (!silent) setIsLoading(true);
     try {
-      const data = await shiftTrackingService.getLiveLocations();
+      const data = await shiftTrackingService.getLiveLocations(activeOrgId || undefined);
       setLiveEmployees(data);
       if (data.length > 0) {
         setSelectedEmployeeId((prev) => {
@@ -453,7 +457,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
     loadLiveLocations();
 
     // Subscribe to live telemetry push on employee_live_locations & attendance_punches
-    const unsubLive = shiftTrackingService.subscribeLiveUpdates('', () => {
+    const unsubLive = shiftTrackingService.subscribeLiveUpdates(activeOrgId, () => {
       loadLiveLocations(true);
     });
 
@@ -463,7 +467,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
     }, 30000);
 
     // Subscribe to real-time breadcrumb trail additions
-    const unsubTrails = shiftTrackingService.subscribeTrailUpdates('', (newTrail) => {
+    const unsubTrails = shiftTrackingService.subscribeTrailUpdates(activeOrgId, (newTrail) => {
       const currentSelected = selectedEmployeeIdRef.current;
       if (currentSelected && newTrail.employee_id === currentSelected) {
         setTrails((prev) => {
@@ -478,7 +482,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
       clearInterval(livePollTimer);
       unsubTrails();
     };
-  }, [loadLiveLocations]);
+  }, [loadLiveLocations, activeOrgId]);
 
   useEffect(() => {
     if (selectedEmployeeId) {
@@ -528,11 +532,10 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
 
     const now = Date.now();
     const staleToPing = liveEmployees.filter((emp) => {
-      // Must be currently clocked in on shift today
-      const isClockedInToday = emp.status !== 'clocked_out' && !emp.is_on_leave && emp.latitude !== 0;
-      // Stale or missing live telemetry (last ping > 15m ago or only initial check-in punch)
+      // Ping all non-leave, non-clocked-out staff who don't have a fresh live ping (<15m)
+      const isEligible = emp.status !== 'clocked_out' && !emp.is_on_leave;
       const isStale = !emp.has_live_ping || emp.is_stale === true || (emp.minutes_since_ping && emp.minutes_since_ping > 15);
-      if (!isClockedInToday || !isStale) return false;
+      if (!isEligible || !isStale) return false;
 
       // 10-minute cooldown per device to prevent battery depletion
       const lastPingTime = autoPingCooldownRef.current.get(emp.employee_id) || 0;
@@ -1097,10 +1100,10 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
       // Rule 2: Must have valid coordinates
       if (!emp.latitude || !emp.longitude || emp.latitude === 0) return;
 
-      // Rule 3: Only employees actively transmitting live GPS today appear on the live radar!
-      // In Fleet Overview mode, offline staff are NEVER plotted to avoid showing stale locations.
+      // Rule 3: In Fleet Overview mode, plot ALL non-leave staff who have coordinates (live or last known).
+      // In single-employee mode, plot live staff + the currently selected employee.
       if (!emp.has_live_ping) {
-        if (isFleetOverview || emp.employee_id !== activeEmployee?.employee_id) return;
+        if (!isFleetOverview && emp.employee_id !== activeEmployee?.employee_id) return;
       }
 
       // Rule 4: Filter pins according to selected tab (unless in Fleet Overview mode, which shows all active live fleet):
@@ -1168,11 +1171,17 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
   }, [liveEmployees]);
 
   const handleRefresh = async () => {
+    const pingTargets = liveEmployees
+      .filter((e) => !e.is_on_leave && e.status !== 'clocked_out' && (!e.has_live_ping || (e.minutes_since_ping ?? 99) > 5))
+      .map((e) => e.employee_id);
+    if (pingTargets.length > 0) {
+      shiftTrackingService.batchPingDevices(pingTargets).catch(() => {});
+    }
     await loadLiveLocations();
     if (selectedEmployeeId) {
       await loadEmployeeTrails(selectedEmployeeId);
     }
-    showToast('Telemetry refreshed from live GPS streams!', 'success');
+    showToast('Telemetry refreshed & live GPS sync requested for staff!', 'success');
   };
 
   const openInGoogleMaps = (lat: number, lng: number) => {
@@ -1303,7 +1312,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                     ? `Moving (${counts.moving})`
                     : status === 'on_leave'
                     ? `On Leave (${counts.onLeave})`
-                    : `Awaiting GPS (${counts.offline})`}
+                    : `Last / Standby (${counts.offline})`}
                 </button>
               ))}
             </div>
@@ -1396,9 +1405,24 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                                 Shift ended / Clocked out
                               </span>
                             ) : emp.is_in_office ? (
-                              <span className="text-teal-700 font-semibold flex items-center gap-1">
+                              <span className="text-teal-700 font-semibold flex items-center gap-1 flex-wrap">
                                 <Building2 className="w-3 h-3 text-teal-600" />
                                 In Office • Biometric ({emp.last_pinged_at ? new Date(emp.last_pinged_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Checked In'})
+                                {(() => {
+                                  const hb = resolveDeviceHealthBadge(emp);
+                                  if (hb.code === 'TRACKING_LIVE') return null;
+                                  const cls =
+                                    hb.tone === 'rose'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : hb.tone === 'amber'
+                                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200';
+                                  return (
+                                    <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold leading-none ${cls}`}>
+                                      {hb.label}
+                                    </span>
+                                  );
+                                })()}
                               </span>
                             ) : hasLive ? (
                               <>
@@ -1419,12 +1443,16 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                             ) : emp.is_stale && emp.latitude !== 0 ? (
                               <span className="text-amber-800 font-medium flex items-center gap-1">
                                 <Clock className="w-3 h-3 text-amber-600" />
-                                Check-in point ({emp.minutes_since_ping ? `${Math.floor(emp.minutes_since_ping / 60)}h ago` : 'Morning'})
+                                {emp.minutes_since_ping != null && emp.minutes_since_ping >= 1440
+                                  ? `Last known • ${Math.floor(emp.minutes_since_ping / 1440)}d ago`
+                                  : emp.minutes_since_ping != null && emp.minutes_since_ping >= 60
+                                  ? `Last ping • ${Math.floor(emp.minutes_since_ping / 60)}h ago`
+                                  : 'Last known location'}
                               </span>
                             ) : (
                               <span className="text-gray-400 italic flex items-center gap-1">
                                 <Radio className="w-3 h-3 text-gray-300" />
-                                Awaiting mobile check-in
+                                No GPS ping yet
                               </span>
                             )}
                           </div>
@@ -1458,11 +1486,11 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                         ) : emp.is_stale && emp.latitude !== 0 ? (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                            Check-In Point
+                            Last Location
                           </span>
                         ) : (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500 border border-gray-200">
-                            Awaiting Punch
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                            Standby
                           </span>
                         )}
                         <div className="text-[9px] text-gray-400 mt-1">
@@ -1647,8 +1675,8 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                     <span>
                       {activeEmployee.is_stale && activeEmployee.latitude !== 0 ? (
                         <>
-                          <strong>Morning Check-In Point ({activeEmployee.last_pinged_at ? new Date(activeEmployee.last_pinged_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Earlier'}{activeEmployee.minutes_since_ping ? ` • ${Math.floor(activeEmployee.minutes_since_ping / 60)}h ago` : ''}): </strong>
-                          Phone has not transmitted background GPS recently. Showing check-in point.
+                          <strong>Last Known Location ({activeEmployee.last_pinged_at ? new Date(activeEmployee.last_pinged_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Earlier'}): </strong>
+                          Showing most recent recorded GPS coordinate.
                           {autoPingCooldownRef.current.has(activeEmployee.employee_id) && (
                             <span className="ml-1 text-emerald-700 font-medium">(Auto-sync signal dispatched in background)</span>
                           )}
@@ -1656,12 +1684,12 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                       ) : activeEmployee.latitude !== 0 ? (
                         <>
                           <strong>Last Known Position: </strong>
-                          Recorded earlier. Awaiting live mobile GPS transmission for today.
+                          Recorded earlier. Requesting live mobile GPS transmission.
                         </>
                       ) : (
                         <>
-                          <strong>Awaiting Mobile Clock-In: </strong>
-                          No device GPS coordinates received yet today. Real-time GPS stream activates when the employee clocks in.
+                          <strong>Standby / No GPS Fix Yet: </strong>
+                          No device GPS coordinates recorded yet. Click Ping Device GPS to request current location.
                         </>
                       )}
                     </span>
@@ -1684,7 +1712,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                       <span>{isPingingDevice ? 'Pinging...' : 'Ping Device GPS'}</span>
                     </button>
                     <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 font-bold shrink-0">
-                      {activeEmployee.is_stale ? 'Check-In Location' : 'Awaiting GPS'}
+                      {activeEmployee.is_stale ? 'Last Known Location' : 'Standby'}
                     </Badge>
                   </div>
                 </div>
@@ -1851,7 +1879,7 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                       title="View all employees simultaneously on one company map (Snap Map style)"
                     >
                       <Users className="w-3.5 h-3.5" />
-                      <span>View All Live ({liveEmployees.filter((e) => e.has_live_ping && !e.is_on_leave && e.latitude !== 0).length})</span>
+                      <span>View All Staff ({liveEmployees.filter((e) => !e.is_on_leave && e.status !== 'on_leave' && e.latitude !== 0).length})</span>
                     </button>
 
                     <div className="w-px h-4 bg-gray-200 mx-0.5" />

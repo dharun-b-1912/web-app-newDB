@@ -1,6 +1,6 @@
 // src/services/location/shiftTrackingService.ts
 // ============================================================================
-// Joy PeopleHR — Enterprise Employee Shift Location & Route Tracking Service
+// Joy PeopleHR â€” Enterprise Employee Shift Location & Route Tracking Service
 // Manages real-time employee GPS tracking data, displacement breadcrumbs (>50m),
 // and Supabase Realtime channel subscriptions for HR live radar.
 // ============================================================================
@@ -40,8 +40,39 @@ export interface EmployeeLiveLocation {
   location_name?: string;
   is_in_office?: boolean;
   check_in_time?: string;
+  gps_enabled?: boolean | null;
+  location_permission?: string | null;
+  battery_unrestricted?: boolean | null;
+  app_version?: string | null;
+  health_updated_at?: string | null;
+  has_active_app_token?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface DeviceHealthBadge {
+  code: 'TRACKING_LIVE' | 'GPS_OFF' | 'PERMISSION_DENIED' | 'BATTERY_OPTIMIZED' | 'NETWORK_OFFLINE' | 'NO_APP';
+  label: string;
+  tone: 'emerald' | 'amber' | 'rose' | 'slate';
+}
+
+export function resolveDeviceHealthBadge(emp: EmployeeLiveLocation): DeviceHealthBadge {
+  if (emp.has_live_ping && !emp.is_stale && (emp.minutes_since_ping ?? 999) <= 3) {
+    return { code: 'TRACKING_LIVE', label: 'Tracking Live', tone: 'emerald' };
+  }
+  if (emp.gps_enabled === false) {
+    return { code: 'GPS_OFF', label: 'GPS Turned Off', tone: 'rose' };
+  }
+  if (emp.location_permission && emp.location_permission !== 'always' && emp.location_permission !== 'unknown') {
+    return { code: 'PERMISSION_DENIED', label: 'Bg Permission Off', tone: 'rose' };
+  }
+  if (emp.battery_unrestricted === false && (emp.is_stale || (emp.minutes_since_ping ?? 999) > 10)) {
+    return { code: 'BATTERY_OPTIMIZED', label: 'Battery Saver', tone: 'amber' };
+  }
+  if (emp.has_active_app_token === false && !emp.has_live_ping) {
+    return { code: 'NO_APP', label: 'No Active App', tone: 'slate' };
+  }
+  return { code: 'NETWORK_OFFLINE', label: 'Network / Stale', tone: 'amber' };
 }
 
 export interface EmployeeLocationTrail {
@@ -84,7 +115,7 @@ class ShiftTrackingService {
       // 5. Fetch approved & pending leave requests covering today (to honor employee leave privacy)
       // 6. Fetch canonical daily attendance records for today (to detect leave / clock-out states)
       const db = supabaseAdmin || supabase;
-      const [liveRes, empRes, deptRes, locRes, punchRes, leaveRes, dailyRes] = await Promise.all([
+      const [liveRes, empRes, deptRes, locRes, punchRes, gpsPunchRes, leaveRes, dailyRes] = await Promise.all([
         db
           .from('employee_live_locations')
           .select('*')
@@ -112,8 +143,16 @@ class ShiftTrackingService {
           .eq('is_active', true),
         db
           .from('attendance_punches')
-          .select('id, employee_id, punch_time, punch_type, latitude, longitude, accuracy_meters, punch_source, created_at, location_authorized')
+          .select('id, employee_id, punch_time, punch_type, latitude, longitude, accuracy_meters, punch_source, created_at, location_authorized, work_location_id')
           .eq('organization_id', orgId)
+          .order('created_at', { ascending: false })
+          .limit(500),
+        db
+          .from('attendance_punches')
+          .select('id, employee_id, punch_time, punch_type, latitude, longitude, accuracy_meters, punch_source, created_at, location_authorized, work_location_id')
+          .eq('organization_id', orgId)
+          .not('latitude', 'is', null)
+          .not('longitude', 'is', null)
           .order('created_at', { ascending: false })
           .limit(250),
         db
@@ -126,7 +165,7 @@ class ShiftTrackingService {
           .neq('status', 'CANCELLED'),
         db
           .from('attendance_daily')
-          .select('id, employee_id, status, attendance_date, first_check_in, last_check_out')
+          .select('id, employee_id, status, attendance_date, first_check_in, last_check_out, check_in_work_location_id, check_in_location_name')
           .eq('organization_id', orgId)
           .eq('attendance_date', todayStr),
       ]);
@@ -142,12 +181,20 @@ class ShiftTrackingService {
         }
       });
 
-      // Index punches by employee_id — first punch encountered is the most recent
+      // Index punches by employee_id â€” first punch encountered is the most recent
       const punchMap = new Map<string, any>();
       (punchRes.data || []).forEach((p: any) => {
         const k = String(p.employee_id).toLowerCase();
         if (!punchMap.has(k)) {
           punchMap.set(k, p);
+        }
+      });
+
+      const gpsPunchMap = new Map<string, any>();
+      (gpsPunchRes.data || []).forEach((p: any) => {
+        const k = String(p.employee_id).toLowerCase();
+        if (!gpsPunchMap.has(k)) {
+          gpsPunchMap.set(k, p);
         }
       });
 
@@ -199,6 +246,7 @@ class ShiftTrackingService {
                          liveMap.get(empCodeNormKey) || 
                          (empUserIdKey ? liveMap.get(empUserIdKey) : undefined);
         const latestPunch = punchMap.get(empIdKey);
+        const latestGpsPunch = gpsPunchMap.get(empIdKey) || (latestPunch?.latitude != null ? latestPunch : undefined);
         const leaveRecord = leaveMap.get(empIdKey);
         const dailyRecord = dailyMap.get(empIdKey);
 
@@ -242,13 +290,34 @@ class ShiftTrackingService {
           (dailyRecord && (dailyStatus === 'ON_LEAVE' || dailyStatus === 'LEAVE'))
         );
 
-        // Historical fallback coordinates (strictly for profile inspection when offline, never plotted on fleet radar)
-        const lastKnownLat = latestPunch?.latitude != null
-          ? Number(latestPunch.latitude)
-          : (livePing?.latitude != null ? Number(livePing.latitude) : undefined);
-        const lastKnownLng = latestPunch?.longitude != null
-          ? Number(latestPunch.longitude)
-          : (livePing?.longitude != null ? Number(livePing.longitude) : undefined);
+        const isGooglePlexEmulator = (lat: number, lng: number) =>
+          lat >= 37.41 && lat <= 37.43 && lng >= -122.09 && lng <= -122.07;
+
+        const rawPingLat = livePing?.latitude != null ? Number(livePing.latitude) : 0;
+        const rawPingLng = livePing?.longitude != null ? Number(livePing.longitude) : 0;
+        const hasValidLivePingCoords = rawPingLat !== 0 && rawPingLng !== 0 && !isGooglePlexEmulator(rawPingLat, rawPingLng);
+
+        const rawPunchLat = latestGpsPunch?.latitude != null ? Number(latestGpsPunch.latitude) : 0;
+        const rawPunchLng = latestGpsPunch?.longitude != null ? Number(latestGpsPunch.longitude) : 0;
+        const hasValidPunchCoords = rawPunchLat !== 0 && rawPunchLng !== 0 && !isGooglePlexEmulator(rawPunchLat, rawPunchLng);
+
+        const gpsPunchTime = latestGpsPunch && (latestGpsPunch.punch_time || latestGpsPunch.created_at)
+          ? new Date(latestGpsPunch.punch_time || latestGpsPunch.created_at).getTime()
+          : 0;
+
+        // Last known valid coordinates (prefer whichever is newer between livePing and latestGpsPunch)
+        let lastKnownLat = 0;
+        let lastKnownLng = 0;
+        let lastKnownTime = 0;
+        if (hasValidLivePingCoords && (!hasValidPunchCoords || pingTime >= gpsPunchTime)) {
+          lastKnownLat = rawPingLat;
+          lastKnownLng = rawPingLng;
+          lastKnownTime = pingTime;
+        } else if (hasValidPunchCoords) {
+          lastKnownLat = rawPunchLat;
+          lastKnownLng = rawPunchLng;
+          lastKnownTime = gpsPunchTime;
+        }
 
         // =====================================================================
         // CASE 1: EMPLOYEE IS ON LEAVE TODAY
@@ -286,9 +355,13 @@ class ShiftTrackingService {
 
         // =====================================================================
         // CASE 2: EMPLOYEE HAS CLOCKED OUT TODAY
-        // Shift has ended: tracking terminates strictly for employee privacy
+        // Shift has ended: stop live ping status, but keep last known location for HR visibility
         // =====================================================================
         if (isClockedOutToday) {
+          const checkoutTime = dailyRecord?.last_check_out
+            ? new Date(dailyRecord.last_check_out).getTime()
+            : (punchTime > 0 ? punchTime : lastKnownTime);
+          const effectiveLastTime = lastKnownTime || checkoutTime;
           return {
             id: latestPunch?.id || `clockout-${emp.id}`,
             organization_id: orgId,
@@ -298,20 +371,22 @@ class ShiftTrackingService {
             avatar_url: avatarUrl,
             gender: emp.gender,
             department_name: deptName,
-            latitude: 0,
-            longitude: 0,
-            accuracy: 0,
+            latitude: lastKnownLat,
+            longitude: lastKnownLng,
+            accuracy: Number(livePing?.accuracy || latestGpsPunch?.accuracy_meters) || 15,
             speed: 0,
             battery_level: livePing?.battery_level != null ? Number(livePing.battery_level) : undefined,
             is_charging: Boolean(livePing?.is_charging),
             is_moving: false,
             has_live_ping: false,
+            is_stale: lastKnownLat !== 0,
+            minutes_since_ping: effectiveLastTime > 0 ? Math.max(0, Math.round((now.getTime() - effectiveLastTime) / 60000)) : undefined,
             is_on_leave: false,
-            last_known_latitude: 0,
-            last_known_longitude: 0,
+            last_known_latitude: lastKnownLat,
+            last_known_longitude: lastKnownLng,
             status: 'clocked_out',
             cumulative_distance_meters: Number(livePing?.cumulative_distance_meters) || 0,
-            last_pinged_at: dailyRecord?.last_check_out || (punchTime > 0 ? new Date(punchTime).toISOString() : now.toISOString()),
+            last_pinged_at: dailyRecord?.last_check_out || (effectiveLastTime > 0 ? new Date(effectiveLastTime).toISOString() : now.toISOString()),
             created_at: now.toISOString(),
             updated_at: now.toISOString(),
           };
@@ -319,11 +394,19 @@ class ShiftTrackingService {
 
         // =====================================================================
         // CASE 3: EMPLOYEE CHECKED IN VIA BIOMETRIC OR IN-OFFICE DEVICE
-        // (Active shift in office without mobile telemetry ping)
+        // Only apply when employee has NO mobile GPS punch today and NO live ping today!
         // =====================================================================
-        const isBiometricInOffice = hasDailyCheckInToday && (!isPingToday || !livePing?.latitude);
+        const hasTodayGpsPunch = isPunchToday && Boolean(latestPunch?.latitude) && Boolean(latestPunch?.longitude);
+        const hasTodayLivePing = isPingToday && Boolean(livePing?.latitude) && Boolean(livePing?.longitude);
+        const isBiometricInOffice = hasDailyCheckInToday && !hasTodayGpsPunch && !hasTodayLivePing;
         if (isBiometricInOffice) {
-          const assignedOffice = workLocations[0] || { name: 'Joy Corporate Solutions HQ', latitude: defaultHQ.lat, longitude: defaultHQ.lng };
+          const matchedLocId = dailyRecord?.check_in_work_location_id || latestPunch?.work_location_id;
+          const assignedOffice =
+            (matchedLocId && workLocations.find((l: any) => l.id === matchedLocId)) ||
+            workLocations.find((l: any) => /\(hq\)|headquarter|corporate solutions|main office/i.test(String(l.name || ''))) ||
+            workLocations.find((l: any) => /\bhq\b|office/i.test(String(l.name || ''))) ||
+            workLocations[0] ||
+            { name: 'Joy Corporate Solutions HQ', latitude: defaultHQ.lat, longitude: defaultHQ.lng };
           const officeLat = Number(assignedOffice.latitude) || defaultHQ.lat;
           const officeLng = Number(assignedOffice.longitude) || defaultHQ.lng;
           const punchSource = latestPunch?.punch_source || (dailyRecord?.first_check_in ? 'BIOMETRIC' : 'OFFICE_PUNCH');
@@ -362,52 +445,17 @@ class ShiftTrackingService {
         }
 
         // =====================================================================
-        // CASE 4: EMPLOYEE HAS NOT CHECKED IN TODAY (OFFLINE / AWAITING SHIFT PUNCH)
-        // Privacy rule: Telemetry is strictly active during shift. If employee has not punched in today,
-        // suppress map coordinates and display as awaiting punch.
+        // CASE 4: TODAY'S LIVE PING OR TODAY'S GPS PUNCH (EVEN WITHOUT MORNING PUNCH)
+        // Always prefer the freshest GPS coordinate between today's livePing and today's punch.
         // =====================================================================
-        if (!hasDailyCheckInToday && !isPunchToday) {
-          return {
-            id: `emp-offline-${emp.id}`,
-            organization_id: orgId,
-            employee_id: emp.id,
-            employee_name: empName,
-            employee_code: emp.employee_code,
-            avatar_url: avatarUrl,
-            gender: emp.gender,
-            department_name: deptName,
-            latitude: 0,
-            longitude: 0,
-            accuracy: 0,
-            speed: 0,
-            battery_level: livePing?.battery_level != null ? Number(livePing.battery_level) : undefined,
-            is_charging: Boolean(livePing?.is_charging),
-            is_moving: false,
-            has_live_ping: false,
-            is_on_leave: false,
-            last_known_latitude: lastKnownLat,
-            last_known_longitude: lastKnownLng,
-            status: 'offline',
-            cumulative_distance_meters: 0,
-            last_pinged_at: punchTime > 0 ? new Date(punchTime).toISOString() : (pingTime > 0 ? new Date(pingTime).toISOString() : undefined),
-            created_at: now.toISOString(),
-            updated_at: now.toISOString(),
-          };
-        }
-
-        // =====================================================================
-        // CASE 5: ACTIVE SHIFT WITH TODAY'S AUTHORITATIVE GPS FIX
-        // Compare today's latest punch vs today's live telemetry ping
-        // A signal is genuinely LIVE only if received within the last 20 minutes!
-        // =====================================================================
-        const shouldUsePunch = isPunchToday && latestPunch?.latitude && latestPunch?.longitude && (punchTime >= pingTime || !isPingToday || !livePing?.latitude);
+        const shouldUsePunch = isPunchToday && hasValidPunchCoords && (gpsPunchTime >= pingTime || !isPingToday || !hasValidLivePingCoords);
 
         if (shouldUsePunch) {
-          const punchDiffMinutes = (now.getTime() - punchTime) / (1000 * 60);
+          const punchDiffMinutes = (now.getTime() - gpsPunchTime) / (1000 * 60);
           const isGenuinelyLive = punchDiffMinutes <= 20;
 
           return {
-            id: latestPunch.id || `punch-loc-${emp.id}`,
+            id: latestGpsPunch.id || `punch-loc-${emp.id}`,
             organization_id: orgId,
             employee_id: emp.id,
             employee_name: empName,
@@ -415,9 +463,9 @@ class ShiftTrackingService {
             avatar_url: avatarUrl,
             gender: emp.gender,
             department_name: deptName,
-            latitude: Number(latestPunch.latitude),
-            longitude: Number(latestPunch.longitude),
-            accuracy: Number(latestPunch.accuracy_meters) || 10,
+            latitude: rawPunchLat,
+            longitude: rawPunchLng,
+            accuracy: Number(latestGpsPunch.accuracy_meters) || 10,
             speed: 0,
             battery_level: livePing?.battery_level != null ? Number(livePing.battery_level) : undefined,
             is_charging: Boolean(livePing?.is_charging),
@@ -426,53 +474,17 @@ class ShiftTrackingService {
             is_stale: !isGenuinelyLive,
             minutes_since_ping: Math.round(punchDiffMinutes),
             is_on_leave: false,
-            last_known_latitude: Number(latestPunch.latitude),
-            last_known_longitude: Number(latestPunch.longitude),
+            last_known_latitude: rawPunchLat,
+            last_known_longitude: rawPunchLng,
             status: isGenuinelyLive ? 'on_duty' : 'idle',
             cumulative_distance_meters: Number(livePing?.cumulative_distance_meters) || 0,
-            last_pinged_at: new Date(punchTime).toISOString(),
-            created_at: latestPunch.created_at || now.toISOString(),
+            last_pinged_at: new Date(gpsPunchTime).toISOString(),
+            created_at: latestGpsPunch.created_at || now.toISOString(),
             updated_at: now.toISOString(),
           };
         }
 
-        const isGooglePlexEmulator = (lat: number, lng: number) =>
-          lat >= 37.41 && lat <= 37.43 && lng >= -122.09 && lng <= -122.07;
-
-        if (isPingToday && livePing && livePing.latitude && livePing.longitude) {
-          const pingLat = Number(livePing.latitude);
-          const pingLng = Number(livePing.longitude);
-
-          if (isGooglePlexEmulator(pingLat, pingLng)) {
-            // Reject default Android emulator Googleplex coordinates from fleet radar
-            return {
-              id: `emp-offline-${emp.id}`,
-              organization_id: orgId,
-              employee_id: emp.id,
-              employee_name: empName,
-              employee_code: emp.employee_code,
-              avatar_url: avatarUrl,
-              gender: emp.gender,
-              department_name: deptName,
-              latitude: 0,
-              longitude: 0,
-              accuracy: 0,
-              speed: 0,
-              battery_level: livePing?.battery_level != null ? Number(livePing.battery_level) : undefined,
-              is_charging: Boolean(livePing?.is_charging),
-              is_moving: false,
-              has_live_ping: false,
-              is_on_leave: false,
-              last_known_latitude: lastKnownLat,
-              last_known_longitude: lastKnownLng,
-              status: 'offline',
-              cumulative_distance_meters: 0,
-              last_pinged_at: livePing.last_pinged_at || now.toISOString(),
-              created_at: now.toISOString(),
-              updated_at: now.toISOString(),
-            };
-          }
-
+        if (isPingToday && hasValidLivePingCoords) {
           const pingDiffMinutes = (now.getTime() - pingTime) / (1000 * 60);
           const isGenuinelyLive = pingDiffMinutes <= 20;
           const isMoving = Boolean(livePing.is_moving || (Number(livePing.speed) || 0) > 0.8);
@@ -486,8 +498,8 @@ class ShiftTrackingService {
             avatar_url: avatarUrl,
             gender: emp.gender,
             department_name: deptName,
-            latitude: Number(livePing.latitude),
-            longitude: Number(livePing.longitude),
+            latitude: rawPingLat,
+            longitude: rawPingLng,
             accuracy: Number(livePing.accuracy) || 10,
             speed: Number(livePing.speed) || 0,
             battery_level: livePing.battery_level != null ? Number(livePing.battery_level) : undefined,
@@ -497,8 +509,8 @@ class ShiftTrackingService {
             is_stale: !isGenuinelyLive,
             minutes_since_ping: Math.round(pingDiffMinutes),
             is_on_leave: false,
-            last_known_latitude: Number(livePing.latitude),
-            last_known_longitude: Number(livePing.longitude),
+            last_known_latitude: rawPingLat,
+            last_known_longitude: rawPingLng,
             status: isMoving ? 'moving' : (isGenuinelyLive ? 'on_duty' : 'idle'),
             cumulative_distance_meters: Number(livePing.cumulative_distance_meters) || 0,
             last_pinged_at: livePing.last_pinged_at || now.toISOString(),
@@ -507,7 +519,12 @@ class ShiftTrackingService {
           };
         }
 
-        // Fallback default
+        // =====================================================================
+        // CASE 5: NO PING TODAY â€” SHOW LAST KNOWN LOCATION IF AVAILABLE
+        // Never hide historical/last-known coordinates when HR inspects staff!
+        // =====================================================================
+        const hasLastKnown = lastKnownLat !== 0 && lastKnownLng !== 0;
+        const staleMinutes = lastKnownTime > 0 ? Math.max(0, Math.round((now.getTime() - lastKnownTime) / 60000)) : undefined;
         return {
           id: `emp-offline-${emp.id}`,
           organization_id: orgId,
@@ -517,18 +534,22 @@ class ShiftTrackingService {
           avatar_url: avatarUrl,
           gender: emp.gender,
           department_name: deptName,
-          latitude: 0,
-          longitude: 0,
-          accuracy: 0,
+          latitude: hasLastKnown ? lastKnownLat : 0,
+          longitude: hasLastKnown ? lastKnownLng : 0,
+          accuracy: hasLastKnown ? (Number(livePing?.accuracy || latestGpsPunch?.accuracy_meters) || 15) : 0,
           speed: 0,
-          battery_level: undefined,
-          is_charging: false,
+          battery_level: livePing?.battery_level != null ? Number(livePing.battery_level) : undefined,
+          is_charging: Boolean(livePing?.is_charging),
           is_moving: false,
           has_live_ping: false,
+          is_stale: hasLastKnown,
+          minutes_since_ping: staleMinutes,
           is_on_leave: false,
+          last_known_latitude: hasLastKnown ? lastKnownLat : undefined,
+          last_known_longitude: hasLastKnown ? lastKnownLng : undefined,
           status: 'offline',
           cumulative_distance_meters: 0,
-          last_pinged_at: undefined,
+          last_pinged_at: lastKnownTime > 0 ? new Date(lastKnownTime).toISOString() : undefined,
           created_at: now.toISOString(),
           updated_at: now.toISOString(),
         };
