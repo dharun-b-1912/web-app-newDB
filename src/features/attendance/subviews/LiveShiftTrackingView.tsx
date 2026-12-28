@@ -419,11 +419,12 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
             return bestActive ? bestActive.employee_id : data[0].employee_id;
           }
           const currentEmp = data.find((d) => d.employee_id === prev);
-          // If current selection is invalid, on leave, or clocked out while active field staff exist, promote to bestActive
-          if (bestActive && (!currentEmp || currentEmp.is_on_leave || currentEmp.status === 'clocked_out' || (!currentEmp.has_live_ping && bestActive.has_live_ping))) {
+          // Preserve the user's selected employee across live polls & realtime updates
+          // so HR can inspect offline, clocked-out, or historical routes without auto-redirect.
+          if (!currentEmp) {
             setTrails([]);
             setComputedRoadDistance(null);
-            return bestActive.employee_id;
+            return bestActive ? bestActive.employee_id : data[0].employee_id;
           }
           return prev;
         });
