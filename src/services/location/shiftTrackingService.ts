@@ -53,26 +53,68 @@ export interface EmployeeLiveLocation {
 export interface DeviceHealthBadge {
   code: 'TRACKING_LIVE' | 'GPS_OFF' | 'PERMISSION_DENIED' | 'BATTERY_OPTIMIZED' | 'NETWORK_OFFLINE' | 'NO_APP';
   label: string;
-  tone: 'emerald' | 'amber' | 'rose' | 'slate';
+  meaning: string;
+  dot: string;
+  tone: 'emerald' | 'amber' | 'orange' | 'rose' | 'slate';
 }
 
 export function resolveDeviceHealthBadge(emp: EmployeeLiveLocation): DeviceHealthBadge {
-  if (emp.has_live_ping && !emp.is_stale && (emp.minutes_since_ping ?? 999) <= 3) {
-    return { code: 'TRACKING_LIVE', label: 'Tracking Live', tone: 'emerald' };
-  }
+  const mins = emp.minutes_since_ping ?? (emp.last_pinged_at ? Math.max(0, Math.round((Date.now() - new Date(emp.last_pinged_at).getTime()) / 60000)) : 999);
+  const isStale10 = Boolean(emp.is_stale) || mins > 10;
+
+  // Explicit hardware/permission blockers take priority when reported
   if (emp.gps_enabled === false) {
-    return { code: 'GPS_OFF', label: 'GPS Turned Off', tone: 'rose' };
+    return {
+      code: 'GPS_OFF',
+      label: 'GPS Turned Off',
+      meaning: 'Employee turned off phone Location Services',
+      dot: '🔴',
+      tone: 'rose',
+    };
   }
   if (emp.location_permission && emp.location_permission !== 'always' && emp.location_permission !== 'unknown') {
-    return { code: 'PERMISSION_DENIED', label: 'Bg Permission Off', tone: 'rose' };
+    return {
+      code: 'PERMISSION_DENIED',
+      label: 'Background Permission Denied',
+      meaning: 'App only has "While using app" — set to Allow all the time',
+      dot: '🔴',
+      tone: 'rose',
+    };
   }
-  if (emp.battery_unrestricted === false && (emp.is_stale || (emp.minutes_since_ping ?? 999) > 10)) {
-    return { code: 'BATTERY_OPTIMIZED', label: 'Battery Saver', tone: 'amber' };
+  if (emp.has_active_app_token === false) {
+    return {
+      code: 'NO_APP',
+      label: 'App Not Installed / Logged Out',
+      meaning: 'No ACTIVE row in employee_device_tokens for this organization',
+      dot: '⚪',
+      tone: 'slate',
+    };
   }
-  if (emp.has_active_app_token === false && !emp.has_live_ping) {
-    return { code: 'NO_APP', label: 'No Active App', tone: 'slate' };
+  if (emp.battery_unrestricted === false && isStale10) {
+    return {
+      code: 'BATTERY_OPTIMIZED',
+      label: 'Battery Saver Blocking',
+      meaning: 'Phone OS killed background task — set Battery to Unrestricted',
+      dot: '🟠',
+      tone: 'orange',
+    };
   }
-  return { code: 'NETWORK_OFFLINE', label: 'Network / Stale', tone: 'amber' };
+  if (emp.has_live_ping && !emp.is_stale && mins <= 3) {
+    return {
+      code: 'TRACKING_LIVE',
+      label: 'Tracking Live',
+      meaning: 'GPS is reporting normally during shift',
+      dot: '🟢',
+      tone: 'emerald',
+    };
+  }
+  return {
+    code: 'NETWORK_OFFLINE',
+    label: 'Network Offline / Stale',
+    meaning: 'Phone switched off, Airplane Mode, or no mobile data',
+    dot: '🟡',
+    tone: 'amber',
+  };
 }
 
 export interface EmployeeLocationTrail {
@@ -115,7 +157,7 @@ class ShiftTrackingService {
       // 5. Fetch approved & pending leave requests covering today (to honor employee leave privacy)
       // 6. Fetch canonical daily attendance records for today (to detect leave / clock-out states)
       const db = supabaseAdmin || supabase;
-      const [liveRes, empRes, deptRes, locRes, punchRes, gpsPunchRes, leaveRes, dailyRes] = await Promise.all([
+      const [liveRes, empRes, deptRes, locRes, punchRes, gpsPunchRes, leaveRes, dailyRes, tokenRes] = await Promise.all([
         db
           .from('employee_live_locations')
           .select('*')
@@ -168,7 +210,19 @@ class ShiftTrackingService {
           .select('id, employee_id, status, attendance_date, first_check_in, last_check_out, check_in_work_location_id, check_in_location_name')
           .eq('organization_id', orgId)
           .eq('attendance_date', todayStr),
+        db
+          .from('employee_device_tokens')
+          .select('employee_id, auth_user_id, token_status')
+          .eq('organization_id', orgId)
+          .eq('token_status', 'ACTIVE'),
       ]);
+
+      const activeTokenEmpIds = new Set<string>();
+      const activeTokenUserIds = new Set<string>();
+      (tokenRes.data || []).forEach((t: any) => {
+        if (t.employee_id) activeTokenEmpIds.add(String(t.employee_id).toLowerCase());
+        if (t.auth_user_id) activeTokenUserIds.add(String(t.auth_user_id).toLowerCase());
+      });
 
       const liveMap = new Map<string, any>();
       (liveRes.data || []).forEach((row: any) => {
@@ -253,6 +307,15 @@ class ShiftTrackingService {
         const deptName = deptMap[emp.department_id] || 'Operations';
         const empName = emp.display_name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.employee_code;
         const avatarUrl = emp.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(empName)}&background=07563D&color=fff&bold=true`;
+
+        const healthFields = {
+          gps_enabled: livePing?.gps_enabled ?? null,
+          location_permission: livePing?.location_permission ?? null,
+          battery_unrestricted: livePing?.battery_unrestricted ?? null,
+          app_version: livePing?.app_version ?? null,
+          health_updated_at: livePing?.health_updated_at ?? null,
+          has_active_app_token: activeTokenEmpIds.has(empIdKey) || (empUserIdKey ? activeTokenUserIds.has(empUserIdKey) : false),
+        };
 
         // Check timestamps to decide whether livePing or latestPunch is newer
         const pingTime = livePing && livePing.last_pinged_at ? new Date(livePing.last_pinged_at).getTime() : 0;
@@ -384,6 +447,7 @@ class ShiftTrackingService {
             is_on_leave: false,
             last_known_latitude: lastKnownLat,
             last_known_longitude: lastKnownLng,
+            ...healthFields,
             status: 'clocked_out',
             cumulative_distance_meters: Number(livePing?.cumulative_distance_meters) || 0,
             last_pinged_at: dailyRecord?.last_check_out || (effectiveLastTime > 0 ? new Date(effectiveLastTime).toISOString() : now.toISOString()),
@@ -436,6 +500,7 @@ class ShiftTrackingService {
             check_in_time: dailyRecord?.first_check_in || (punchTime > 0 ? new Date(punchTime).toISOString() : undefined),
             last_known_latitude: officeLat,
             last_known_longitude: officeLng,
+            ...healthFields,
             status: 'on_duty',
             cumulative_distance_meters: 0,
             last_pinged_at: dailyRecord?.first_check_in || (punchTime > 0 ? new Date(punchTime).toISOString() : now.toISOString()),
@@ -476,6 +541,7 @@ class ShiftTrackingService {
             is_on_leave: false,
             last_known_latitude: rawPunchLat,
             last_known_longitude: rawPunchLng,
+            ...healthFields,
             status: isGenuinelyLive ? 'on_duty' : 'idle',
             cumulative_distance_meters: Number(livePing?.cumulative_distance_meters) || 0,
             last_pinged_at: new Date(gpsPunchTime).toISOString(),
@@ -511,6 +577,7 @@ class ShiftTrackingService {
             is_on_leave: false,
             last_known_latitude: rawPingLat,
             last_known_longitude: rawPingLng,
+            ...healthFields,
             status: isMoving ? 'moving' : (isGenuinelyLive ? 'on_duty' : 'idle'),
             cumulative_distance_meters: Number(livePing.cumulative_distance_meters) || 0,
             last_pinged_at: livePing.last_pinged_at || now.toISOString(),
@@ -547,6 +614,7 @@ class ShiftTrackingService {
           is_on_leave: false,
           last_known_latitude: hasLastKnown ? lastKnownLat : undefined,
           last_known_longitude: hasLastKnown ? lastKnownLng : undefined,
+          ...healthFields,
           status: 'offline',
           cumulative_distance_meters: 0,
           last_pinged_at: lastKnownTime > 0 ? new Date(lastKnownTime).toISOString() : undefined,
@@ -857,6 +925,18 @@ class ShiftTrackingService {
           event: '*',
           schema: 'public',
           table: 'attendance_punches',
+          filter: `organization_id=eq.${orgId}`,
+        },
+        (payload) => {
+          onData(payload);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'employee_device_tokens',
           filter: `organization_id=eq.${orgId}`,
         },
         (payload) => {

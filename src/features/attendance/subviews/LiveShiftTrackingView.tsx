@@ -1409,21 +1409,6 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                               <span className="text-teal-700 font-semibold flex items-center gap-1 flex-wrap">
                                 <Building2 className="w-3 h-3 text-teal-600" />
                                 In Office • Biometric ({emp.last_pinged_at ? new Date(emp.last_pinged_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Checked In'})
-                                {(() => {
-                                  const hb = resolveDeviceHealthBadge(emp);
-                                  if (hb.code === 'TRACKING_LIVE') return null;
-                                  const cls =
-                                    hb.tone === 'rose'
-                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                      : hb.tone === 'amber'
-                                      ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                      : 'bg-slate-100 text-slate-600 border-slate-200';
-                                  return (
-                                    <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold leading-none ${cls}`}>
-                                      {hb.label}
-                                    </span>
-                                  );
-                                })()}
                               </span>
                             ) : hasLive ? (
                               <>
@@ -1457,6 +1442,30 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                               </span>
                             )}
                           </div>
+                          {!isOnLeave && !isClockedOut && (() => {
+                            const hb = resolveDeviceHealthBadge(emp);
+                            const cls =
+                              hb.tone === 'emerald'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : hb.tone === 'rose'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : hb.tone === 'orange'
+                                ? 'bg-orange-50 text-orange-700 border-orange-200'
+                                : hb.tone === 'amber'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200';
+                            return (
+                              <div className="mt-1">
+                                <span
+                                  title={hb.meaning}
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-bold leading-none ${cls}`}
+                                >
+                                  <span>{hb.dot}</span>
+                                  <span>{hb.label}</span>
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
