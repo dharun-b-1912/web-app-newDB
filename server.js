@@ -36,14 +36,22 @@ const { handleGarmentRequest } = require('./server/garmentRoutes.cjs');
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const supabaseAdminClient = createClient(
-  process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
-  process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-  {
-    auth: { persistSession: false, autoRefreshToken: false },
-    realtime: { createSocket: () => null }
-  }
-);
+const serverSupabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://ysiajemrqakfngasehhi.supabase.co';
+const serverSupabaseKey =
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  '';
+export const supabaseAdminClient = serverSupabaseKey
+  ? createClient(serverSupabaseUrl, serverSupabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      realtime: { createSocket: () => null },
+    })
+  : null;
+if (!supabaseAdminClient) {
+  console.warn('[Server] WARNING: SUPABASE_SECRET_KEY not set in environment; starting in safe mode without crashing.');
+}
 export const supabase = supabaseAdminClient;
 
 const app = express();
