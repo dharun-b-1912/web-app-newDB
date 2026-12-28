@@ -1107,7 +1107,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
         } else if (statusFilter === 'Checked Out') {
           matchStatus = record.status === 'Checked Out' || (Boolean(record.first_check_in) && Boolean(record.last_check_out));
         } else if (statusFilter === 'Late') {
-          matchStatus = (record.late_minutes || 0) > 0 || record.status === 'Late';
+          matchStatus = Boolean(record.first_check_in) && ((record.late_minutes || 0) > 0 || record.status === 'Late');
         } else if (statusFilter === 'Early Checkout') {
           matchStatus = (record.early_checkout_minutes || 0) > 0 || record.status === 'Early Checkout';
         } else if (statusFilter === 'Half Day') {
@@ -1115,7 +1115,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
         } else if (statusFilter === 'Overtime') {
           matchStatus = (record.overtime_minutes || 0) > 0 || record.status === 'Overtime';
         } else if (statusFilter === 'Absent') {
-          matchStatus = record.status === 'Absent';
+          matchStatus = record.status === 'Absent' || record.status === 'Absent (Pending Finalization)';
         } else if (statusFilter === 'On Leave') {
           matchStatus = record.status === 'On Leave';
         } else if (statusFilter === 'Holiday') {
@@ -1185,13 +1185,13 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
         } else if (drilldownTileKey === 'present') {
           matchTile = record.status === 'Present' || record.status === 'Checked Out' || isWorking;
         } else if (drilldownTileKey === 'absent') {
-          matchTile = record.status === 'Absent';
+          matchTile = record.status === 'Absent' || record.status === 'Absent (Pending Finalization)';
         } else if (drilldownTileKey === 'on_leave') {
           matchTile = record.status === 'On Leave';
         } else if (drilldownTileKey === 'wfh_remote') {
           matchTile = record.status === 'WFH';
         } else if (drilldownTileKey === 'late_check_in') {
-          matchTile = (record.late_minutes || 0) > 0 || record.status === 'Late';
+          matchTile = Boolean(record.first_check_in) && ((record.late_minutes || 0) > 0 || record.status === 'Late');
         } else if (drilldownTileKey === 'early_checkout') {
           matchTile = (record.early_checkout_minutes || 0) > 0 || record.status === 'Early Checkout';
         } else if (drilldownTileKey === 'half_day') {
@@ -1228,9 +1228,9 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
   const notCheckedInCount = safeFilteredData.filter(
     d => d?.record?.status === 'Not Checked In'
   ).length;
-  const lateCount = safeFilteredData.filter(d => ((d?.record?.late_minutes || 0) > 0 || d?.record?.status === 'Late') && !isRowWorking(d)).length;
+  const lateCount = safeFilteredData.filter(d => Boolean(d?.record?.first_check_in) && ((d?.record?.late_minutes || 0) > 0 || d?.record?.status === 'Late') && !isRowWorking(d)).length;
   const halfDayCount = safeFilteredData.filter(d => d?.record?.status === 'Half Day').length;
-  const absentCount = safeFilteredData.filter(d => d?.record?.status === 'Absent').length;
+  const absentCount = safeFilteredData.filter(d => d?.record?.status === 'Absent' || d?.record?.status === 'Absent (Pending Finalization)').length;
   const onLeaveCount = safeFilteredData.filter(
     d => (d?.record?.status === 'On Leave' || (d?.record?.status as any) === 'ON_LEAVE') &&
          !d?.record?.first_check_in &&

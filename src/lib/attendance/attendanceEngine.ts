@@ -294,25 +294,23 @@ export function processAttendanceStatus(
 
       const shiftEndBufferMins = expectedOutMinutes + earlyCheckoutGrace;
       if (currentMinutes < shiftEndBufferMins) {
-        // Shift is actively in progress, but grace period has expired!
-        const rawLate = currentMinutes - expectedInMinutes;
-        const late = rawLate - configuredGrace;
+        // No check-in past grace period: employee is Absent (NOT Late — Late requires an actual check-in punch!).
         return {
-          status: 'Late',
+          status: 'Absent',
           grossMinutes: 0,
           netMinutes: 0,
-          lateMinutes: late,
-          rawLateMinutes: rawLate,
-          graceAppliedMinutes: configuredGrace,
+          lateMinutes: 0,
+          rawLateMinutes: 0,
+          graceAppliedMinutes: 0,
           earlyMinutes: 0,
           overtimeMinutes: 0,
-          explanation: `Shift in progress; check-in missing past grace window (${late}m late).`,
+          explanation: `No check-in recorded past grace window (shift started at ${minutesToDisplayTime(expectedInMinutes)}).`,
         };
       }
 
       // Shift has ended today without check-in
       return {
-        status: 'Absent (Pending Finalization)',
+        status: 'Absent',
         grossMinutes: 0,
         netMinutes: 0,
         lateMinutes: 0,
@@ -320,7 +318,7 @@ export function processAttendanceStatus(
         graceAppliedMinutes: 0,
         earlyMinutes: 0,
         overtimeMinutes: 0,
-        explanation: 'Shift ended today without check-in. Pending daily attendance finalization.',
+        explanation: 'Shift ended today without check-in or approved leave.',
       };
     } else {
       // Overnight Shift (starts in evening today, spans midnight into tomorrow morning)
@@ -354,19 +352,17 @@ export function processAttendanceStatus(
         };
       }
 
-      // Past grace tonight during overnight shift
-      const rawLate = currentMinutes - expectedInMinutes;
-      const late = rawLate - configuredGrace;
+      // Past grace tonight during overnight shift with no check-in: Absent (NOT Late!)
       return {
-        status: 'Late',
+        status: 'Absent',
         grossMinutes: 0,
         netMinutes: 0,
-        lateMinutes: late,
-        rawLateMinutes: rawLate,
-        graceAppliedMinutes: configuredGrace,
+        lateMinutes: 0,
+        rawLateMinutes: 0,
+        graceAppliedMinutes: 0,
         earlyMinutes: 0,
         overtimeMinutes: 0,
-        explanation: `Night shift in progress tonight; check-in missing past grace window (${late}m late).`,
+        explanation: `Night shift started tonight at ${minutesToDisplayTime(expectedInMinutes)}; no check-in recorded past grace window.`,
       };
     }
   }
