@@ -239,11 +239,18 @@ class EmployeeRelationsService {
     return item;
   }
 
-  // ─── HR Communications ───────────────────────────────────────────────────
-  getCommunications(): HrCommunication[] {
+  // ─── HR Communications (Strictly Organization-Isolated) ───────────────────
+  private getCommsStorageKey(organizationId?: string): string {
+    return organizationId ? `${this.STORAGE_KEY_COMMUNICATIONS}_${organizationId}` : this.STORAGE_KEY_COMMUNICATIONS;
+  }
+
+  getCommunications(organizationId?: string): HrCommunication[] {
     try {
-      const data = localStorage.getItem(this.STORAGE_KEY_COMMUNICATIONS);
-      return data ? JSON.parse(data) : [];
+      const key = this.getCommsStorageKey(organizationId);
+      const data = localStorage.getItem(key);
+      const list: HrCommunication[] = data ? JSON.parse(data) : [];
+      if (!organizationId) return list;
+      return list.filter(c => !(c as any).organization_id || (c as any).organization_id === organizationId);
     } catch {
       return [];
     }
@@ -252,7 +259,6 @@ class EmployeeRelationsService {
   async syncWithDatabase(): Promise<void> {
     if (!isSupabaseEnabled) return;
     try {
-      // Announcements and internal communications are managed via local store and notification_events broadcast mesh
       const localComms = this.getCommunications();
       if (localComms.length > 0) {
         localStorage.setItem(this.STORAGE_KEY_COMMUNICATIONS, JSON.stringify(localComms));
@@ -263,8 +269,12 @@ class EmployeeRelationsService {
     }
   }
 
-  publishCommunication(comm: Omit<HrCommunication, 'id' | 'published_at'> & { id?: string }): HrCommunication {
-    const all = this.getCommunications();
+  publishCommunication(
+    comm: Omit<HrCommunication, 'id' | 'published_at'> & { id?: string; organization_id?: string }
+  ): HrCommunication {
+    const orgId = comm.organization_id || '';
+    const key = this.getCommsStorageKey(orgId || undefined);
+    const all = this.getCommunications(orgId || undefined);
     const id = comm.id || `comm-${Date.now()}`;
     const publishedAt = new Date().toISOString();
     const item: HrCommunication = {
@@ -280,15 +290,15 @@ class EmployeeRelationsService {
       all.unshift(item);
     }
 
-    localStorage.setItem(this.STORAGE_KEY_COMMUNICATIONS, JSON.stringify(all));
+    localStorage.setItem(key, JSON.stringify(all));
     window.dispatchEvent(new CustomEvent('er:communications_updated'));
 
-    // Persist to notification_events for real-time in-app broadcast banner
-    if (isSupabaseEnabled) {
+    // Only write to Supabase notification_events when a real organization_id is provided
+    if (isSupabaseEnabled && orgId) {
       try {
         supabase.from('notification_events').insert([
           {
-            organization_id: (item as any).organization_id || '00000000-0000-0000-0000-000000000000',
+            organization_id: orgId,
             channel: 'IN_APP',
             title: `Announcement: ${item.title}`,
             message: item.content.substring(0, 200),
@@ -301,16 +311,188 @@ class EmployeeRelationsService {
     return item;
   }
 
-  async deleteCommunication(id: string, _title?: string): Promise<boolean> {
-    const all = this.getCommunications();
+  async publishCommunicationWithPush(params: {
+    organizationId: string;
+    title: string;
+    category: HrCommunication['category'];
+    urgency: CommunicationUrgency;
+    content: string;
+    publishedBy: string;
+    requiresAcknowledgement: boolean;
+    targetScope: 'ALL' | 'DEPARTMENT' | 'SINGLE_EMPLOYEE';
+    departmentId?: string;
+    departmentName?: string;
+    employeeId?: string;
+    isTest?: boolean;
+  }): Promise<{
+    item: HrCommunication;
+    targetCount: number;
+    queuedPushCount: number;
+    dispatched: number;
+    delivered: number;
+    skipped: number;
+    failed: number;
+  }> {
+    if (!params.organizationId) {
+      throw new Error('Missing organization_id: HR broadcasts must be scoped to a single organization.');
+    }
+
+    // 1. Resolve real ACTIVE recipients strictly inside params.organizationId
+    let empQuery = supabase
+      .from('employees')
+      .select('id, user_id, employee_code, display_name, first_name, last_name, department_id')
+      .eq('organization_id', params.organizationId)
+      .eq('employment_status', 'ACTIVE');
+
+    if (params.targetScope === 'DEPARTMENT' && params.departmentId) {
+      empQuery = empQuery.eq('department_id', params.departmentId);
+    } else if (params.targetScope === 'SINGLE_EMPLOYEE' && params.employeeId) {
+      empQuery = empQuery.eq('id', params.employeeId);
+    }
+
+    const { data: recipients, error: empErr } = await empQuery;
+    if (empErr) throw empErr;
+
+    const targetList = recipients || [];
+    const targetLabel =
+      params.targetScope === 'ALL'
+        ? `All Active Employees (${targetList.length})`
+        : params.targetScope === 'DEPARTMENT'
+          ? `Dept: ${params.departmentName || 'Selected'} (${targetList.length})`
+          : targetList[0]
+            ? `${targetList[0].display_name || targetList[0].first_name || 'Employee'} (${targetList[0].employee_code || ''})`
+            : 'Single Employee';
+
+    const commId = `comm-${Date.now()}`;
+    const notifTitle = params.isTest ? `[TEST] ${params.title}` : params.title;
+    const notifMessage = params.content.trim().slice(0, 300);
+
+    // 2. Insert real org-isolated in-app notifications & push outbox rows per recipient
+    let queuedPushCount = 0;
+    let dispatched = 0;
+    let delivered = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    if (isSupabaseEnabled && targetList.length > 0) {
+      const inAppRows = targetList
+        .filter((e: any) => Boolean(e.user_id))
+        .map((e: any) => ({
+          organization_id: params.organizationId,
+          recipient_user_id: e.user_id,
+          channel: 'IN_APP',
+          title: `Announcement: ${notifTitle}`,
+          message: notifMessage,
+          action_url: '/ess/communication',
+          is_read: false,
+          is_sent: true,
+          sent_at: new Date().toISOString(),
+        }));
+
+      if (inAppRows.length > 0) {
+        await supabase.from('notification_events').insert(inAppRows);
+      }
+
+      const outboxRows = targetList
+        .filter((e: any) => Boolean(e.user_id))
+        .map((e: any) => ({
+          organization_id: params.organizationId,
+          idempotency_key: `hr_comm_${commId}_${e.id}`,
+          event_type: 'HR_ANNOUNCEMENT',
+          category: params.urgency === 'EMERGENCY' ? 'EMERGENCY' : 'ANNOUNCEMENT',
+          recipient_user_id: e.user_id,
+          employee_id: e.id,
+          channel: 'PUSH',
+          title: notifTitle,
+          message: notifMessage,
+          action_url: 'announcement',
+          payload: {
+            comm_id: commId,
+            category: params.category,
+            urgency: params.urgency,
+            organization_id: params.organizationId,
+            requires_acknowledgement: params.requiresAcknowledgement,
+            is_test: Boolean(params.isTest),
+          },
+          delivery_status: 'PENDING',
+          max_retries: 3,
+        }));
+
+      if (outboxRows.length > 0) {
+        const { error: obErr } = await supabase.from('notification_outbox').insert(outboxRows);
+        if (!obErr) {
+          queuedPushCount = outboxRows.length;
+        } else {
+          console.warn('[EmployeeRelationsService] notification_outbox insert error:', obErr.message);
+        }
+      }
+
+      // 3. Trigger org-scoped notification-dispatcher Edge Function immediately
+      if (queuedPushCount > 0) {
+        try {
+          const { data: dispatchRes, error: dispatchErr } = await supabase.functions.invoke(
+            'notification-dispatcher',
+            {
+              body: {
+                organization_id: params.organizationId,
+                limit: Math.min(50, queuedPushCount),
+              },
+            }
+          );
+          if (!dispatchErr && dispatchRes) {
+            dispatched = Number(dispatchRes.processed || 0);
+            delivered = Number(dispatchRes.delivered || 0);
+            skipped = Number(dispatchRes.skipped || 0);
+            failed = Number(dispatchRes.failed || 0);
+          }
+        } catch (err) {
+          console.warn('[EmployeeRelationsService] notification-dispatcher invoke error:', err);
+        }
+      }
+    }
+
+    const item: HrCommunication & { organization_id?: string } = {
+      id: commId,
+      organization_id: params.organizationId,
+      title: notifTitle,
+      category: params.category,
+      urgency: params.urgency,
+      content: params.content,
+      target_audience: targetLabel,
+      published_by: params.publishedBy,
+      published_at: new Date().toISOString(),
+      requires_acknowledgement: params.requiresAcknowledgement,
+      version: 1,
+      stats: {
+        target_count: targetList.length,
+        delivered_count: delivered,
+        read_count: 0,
+        acknowledged_count: 0,
+      },
+      attachments: [],
+    };
+
+    const key = this.getCommsStorageKey(params.organizationId);
+    const existing = this.getCommunications(params.organizationId);
+    existing.unshift(item);
+    localStorage.setItem(key, JSON.stringify(existing));
+    window.dispatchEvent(new CustomEvent('er:communications_updated'));
+
+    return { item, targetCount: targetList.length, queuedPushCount, dispatched, delivered, skipped, failed };
+  }
+
+  async deleteCommunication(id: string, _title?: string, organizationId?: string): Promise<boolean> {
+    const key = this.getCommsStorageKey(organizationId);
+    const all = this.getCommunications(organizationId);
     const updated = all.filter(c => c.id !== id);
-    localStorage.setItem(this.STORAGE_KEY_COMMUNICATIONS, JSON.stringify(updated));
+    localStorage.setItem(key, JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent('er:communications_updated'));
     return true;
   }
 
-  async clearAllCommunications(): Promise<boolean> {
-    localStorage.setItem(this.STORAGE_KEY_COMMUNICATIONS, JSON.stringify([]));
+  async clearAllCommunications(organizationId?: string): Promise<boolean> {
+    const key = this.getCommsStorageKey(organizationId);
+    localStorage.setItem(key, JSON.stringify([]));
     window.dispatchEvent(new CustomEvent('er:communications_updated'));
     return true;
   }

@@ -349,22 +349,10 @@ serve(async (req) => {
       }
     }
 
-    // If no tokens found and no explicit topic: ONLY broadcast if this is an explicit company announcement
-    // Attendance punch alerts must NEVER be broadcast to all_employees!
+    // Security: NEVER fall back to broadcasting to global 'all_employees' across organizations.
+    // Every push notification must target explicit org-scoped employee/user tokens or an explicit org topic.
     if (uniqueTokens.length === 0 && !topic) {
-      const isBroadcastType = route === "announcement" || route === "broadcast";
-      if (isBroadcastType) {
-        const allEmployeesResult = await sendFCMMessage({
-          topic: "all_employees",
-          notification: { title, body: messageBody },
-          data: stringData,
-          android: androidConfig,
-          apns: apnsConfig,
-        });
-        results.push({ target: "fallback_topic:all_employees", ...allEmployeesResult });
-      } else {
-        console.warn(`[send-push] No active FCM tokens found for target employee ${employee_id || auth_user_id || "unspecified"}. Preserving privacy; not broadcasting.`);
-      }
+      console.warn(`[send-push] No active FCM tokens found for target employee ${employee_id || auth_user_id || "unspecified"} (org: ${targetOrgId || "none"}). Blocked global fallback to preserve tenant isolation.`);
     }
 
     const successful = results.filter((r) => r.success).length;

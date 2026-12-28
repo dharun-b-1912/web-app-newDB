@@ -21,83 +21,170 @@ import {
 } from 'lucide-react';
 import { HrCommunication, CommunicationUrgency } from '../../types/employeeRelations';
 import { employeeRelationsService } from '../../services/employeeRelationsService';
+import { useTenant } from '../../hooks/useTenant';
+import { supabase } from '../../lib/supabase';
+
+interface OrgDeptOption {
+  id: string;
+  name: string;
+}
+
+interface OrgEmpOption {
+  id: string;
+  employee_code: string;
+  display_name: string;
+  department_id?: string | null;
+  has_user: boolean;
+}
 
 export const HrCommunicationsView: React.FC = () => {
   const { showToast } = useToast();
-  const [comms, setComms] = useState<HrCommunication[]>(() =>
-    employeeRelationsService.getCommunications()
-  );
+  const { organization, activeLegalEntity } = useTenant();
+  const activeOrgId = organization?.id || activeLegalEntity?.organization_id || '';
+  const activeOrgName = organization?.name || activeLegalEntity?.name || 'Current Organization';
+
+  const [comms, setComms] = useState<HrCommunication[]>([]);
+  const [departments, setDepartments] = useState<OrgDeptOption[]>([]);
+  const [employees, setEmployees] = useState<OrgEmpOption[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
 
   // Form State
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<'ANNOUNCEMENT' | 'POLICY_UPDATE' | 'HOLIDAY' | 'PAYROLL' | 'BENEFITS' | 'EMERGENCY'>('ANNOUNCEMENT');
   const [urgency, setUrgency] = useState<CommunicationUrgency>('NORMAL');
-  const [targetAudience, setTargetAudience] = useState('All Employees');
+  const [targetScope, setTargetScope] = useState<'ALL' | 'DEPARTMENT' | 'SINGLE_EMPLOYEE'>('ALL');
+  const [selectedDeptId, setSelectedDeptId] = useState('');
+  const [selectedEmpId, setSelectedEmpId] = useState('');
+  const [isTestMode, setIsTestMode] = useState(false);
   const [content, setContent] = useState('');
   const [requiresAck, setRequiresAck] = useState(false);
 
   const refreshData = () => {
-    setComms(employeeRelationsService.getCommunications());
+    setComms(employeeRelationsService.getCommunications(activeOrgId || undefined));
   };
+
+  useEffect(() => {
+    refreshData();
+    if (!activeOrgId) {
+      setDepartments([]);
+      setEmployees([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const [{ data: deptRows }, { data: empRows }] = await Promise.all([
+        supabase
+          .from('departments')
+          .select('id, name')
+          .eq('organization_id', activeOrgId)
+          .order('name'),
+        supabase
+          .from('employees')
+          .select('id, employee_code, display_name, first_name, last_name, department_id, user_id')
+          .eq('organization_id', activeOrgId)
+          .eq('employment_status', 'ACTIVE')
+          .order('employee_code'),
+      ]);
+      if (cancelled) return;
+      setDepartments((deptRows || []).map((d: any) => ({ id: d.id, name: d.name })));
+      setEmployees(
+        (empRows || []).map((e: any) => ({
+          id: e.id,
+          employee_code: e.employee_code || '',
+          display_name: e.display_name || `${e.first_name || ''} ${e.last_name || ''}`.trim() || 'Employee',
+          department_id: e.department_id,
+          has_user: Boolean(e.user_id),
+        }))
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOrgId]);
 
   useEffect(() => {
     const handleUpdate = () => refreshData();
     window.addEventListener('er:communications_updated', handleUpdate);
     return () => window.removeEventListener('er:communications_updated', handleUpdate);
-  }, []);
+  }, [activeOrgId]);
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeOrgId) {
+      showToast('Please select an active organization before publishing.', 'error');
+      return;
+    }
     if (!title.trim() || !content.trim()) {
-      showToast('Please enter announcement title and content');
+      showToast('Please enter announcement title and content', 'error');
+      return;
+    }
+    if (targetScope === 'DEPARTMENT' && !selectedDeptId) {
+      showToast('Please select a target department.', 'error');
+      return;
+    }
+    if (targetScope === 'SINGLE_EMPLOYEE' && !selectedEmpId) {
+      showToast('Please select a target employee.', 'error');
       return;
     }
 
-    if (urgency === 'EMERGENCY') {
-      if (!window.confirm('EMERGENCY BROADCAST CONFIRMATION: This will trigger high-priority alerts to all employees. Do you want to proceed?')) {
+    if (urgency === 'EMERGENCY' && targetScope === 'ALL') {
+      if (!window.confirm(`EMERGENCY BROADCAST CONFIRMATION: Send high-priority alert to all ${employees.length} active employees in ${activeOrgName}?`)) {
         return;
       }
     }
 
-    employeeRelationsService.publishCommunication({
-      title,
-      category,
-      urgency,
-      content,
-      target_audience: targetAudience,
-      published_by: 'Haripriya (HR Head)',
-      requires_acknowledgement: requiresAck,
-      version: 1,
-      stats: {
-        target_count: targetAudience === 'All Employees' ? 142 : 38,
-        delivered_count: targetAudience === 'All Employees' ? 142 : 38,
-        read_count: 0,
-        acknowledged_count: 0,
-      },
-      attachments: [],
-    });
+    setIsPublishing(true);
+    try {
+      const deptObj = departments.find(d => d.id === selectedDeptId);
+      const res = await employeeRelationsService.publishCommunicationWithPush({
+        organizationId: activeOrgId,
+        title: title.trim(),
+        category,
+        urgency,
+        content: content.trim(),
+        publishedBy: `${activeOrgName} HR`,
+        requiresAcknowledgement: requiresAck,
+        targetScope,
+        departmentId: targetScope === 'DEPARTMENT' ? selectedDeptId : undefined,
+        departmentName: deptObj?.name,
+        employeeId: targetScope === 'SINGLE_EMPLOYEE' ? selectedEmpId : undefined,
+        isTest: isTestMode || targetScope === 'SINGLE_EMPLOYEE',
+      });
 
-    showToast('HR Broadcast published and delivered successfully!');
-    setIsModalOpen(false);
-    setTitle('');
-    setContent('');
-    refreshData();
+      showToast(
+        `Published to ${res.targetCount} employee(s) in ${activeOrgName}. Push queued: ${res.queuedPushCount}, delivered: ${res.delivered}.`,
+        'success'
+      );
+      setIsModalOpen(false);
+      setTitle('');
+      setContent('');
+      setIsTestMode(false);
+      refreshData();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to publish HR broadcast.', 'error');
+    } finally {
+      setIsPublishing(false);
+    }
   };
 
   const handleDelete = async (id: string, noticeTitle: string) => {
     if (!window.confirm(`Are you sure you want to delete "${noticeTitle}"?`)) return;
-    await employeeRelationsService.deleteCommunication(id, noticeTitle);
+    await employeeRelationsService.deleteCommunication(id, noticeTitle, activeOrgId || undefined);
     showToast('Announcement deleted successfully.', 'success');
     refreshData();
   };
 
   const handleClearAll = async () => {
-    if (!window.confirm('Are you sure you want to clear all test announcements? This will remove them completely.')) return;
-    await employeeRelationsService.clearAllCommunications();
-    showToast('All test announcements cleared.', 'success');
+    if (!window.confirm(`Clear all announcements for ${activeOrgName}?`)) return;
+    await employeeRelationsService.clearAllCommunications(activeOrgId || undefined);
+    showToast('All announcements cleared for this organization.', 'success');
     refreshData();
   };
+
+  const totalTargeted = comms.reduce((s, c) => s + (c.stats?.target_count || 0), 0);
+  const totalDelivered = comms.reduce((s, c) => s + (c.stats?.delivered_count || 0), 0);
+  const pushRate = totalTargeted > 0 ? `${Math.round((totalDelivered / totalTargeted) * 100)}%` : '—';
 
   return (
     <div className="space-y-6">
@@ -145,19 +232,19 @@ export const HrCommunicationsView: React.FC = () => {
         <Card className="p-4 bg-white rounded-2xl border border-gray-200/80 shadow-2xs">
           <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Published Broadcasts</div>
           <div className="text-2xl font-black text-gray-900 mt-0.5">{comms.length} Notices</div>
-          <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">Active on Employee Portal</div>
+          <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">Isolated to {activeOrgName}</div>
         </Card>
 
         <Card className="p-4 bg-white rounded-2xl border border-gray-200/80 shadow-2xs">
-          <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Average Read Rate</div>
-          <div className="text-2xl font-black text-[#07563D] mt-0.5">94.8%</div>
-          <div className="text-[10px] text-gray-500 mt-0.5">Across web & mobile apps</div>
+          <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Active Employees in Org</div>
+          <div className="text-2xl font-black text-[#07563D] mt-0.5">{employees.length}</div>
+          <div className="text-[10px] text-gray-500 mt-0.5">{departments.length} departments synced</div>
         </Card>
 
         <Card className="p-4 bg-white rounded-2xl border border-gray-200/80 shadow-2xs">
-          <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Policy Acknowledgement</div>
-          <div className="text-2xl font-black text-blue-700 mt-0.5">91.2%</div>
-          <div className="text-[10px] text-gray-500 mt-0.5">Compliance legally audited</div>
+          <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Push Delivery Rate</div>
+          <div className="text-2xl font-black text-blue-700 mt-0.5">{pushRate}</div>
+          <div className="text-[10px] text-gray-500 mt-0.5">{totalDelivered} / {totalTargeted} delivered via FCM</div>
         </Card>
       </div>
 
@@ -214,9 +301,11 @@ export const HrCommunicationsView: React.FC = () => {
 
                 <TableCell>
                   <div className="text-xs font-bold text-gray-900">
-                    {c.stats.target_count} Employees Target
+                    {c.stats.target_count} Target
                   </div>
-                  <div className="text-[10px] text-emerald-600 font-medium">Delivered 100%</div>
+                  <div className="text-[10px] text-emerald-600 font-medium">
+                    {c.stats.delivered_count} Push Delivered
+                  </div>
                 </TableCell>
 
                 <TableCell className="text-right">
@@ -304,16 +393,58 @@ export const HrCommunicationsView: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Target Audience</label>
-                <input
-                  type="text"
-                  value={targetAudience}
-                  onChange={e => setTargetAudience(e.target.value)}
-                  placeholder="e.g. All Employees / Plant Factory A / Engineering"
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 font-medium"
-                  required
-                />
+              <div className="space-y-2">
+                <label className="block font-bold text-gray-700">Target Audience (Isolated to {activeOrgName})</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { key: 'ALL', label: `All (${employees.length})` },
+                    { key: 'DEPARTMENT', label: 'Department' },
+                    { key: 'SINGLE_EMPLOYEE', label: '1 Employee (Test)' },
+                  ].map(opt => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setTargetScope(opt.key as any)}
+                      className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-colors ${
+                        targetScope === opt.key
+                          ? 'bg-[#07563D] text-white border-[#07563D]'
+                          : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {targetScope === 'DEPARTMENT' && (
+                  <select
+                    value={selectedDeptId}
+                    onChange={e => setSelectedDeptId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 font-medium bg-white"
+                    required
+                  >
+                    <option value="">Select department...</option>
+                    {departments.map(d => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                )}
+
+                {targetScope === 'SINGLE_EMPLOYEE' && (
+                  <select
+                    value={selectedEmpId}
+                    onChange={e => setSelectedEmpId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 font-medium bg-white"
+                    required
+                  >
+                    <option value="">Select single employee...</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.employee_code} — {emp.display_name}{emp.has_user ? '' : ' (No login linked)'}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
@@ -346,8 +477,8 @@ export const HrCommunicationsView: React.FC = () => {
                 <Button variant="outline" size="sm" type="button" onClick={() => setIsModalOpen(false)}>
                   Cancel
                 </Button>
-                <Button size="sm" type="submit">
-                  Publish Broadcast
+                <Button size="sm" type="submit" disabled={isPublishing}>
+                  {isPublishing ? 'Sending Push...' : targetScope === 'SINGLE_EMPLOYEE' ? 'Send Test Broadcast' : 'Publish Broadcast'}
                 </Button>
               </div>
             </form>

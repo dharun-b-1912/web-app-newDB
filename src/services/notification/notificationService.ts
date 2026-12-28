@@ -406,7 +406,18 @@ export const notificationService = {
       resolvedRecipientId = await this.resolveRecipientUserProfileId(event.recipientId, orgId);
     }
 
+    const lowerTitle = String(event.title || '').toLowerCase();
+    const isExplicitBroadcast =
+      !event.recipientId &&
+      (String(event.category || '').toUpperCase().includes('ANNOUNCEMENT') ||
+        String(event.eventType || '').toUpperCase().includes('ANNOUNCEMENT') ||
+        lowerTitle.startsWith('announcement:'));
+
     const actionUrl = event.actionUrl || (event.metadata?.targetRole === 'VENDOR' ? '/vendor-storage' : null);
+
+    // SECURITY GUARD: Never insert a personal/private notification with recipient_user_id = NULL,
+    // because mobile apps treat (channel='IN_APP' AND recipient_user_id IS NULL) as Company Announcements.
+    const shouldInsertToDb = Boolean(resolvedRecipientId) || isExplicitBroadcast;
 
     // Exact PostgreSQL notification_events columns: id, organization_id, recipient_user_id, channel, title, message, action_url, is_read, is_sent, sent_at, created_at
     const dbRecord: any = {
@@ -423,7 +434,7 @@ export const notificationService = {
       created_at: timestamp,
     };
 
-    if (isSupabaseEnabled) {
+    if (isSupabaseEnabled && shouldInsertToDb) {
       try {
         const { error } = await supabase.from('notification_events').insert([dbRecord]);
         if (error) {
@@ -432,6 +443,8 @@ export const notificationService = {
       } catch (err) {
         console.warn('[NotificationService] Supabase publish notice:', err);
       }
+    } else if (isSupabaseEnabled && !shouldInsertToDb) {
+      console.warn('[NotificationService] Blocked personal notification from writing recipient_user_id=NULL into notification_events:', event.title);
     }
 
     // Local storage fallback & Realtime mesh emission
