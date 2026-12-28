@@ -1331,7 +1331,11 @@ export const LiveShiftTrackingView: React.FC<LiveShiftTrackingViewProps> = ({
                   const isOnLeave = Boolean(emp.is_on_leave || emp.status === 'on_leave');
                   const isClockedOut = emp.status === 'clocked_out';
                   const isMoving = hasLive && (emp.is_moving || emp.status === 'moving');
-                  const distKm = (emp.cumulative_distance_meters / 1000).toFixed(1);
+                  const distKm = (
+                    activeEmployee?.employee_id === emp.employee_id && trailTotalDistance > 0
+                      ? trailTotalDistance / 1000
+                      : emp.cumulative_distance_meters / 1000
+                  ).toFixed(1);
 
                   return (
                     <div
