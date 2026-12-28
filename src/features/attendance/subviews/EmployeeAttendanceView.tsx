@@ -48,7 +48,7 @@ import { attendanceTimeService } from '../../../services/attendance/attendanceTi
 import { GlobalAttendanceFilterState } from '../AttendanceModuleMaster';
 import { cn } from '../../../lib/utils';
 import { hrEventBus } from '../../../services/hrEventBus';
-import { supabase, isSupabaseEnabled } from '../../../lib/supabase';
+import { supabase, isSupabaseEnabled, getAuthHeaders } from '../../../lib/supabase';
 import { realtimeChannelManager } from '../../../services/realtime/realtimeChannelManager';
 import { attendanceClassificationEngine, ClassifiedPunchEvent } from '../../../services/attendance/attendanceClassificationEngine';
 import { biometricGatewayService } from '../../../services/attendance/biometricGatewayService';
@@ -217,22 +217,48 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
 
   useEffect(() => {
     const orgId = organization?.id || activeLegalEntity?.organization_id;
-    if (!orgId || !isSupabaseEnabled) return;
+    if (!orgId) return;
     let cancelled = false;
-    supabase
-      .from('biometric_employee_mappings')
-      .select('employee_id, biometric_user_id')
-      .eq('organization_id', orgId)
-      .then(({ data }) => {
-        if (cancelled || !data) return;
-        const map: Record<string, string> = {};
-        for (const row of data) {
-          if (row.employee_id && row.biometric_user_id) {
-            map[row.employee_id] = String(row.biometric_user_id);
+
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/biometric/mappings?organizationId=${encodeURIComponent(orgId)}`, { headers });
+        if (res.ok) {
+          const json = await res.json();
+          const rows = Array.isArray(json?.mappings) ? json.mappings : [];
+          if (!cancelled && rows.length > 0) {
+            const map: Record<string, string> = {};
+            for (const row of rows) {
+              if (row.employee_id && row.biometric_user_id) {
+                map[row.employee_id] = String(row.biometric_user_id);
+              }
+            }
+            setBioPinByEmpId(map);
+            return;
           }
         }
+      } catch {
+        // Fallback to direct Supabase query below
+      }
+
+      if (!isSupabaseEnabled || cancelled) return;
+      const { data, error } = await supabase
+        .from('biometric_employee_mappings')
+        .select('employee_id, biometric_user_id, biometric_user_code')
+        .eq('organization_id', orgId);
+      if (cancelled || error || !data) return;
+      const map: Record<string, string> = {};
+      for (const row of data) {
+        if (row.employee_id && row.biometric_user_id) {
+          map[row.employee_id] = String(row.biometric_user_id);
+        }
+      }
+      if (Object.keys(map).length > 0) {
         setBioPinByEmpId(map);
-      });
+      }
+    })();
+
     return () => { cancelled = true; };
   }, [organization?.id, activeLegalEntity?.organization_id]);
   const [shifts, setShifts] = useState<any[]>(() => {
@@ -297,6 +323,8 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
     return `${s} - ${e}`;
   };
 
+  const lastPunchSyncAtRef = useRef<number>(0);
+
   const loadData = useCallback(() => {
     if (isLoadingRef.current) return;
     isLoadingRef.current = true;
@@ -304,6 +332,17 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
     const activeComp = api.getActiveCompany();
     const effectiveTenantId = activeComp?.organization_id || activeComp?.id;
     const prevDateStr = getPreviousDateSafe(selectedDate);
+    const nowMs = Date.now();
+    const shouldSyncRawPunches = nowMs - lastPunchSyncAtRef.current > 30000;
+    if (shouldSyncRawPunches) {
+      lastPunchSyncAtRef.current = nowMs;
+    }
+
+    const regQuery = supabase
+      .from('attendance_regularizations')
+      .select('employee_id, reason, status, attendance_date')
+      .eq('attendance_date', selectedDate)
+      .eq('status', 'APPROVED');
 
     Promise.allSettled([
       api.getEmployees(activeComp?.id),
@@ -313,12 +352,10 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       attendanceRosterService.fetchRostersFromDb(selectedDate, selectedDate, effectiveTenantId),
       attendanceApi.getDailyAttendanceAsync(selectedDate),
       attendanceApi.getDailyAttendanceAsync(prevDateStr),
-      biometricGatewayService.syncPunchesFromSupabase(1000),
-      supabase
-        .from('attendance_regularizations')
-        .select('*')
-        .eq('attendance_date', selectedDate)
-        .eq('status', 'APPROVED'),
+      shouldSyncRawPunches
+        ? biometricGatewayService.syncPunchesFromSupabase(250, effectiveTenantId)
+        : Promise.resolve([]),
+      effectiveTenantId ? regQuery.eq('organization_id', effectiveTenantId) : regQuery,
     ]).then(([empRes, deptRes, shiftRes, _assignRes, _rosterRes, dailyRes, prevDailyRes, _bioRes, regRes]) => {
       if (empRes.status === 'fulfilled' && empRes.value) {
         const realEmps = empRes.value;
@@ -410,7 +447,7 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
       loadData();
-    }, 1500);
+    }, 3000);
   }, [loadData]);
 
   useEffect(() => {
@@ -771,11 +808,13 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       // =========================================================================
       let isAdaptiveInferred = false;
       let adaptiveReason = '';
+      const empOrgId = (emp as any)?.organization_id || activeComp?.organization_id || activeComp?.id;
+      const isFixedShiftOnlyOrg = empOrgId === '0c621892-e938-4707-9957-13534ea32c19';
       const activeShiftsList = (isElectraEvEmp || activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342')
         ? ELECTRA_EV_SHIFTS
         : (shifts && shifts.length > 0 ? shifts : DEFAULT_SHIFTS);
 
-      if (firstIn && !roster?.is_override) {
+      if (firstIn && !roster?.is_override && !isFixedShiftOnlyOrg) {
         const adaptiveRes = smartShiftResolutionService.resolveShiftDeterministic({
           assignedShift: shift,
           activeShifts: activeShiftsList,

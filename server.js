@@ -934,12 +934,24 @@ app.get('/api/biometric/mappings', requireAuth, async (req, res) => {
       return res.status(200).json(cached.payload);
     }
 
+    // Use service/secret key client when available; otherwise scope with the caller's verified JWT
+    // so RLS allows authenticated org HR/admins to read biometric_employee_mappings instead of returning [].
+    const authHeader = String(req.headers.authorization || '');
+    const userJwt = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const hasServiceKey = Boolean(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const dbClient = (!hasServiceKey && userJwt)
+      ? createClient(serverSupabaseUrl, serverSupabaseKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { headers: { Authorization: `Bearer ${userJwt}` } },
+        })
+      : supabaseAdminClient;
+
     const [{ data: mappings, error: mapErr }, { data: admsLogs }] = await Promise.all([
-      supabaseAdminClient
+      dbClient
         .from('biometric_employee_mappings')
         .select('employee_id, biometric_user_id, biometric_user_code, device_id, sync_status')
         .eq('organization_id', orgId),
-      supabaseAdminClient
+      dbClient
         .from('attendance_ingestion_audit_logs')
         .select('raw_payload, device_id')
         .eq('organization_id', orgId)
