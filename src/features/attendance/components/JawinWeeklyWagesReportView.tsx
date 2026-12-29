@@ -144,20 +144,35 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
   const handleRowEdit = (
     empId: string,
     rowKey: string,
-    patch: { checkIn24?: string; checkOut24?: string; category?: JawinShiftCategory }
+    patch: { date?: string; checkIn24?: string; checkOut24?: string; category?: JawinShiftCategory }
   ) => {
     if (!report) return;
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const updated = report.employees.map(er => {
       if (er.employee.id !== empId) return er;
       const nextRows = er.rows.map(r => {
         if (r.rowKey !== rowKey) return r;
         const nextCat = patch.category ?? r.category;
+        const nextDate = patch.date ?? r.date;
+        const nextDayName = patch.date
+          ? dayNames[new Date(`${patch.date}T00:00:00Z`).getUTCDay()]
+          : r.dayName;
         return {
           ...r,
           ...patch,
+          date: nextDate,
+          dayName: nextDayName,
           category: nextCat,
           shiftLabel: patch.category ? makeShiftLabel(nextCat) : r.shiftLabel,
         };
+      });
+      // Re-sort by date keeping manual double-shift rows right after their matching day row
+      nextRows.sort((a, b) => {
+        const cmp = a.date.localeCompare(b.date);
+        if (cmp !== 0) return cmp;
+        const aM = a.rowKey.includes('_manual_') ? 1 : 0;
+        const bM = b.rowKey.includes('_manual_') ? 1 : 0;
+        return aM - bM;
       });
       return recalculateEmployeeReport(er.employee, nextRows);
     });
@@ -192,7 +207,13 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
     };
     const updated = report.employees.map(er => {
       if (er.employee.id !== empId) return er;
-      const nextRows = [...er.rows, newRow].sort((a, b) => a.date.localeCompare(b.date));
+      const nextRows = [...er.rows, newRow].sort((a, b) => {
+        const cmp = a.date.localeCompare(b.date);
+        if (cmp !== 0) return cmp;
+        const aM = a.rowKey.includes('_manual_') ? 1 : 0;
+        const bM = b.rowKey.includes('_manual_') ? 1 : 0;
+        return aM - bM;
+      });
       return recalculateEmployeeReport(er.employee, nextRows);
     });
     setReport({ ...report, employees: updated, totals: buildReportTotals(updated) });
@@ -659,10 +680,43 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {er.rows.map(row => (
+                    {er.rows.map(row => {
+                      const isManualRow = row.rowKey.includes('_manual_');
+                      return (
                       <tr key={row.rowKey} className={ROW_BG_CLASSES[row.category]}>
                         <td className="py-1.5 px-2.5 whitespace-nowrap font-medium text-slate-800">
-                          {fmtDateDisplay(row.date)} <span className="text-slate-400">({row.dayName.slice(0, 3)})</span>
+                          {isManualRow ? (
+                            <select
+                              value={row.date}
+                              onChange={e =>
+                                handleRowEdit(er.employee.id, row.rowKey, { date: e.target.value })
+                              }
+                              className="text-[11px] px-1.5 py-0.5 rounded border border-purple-300 bg-white font-semibold text-purple-900"
+                              title="Choose date for this Double Shift"
+                            >
+                              {Array.from(new Set(er.rows.map(r => r.date)))
+                                .sort()
+                                .map(d => (
+                                  <option key={d} value={d}>
+                                    {fmtDateDisplay(d)}
+                                  </option>
+                                ))}
+                            </select>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              <span>
+                                {fmtDateDisplay(row.date)} <span className="text-slate-400">({row.dayName.slice(0, 3)})</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleAddDoubleShift(er.employee.id, row.date)}
+                                className="inline-flex items-center justify-center w-4 h-4 rounded bg-purple-100 hover:bg-purple-600 text-purple-700 hover:text-white transition"
+                                title={`Add Double Shift on ${fmtDateDisplay(row.date)}`}
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          )}
                         </td>
                         <td className="py-1.5 px-2 text-center">
                           <select
@@ -729,7 +783,8 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>
