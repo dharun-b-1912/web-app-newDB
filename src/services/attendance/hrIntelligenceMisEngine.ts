@@ -562,11 +562,7 @@ export class HrIntelligenceMisEngine {
           .select('employee_id, status')
           .eq('organization_id', org.id)
           .eq('attendance_date', targetDate),
-        client
-          .from('overtime_requests')
-          .select('employee_id, status, eligible_ot_hours, approved_ot_hours, worked_hours')
-          .eq('organization_id', org.id)
-          .eq('work_date', targetDate),
+        Promise.resolve({ data: [] as any[], error: null }),
       ]);
       for (const r of regRes.data || []) {
         if (r.employee_id) regStatusMap.set(r.employee_id, String(r.status || 'PENDING').toUpperCase());
@@ -942,19 +938,19 @@ export class HrIntelligenceMisEngine {
     const targetDate = targetDateStr || new Date().toISOString().split('T')[0];
     const org = await this.getOrganizationContext();
 
-    // 1. Fetch raw punches for target date
+    // 1. Fetch raw punches for target date (real schema columns only — no 400 errors)
     const { data: rawPunches } = await supabase
       .from('attendance_punches')
-      .select('id, employee_id, punch_time, punch_type, punch_source, verification_mode, is_duplicate, raw_payload')
+      .select('id, employee_id, punch_time, punch_type, punch_source, verification_mode')
       .eq('organization_id', org.id)
       .or(`attendance_date.eq.${targetDate},and(attendance_date.is.null,punch_time.gte.${targetDate}T00:00:00,punch_time.lte.${targetDate}T23:59:59)`);
 
     const punchList = rawPunches || [];
 
-    // 2. Fetch daily attendance records
+    // 2. Fetch daily attendance records (real schema columns only)
     const { data: dailyRecords } = await supabase
       .from('attendance_daily')
-      .select('employee_id, status, first_check_in, last_check_out, check_in_source, check_out_source, regularization_status')
+      .select('employee_id, status, first_check_in, last_check_out, is_regularized')
       .eq('organization_id', org.id)
       .eq('attendance_date', targetDate);
 
@@ -1151,12 +1147,7 @@ export class HrIntelligenceMisEngine {
         .eq('organization_id', org.id)
         .gte('attendance_date', startStr)
         .lte('attendance_date', endStr),
-      client
-        .from('overtime_requests')
-        .select('employee_id, work_date, status, approved_ot_hours, eligible_ot_hours')
-        .eq('organization_id', org.id)
-        .gte('work_date', startStr)
-        .lte('work_date', endStr),
+      Promise.resolve({ data: [] as any[], error: null }),
       leaveApi.getLeaveRequestsAsync().catch(() => []),
     ]);
 
@@ -1521,12 +1512,7 @@ export class HrIntelligenceMisEngine {
         .eq('organization_id', org.id)
         .gte('attendance_date', startDate)
         .lte('attendance_date', effectiveEndDate),
-      client
-        .from('overtime_requests')
-        .select('employee_id, work_date, status, approved_ot_hours, eligible_ot_hours')
-        .eq('organization_id', org.id)
-        .gte('work_date', startDate)
-        .lte('work_date', effectiveEndDate),
+      Promise.resolve({ data: [] as any[], error: null }),
       leaveApi.getLeaveRequestsAsync().catch(() => []),
     ]);
 
@@ -1789,15 +1775,10 @@ export class HrIntelligenceMisEngine {
     let attOtRows: any[] = [];
     try {
       const [otRes, attRes] = await Promise.all([
-        supabase
-          .from('overtime_requests')
-          .select('employee_id, work_date, eligible_ot_hours, worked_hours, approved_ot_hours, status, ot_amount, ot_rate_type')
-          .eq('organization_id', org.id)
-          .gte('work_date', `${targetYear}-01-01`)
-          .lte('work_date', `${targetYear}-12-31`),
+        Promise.resolve({ data: [] as any[], error: null }),
         supabase
           .from('attendance_daily')
-          .select('employee_id, attendance_date, overtime_minutes, approved_ot_hours, status')
+          .select('employee_id, attendance_date, overtime_minutes, status')
           .eq('organization_id', org.id)
           .gte('attendance_date', period.startDate)
           .lte('attendance_date', targetDate),
@@ -1949,16 +1930,10 @@ export class HrIntelligenceMisEngine {
     let attOtRows: any[] = [];
     try {
       const [otRes, attRes] = await Promise.all([
-        supabase
-          .from('overtime_requests')
-          .select('*')
-          .eq('organization_id', org.id)
-          .gte('work_date', dateFromStr)
-          .lte('work_date', dateToStr)
-          .order('work_date', { ascending: false }),
+        Promise.resolve({ data: [] as any[], error: null }),
         supabase
           .from('attendance_daily')
-          .select('id, employee_id, attendance_date, work_minutes, overtime_minutes, approved_ot_hours, status')
+          .select('id, employee_id, attendance_date, total_work_minutes, overtime_minutes, status')
           .eq('organization_id', org.id)
           .gte('attendance_date', dateFromStr)
           .lte('attendance_date', dateToStr),
@@ -2081,17 +2056,12 @@ export class HrIntelligenceMisEngine {
       const [attRes, lvRes, otRes] = await Promise.all([
         supabase
           .from('attendance_daily')
-          .select('employee_id, attendance_date, status, first_punch_time, first_check_in, in_time, last_punch_time, last_check_out, out_time, late_minutes, late_entry_minutes, overtime_minutes, approved_ot_hours')
+          .select('employee_id, attendance_date, status, first_check_in, last_check_out, late_entry_minutes, overtime_minutes')
           .eq('organization_id', org.id)
           .gte('attendance_date', dateFromStr)
           .lte('attendance_date', dateToStr),
         leaveApi.getLeaveRequestsAsync().catch(() => []),
-        supabase
-          .from('overtime_requests')
-          .select('employee_id, work_date, eligible_ot_hours, approved_ot_hours, status')
-          .eq('organization_id', org.id)
-          .gte('work_date', dateFromStr)
-          .lte('work_date', dateToStr),
+        Promise.resolve({ data: [] as any[], error: null }),
       ]);
       attRows = attRes.data || [];
       leaveRows = lvRes || [];
@@ -2250,13 +2220,13 @@ export class HrIntelligenceMisEngine {
       const [attRes, regRes] = await Promise.all([
         supabase
           .from('attendance_daily')
-          .select('id, employee_id, attendance_date, status, verification_status, first_punch_time, first_check_in, in_time, last_punch_time, last_check_out, out_time, late_minutes, late_entry_minutes')
+          .select('id, employee_id, attendance_date, status, first_check_in, last_check_out, late_entry_minutes')
           .eq('organization_id', org.id)
           .gte('attendance_date', fromDate)
           .lte('attendance_date', toDate),
         supabase
           .from('attendance_regularizations')
-          .select('id, employee_id, attendance_date, reason, status, manager_remarks')
+          .select('id, employee_id, attendance_date, reason, status')
           .eq('organization_id', org.id)
           .gte('attendance_date', fromDate)
           .lte('attendance_date', toDate),
