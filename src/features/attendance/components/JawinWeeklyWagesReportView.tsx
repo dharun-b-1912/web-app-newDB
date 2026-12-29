@@ -13,6 +13,9 @@ import {
   CheckCircle2,
   Printer,
   Layers,
+  Info,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -79,6 +82,7 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showRules, setShowRules] = useState(true);
 
   useEffect(() => {
     fetchJawinRosterEmployees()
@@ -324,6 +328,68 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
           {error}
         </div>
       )}
+
+      {/* Configured Rules & Payable Logic Reference (Jawin HR) */}
+      <Card className="p-0 border border-slate-200 overflow-hidden shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setShowRules(v => !v)}
+          className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-left transition"
+        >
+          <span className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
+            <Info className="w-3.5 h-3.5 text-teal-700" />
+            Configured Attendance, Double-Shift, Sunday, OT &amp; Payable Logic (Jawin Rules)
+          </span>
+          {showRules ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+        </button>
+        {showRules && (
+          <div className="p-4 border-t border-slate-200 bg-white space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-[11px]">
+              <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200">
+                <div className="font-bold text-emerald-900 mb-1">1. Day Shift (GEN-01)</div>
+                <div className="text-emerald-800 leading-relaxed">
+                  <strong>09:00 AM – 06:00 PM</strong> (9h span, incl. break). Counted as <strong>1 Day Shift</strong>. Bounce punches &lt;2 min apart are auto-deduplicated.
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-blue-50/70 border border-blue-200">
+                <div className="font-bold text-blue-900 mb-1">2. Night Shift (NGT-01)</div>
+                <div className="text-blue-800 leading-relaxed">
+                  <strong>09:00 PM – 06:00 AM</strong>. Anchored to the <strong>Check-IN date</strong>; next-morning OUT closes that night shift cleanly (post-night day = Rest).
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-purple-50/80 border border-purple-200">
+                <div className="font-bold text-purple-900 mb-1">3. Double-Shift Logic</div>
+                <div className="text-purple-800 leading-relaxed">
+                  When Day OUT is followed within <strong>&lt;1.5 hrs</strong> by Night IN → split into <strong>2 separate rows on the same date</strong> (1 Day + 1 Double Shift).
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-amber-50/80 border border-amber-200">
+                <div className="font-bold text-amber-900 mb-1">4. Sunday Special OT</div>
+                <div className="text-amber-800 leading-relaxed">
+                  <strong>6-day Mon–Sat week.</strong> No punch on Sunday = <strong>Week Off</strong> (not Absent). Worked on Sunday = <strong>+1 Sunday Shift</strong> (never dropped).
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px]">
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="font-bold text-slate-900 mb-1">5. Overtime (OT) Calculation</div>
+                <div className="text-slate-700 leading-relaxed">
+                  <strong>OT Rate (₹/hr)</strong> = Per-Shift Rate ÷ 8 &nbsp;|&nbsp; <strong>OT Hrs</strong> = FLOOR(Duration − 9h, 0.5h).<br />
+                  Example: 12h 12m shift → 12.20 − 9.00 = 3.20 → <strong>3.0 hrs OT</strong> paid at 1× hourly rate.
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-teal-50/70 border border-teal-200">
+                <div className="font-bold text-teal-900 mb-1">6. Payable Days &amp; Net Weekly Pay Formula</div>
+                <div className="text-teal-900 leading-relaxed">
+                  <strong>Total Payable Shifts (Days)</strong> = Day + Night + Double + Sunday.<br />
+                  <strong>Net Pay (₹)</strong> = (Day + Night + Double + Sunday) × Per-Shift Rate + (OT Hrs × OT Rate).
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </Card>
 
       {/* KPI Cards */}
       {report && (
