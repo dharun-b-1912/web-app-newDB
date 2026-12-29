@@ -16,6 +16,9 @@ import {
   Info,
   ChevronDown,
   ChevronUp,
+  Save,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -30,8 +33,11 @@ import {
   generateJawinWeeklyWagesReport,
   makeShiftLabel,
   recalculateEmployeeReport,
+  resetJawinWeeklyWagesCycle,
+  saveJawinWeeklyWagesCycle,
   type JawinRosterEmployee,
   type JawinShiftCategory,
+  type JawinShiftRow,
   type JawinWeeklyWagesReportResult,
 } from '../../../services/attendance/jawinWeeklyWagesEngine';
 import { exportJawinWeeklyWagesExcel } from '../../../services/attendance/jawinWeeklyWagesExcelExporter';
@@ -81,6 +87,8 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
   const [report, setReport] = useState<JawinWeeklyWagesReportResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [hasUnsaved, setHasUnsaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(true);
 
@@ -106,6 +114,7 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
         roster,
       });
       setReport(res);
+      setHasUnsaved(false);
     } catch (err: any) {
       setError(err?.message || 'Failed to compute weekly wages report');
     } finally {
@@ -129,6 +138,7 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
         : er
     );
     setReport({ ...report, employees: updated, totals: buildReportTotals(updated) });
+    setHasUnsaved(true);
   };
 
   const handleRowEdit = (
@@ -152,6 +162,86 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
       return recalculateEmployeeReport(er.employee, nextRows);
     });
     setReport({ ...report, employees: updated, totals: buildReportTotals(updated) });
+    setHasUnsaved(true);
+  };
+
+  const handleAddDoubleShift = (empId: string, defaultDate: string) => {
+    if (!report) return;
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dow = new Date(`${defaultDate}T00:00:00Z`).getUTCDay();
+    const newRow: JawinShiftRow = {
+      rowKey: `${empId}_${defaultDate}_manual_${Date.now()}`,
+      date: defaultDate,
+      dayName: dayNames[dow],
+      shiftLabel: makeShiftLabel('DOUBLE'),
+      category: 'DOUBLE',
+      checkInTime: '09:30 PM',
+      checkOutTime: '06:30 AM',
+      checkIn24: '21:30',
+      checkOut24: '06:30',
+      durationMinutes: 540,
+      durationText: '9h 00m',
+      otHours: 0,
+      dayCount: 0,
+      nightCount: 0,
+      doubleCount: 1,
+      sundayCount: 0,
+      statusBadge: 'DOUBLE SHIFT',
+      remarks: 'Manually added Double Shift (HR)',
+      flagged: false,
+    };
+    const updated = report.employees.map(er => {
+      if (er.employee.id !== empId) return er;
+      const nextRows = [...er.rows, newRow].sort((a, b) => a.date.localeCompare(b.date));
+      return recalculateEmployeeReport(er.employee, nextRows);
+    });
+    setReport({ ...report, employees: updated, totals: buildReportTotals(updated) });
+    setHasUnsaved(true);
+  };
+
+  const handleDeleteManualRow = (empId: string, rowKey: string) => {
+    if (!report) return;
+    const updated = report.employees.map(er => {
+      if (er.employee.id !== empId) return er;
+      const nextRows = er.rows.filter(r => r.rowKey !== rowKey);
+      return recalculateEmployeeReport(er.employee, nextRows);
+    });
+    setReport({ ...report, employees: updated, totals: buildReportTotals(updated) });
+    setHasUnsaved(true);
+  };
+
+  const handleSave = async () => {
+    if (!report) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const { savedAt, count } = await saveJawinWeeklyWagesCycle(report);
+      setReport({ ...report, savedAt, savedToDb: true });
+      setHasUnsaved(false);
+      toast?.success?.(`Saved ${count} employee weekly records to database.`);
+    } catch (err: any) {
+      setError(err?.message || 'Save failed');
+      toast?.error?.(err?.message || 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetToLiveBio = async () => {
+    if (!report) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await resetJawinWeeklyWagesCycle(
+        report.startDate,
+        report.endDate,
+        report.employees.map(e => e.employee.id)
+      ).catch(() => {});
+      await runCalculation(report.startDate, report.endDate, selectedRoster);
+      toast?.info?.('Reset to fresh live biometric punches.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleExportExcel = async () => {
@@ -189,6 +279,35 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {report?.savedToDb && !hasUnsaved && (
+              <span className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Saved
+              </span>
+            )}
+            {hasUnsaved && (
+              <span className="px-2 py-1 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300">
+                Unsaved edits
+              </span>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleResetToLiveBio}
+              disabled={loading || !selectedRoster.length}
+              title="Clear saved manual edits and reload pure live biometric punches"
+            >
+              <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+              Reset Bio
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSave}
+              disabled={saving || !report}
+              className="bg-indigo-700 hover:bg-indigo-800 text-white"
+            >
+              <Save className="w-3.5 h-3.5 mr-1.5" />
+              {saving ? 'Saving...' : 'Save Changes'}
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -512,9 +631,18 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
                 <span className="font-bold">
                   {er.employee.code} — {er.employee.name} &nbsp;|&nbsp; PIN {er.employee.bioPin} &nbsp;|&nbsp; {fmtInr(er.employee.perShiftRate)}/shift
                 </span>
-                <span className="text-slate-200">
-                  D:{er.dayShifts} · N:{er.nightShifts} · <strong className="text-purple-200">Dbl:{er.doubleShifts}</strong> · Sun:{er.sundayShifts} · OT:{er.totalOtHours.toFixed(1)}h · <strong className="text-emerald-300">{fmtInr(er.netPay)}</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-slate-200">
+                    D:{er.dayShifts} · N:{er.nightShifts} · <strong className="text-purple-200">Dbl:{er.doubleShifts}</strong> · Sun:{er.sundayShifts} · OT:{er.totalOtHours.toFixed(1)}h · <strong className="text-emerald-300">{fmtInr(er.netPay)}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleAddDoubleShift(er.employee.id, er.rows[er.rows.length - 1]?.date || startDate)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold transition"
+                  >
+                    <Plus className="w-3 h-3" /> Double Shift
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-[11px] border-collapse">
@@ -583,8 +711,22 @@ export const JawinWeeklyWagesReportView: React.FC = () => {
                           </span>
                         </td>
                         <td className={`py-1.5 px-2.5 text-[11px] ${row.flagged ? 'text-amber-800 font-semibold' : 'text-slate-500'}`}>
-                          {row.flagged && <AlertTriangle className="w-3 h-3 inline mr-1 text-amber-600" />}
-                          {row.remarks}
+                          <div className="flex items-center justify-between gap-2">
+                            <span>
+                              {row.flagged && <AlertTriangle className="w-3 h-3 inline mr-1 text-amber-600" />}
+                              {row.remarks}
+                            </span>
+                            {row.rowKey.includes('_manual_') && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteManualRow(er.employee.id, row.rowKey)}
+                                className="text-rose-500 hover:text-rose-700"
+                                title="Remove manual double-shift row"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}

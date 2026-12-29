@@ -66,6 +66,8 @@ export interface JawinWeeklyWagesReportResult {
   startDate: string;
   endDate: string;
   generatedAt: string;
+  savedAt?: string | null;
+  savedToDb?: boolean;
   employees: JawinEmployeeReport[];
   totals: {
     dayShifts: number;
@@ -321,6 +323,33 @@ export async function generateJawinWeeklyWagesReport(params: {
   const startBuf = new Date(new Date(`${startDate}T00:00:00+05:30`).getTime() - 16 * 3600000).toISOString();
   const endBuf = new Date(new Date(`${endDate}T23:59:59+05:30`).getTime() + 14 * 3600000).toISOString();
 
+  // Fetch saved HR overrides (non-fatal if table migration not yet applied)
+  const savedMap = new Map<string, { per_shift_rate: number; manual_rows: JawinShiftRow[] | null; updated_at: string }>();
+  let latestSavedAt: string | null = null;
+  try {
+    const { data: savedRows, error: sErr } = empIds.length
+      ? await supabase
+          .from('jawin_weekly_wages_overrides')
+          .select('employee_id, per_shift_rate, manual_rows, updated_at')
+          .eq('organization_id', JAWIN_ORG_ID)
+          .eq('cycle_start', startDate)
+          .eq('cycle_end', endDate)
+          .in('employee_id', empIds)
+      : { data: [], error: null };
+    if (!sErr && savedRows) {
+      for (const s of savedRows) {
+        savedMap.set(s.employee_id, {
+          per_shift_rate: Number(s.per_shift_rate) || 0,
+          manual_rows: Array.isArray(s.manual_rows) ? s.manual_rows : null,
+          updated_at: s.updated_at,
+        });
+        if (!latestSavedAt || s.updated_at > latestSavedAt) latestSavedAt = s.updated_at;
+      }
+    }
+  } catch {
+    // Graceful fallback before SQL migration is run
+  }
+
   const { data: rawPunches, error } = empIds.length
     ? await supabase
         .from('attendance_punches')
@@ -385,10 +414,18 @@ export async function generateJawinWeeklyWagesReport(params: {
         const durH = (tOut.ms - tIn.ms) / 3600000;
         const crossesMidnight = outParts.dateStr > inParts.dateStr;
 
+        // Prevent pairing a Day CHECK_OUT (e.g. 18:30) with next morning's Day CHECK_IN (e.g. 09:26) as a fake night shift!
+        const isValidNightPair =
+          crossesMidnight &&
+          inParts.h >= 19 &&
+          outParts.h <= 11 &&
+          tIn.type !== 'CHECK_OUT' &&
+          tOut.type !== 'CHECK_IN';
+
         if (
           durH >= JAWIN_WEEKLY_POLICY.shiftMinHours &&
           durH <= JAWIN_WEEKLY_POLICY.shiftMaxHours &&
-          (!crossesMidnight || inParts.h >= 18)
+          (!crossesMidnight || isValidNightPair)
         ) {
           let isDoubleTurnaround = false;
           const prev = pairs[pairs.length - 1];
@@ -518,6 +555,16 @@ export async function generateJawinWeeklyWagesReport(params: {
       }
     }
 
+    const saved = savedMap.get(emp.id);
+    if (saved) {
+      const mergedEmp = {
+        ...emp,
+        perShiftRate: saved.per_shift_rate > 0 ? saved.per_shift_rate : emp.perShiftRate,
+      };
+      const mergedRows = saved.manual_rows && saved.manual_rows.length > 0 ? saved.manual_rows : rows;
+      return recalculateEmployeeReport(mergedEmp, mergedRows);
+    }
+
     return recalculateEmployeeReport(emp, rows);
   });
 
@@ -526,7 +573,57 @@ export async function generateJawinWeeklyWagesReport(params: {
     startDate,
     endDate,
     generatedAt: new Date().toISOString(),
+    savedAt: latestSavedAt,
+    savedToDb: savedMap.size > 0,
     employees: employeeReports,
     totals: buildReportTotals(employeeReports),
   };
+}
+
+export async function saveJawinWeeklyWagesCycle(
+  report: JawinWeeklyWagesReportResult
+): Promise<{ savedAt: string; count: number }> {
+  const { data: userRes } = await supabase.auth.getUser();
+  const userId = userRes?.user?.id || null;
+  const nowIso = new Date().toISOString();
+
+  const payload = report.employees.map(er => ({
+    organization_id: JAWIN_ORG_ID,
+    cycle_start: report.startDate,
+    cycle_end: report.endDate,
+    employee_id: er.employee.id,
+    per_shift_rate: er.employee.perShiftRate,
+    manual_rows: er.rows,
+    updated_by: userId,
+    updated_at: nowIso,
+  }));
+
+  const { error } = await supabase
+    .from('jawin_weekly_wages_overrides')
+    .upsert(payload, { onConflict: 'organization_id,cycle_start,cycle_end,employee_id' });
+
+  if (error) {
+    throw new Error(
+      error.message.includes('does not exist') || error.code === 'PGRST205'
+        ? 'Please run migration 20261229_jawin_weekly_wages_overrides.sql in Supabase SQL Editor first.'
+        : error.message
+    );
+  }
+  return { savedAt: nowIso, count: payload.length };
+}
+
+export async function resetJawinWeeklyWagesCycle(
+  startDate: string,
+  endDate: string,
+  empIds: string[]
+): Promise<void> {
+  if (!empIds.length) return;
+  const { error } = await supabase
+    .from('jawin_weekly_wages_overrides')
+    .delete()
+    .eq('organization_id', JAWIN_ORG_ID)
+    .eq('cycle_start', startDate)
+    .eq('cycle_end', endDate)
+    .in('employee_id', empIds);
+  if (error) throw new Error(error.message);
 }
