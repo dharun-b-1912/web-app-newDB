@@ -476,14 +476,35 @@ export class HrIntelligenceMisEngine {
     const CANONICAL_ORG_NAME = 'Joy Corporate Solutions Pvt. Ltd.';
 
     try {
+      const activeCompany = api.getActiveCompany?.();
+      const orgSync = (api as any).getOrganizationSync?.();
+      const activeCompanyId = activeCompany?.organization_id || orgSync?.id || '';
+      const activeCompanyName = activeCompany?.legal_name || activeCompany?.trade_name || orgSync?.name || '';
+
       if (typeof window !== 'undefined') {
-        const activeOrg = localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id');
-        if (activeOrg && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeOrg)) {
+        const storedOrg = localStorage.getItem('workforce_active_org_id') || localStorage.getItem('joy_active_tenant_id');
+        const resolvedId =
+          (storedOrg && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(storedOrg) ? storedOrg : '') ||
+          activeCompanyId;
+
+        if (resolvedId) {
+          const storedName = localStorage.getItem('workforce_active_org_name');
+          const resolvedName =
+            activeCompanyName ||
+            storedName ||
+            (resolvedId === CANONICAL_ORG_ID ? CANONICAL_ORG_NAME : 'Active Organization');
           return {
-            id: activeOrg,
-            name: localStorage.getItem('workforce_active_org_name') || CANONICAL_ORG_NAME,
+            id: resolvedId,
+            name: resolvedName,
           };
         }
+      }
+
+      if (activeCompanyId) {
+        return {
+          id: activeCompanyId,
+          name: activeCompanyName || 'Active Organization',
+        };
       }
     } catch (_) {}
 

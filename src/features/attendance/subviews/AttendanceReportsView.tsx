@@ -866,8 +866,8 @@ export const AttendanceReportsView: React.FC = () => {
               <span className="text-emerald-800 font-semibold">Reports & Scope MIS</span>
             </div>
             <span className="text-slate-300">•</span>
-            <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-[11px] font-semibold px-2 py-0.5 whitespace-nowrap">
-              {dailyData?.companyName || api.getActiveCompany()?.legal_name || 'Electra EV'}
+            <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-[11px] font-semibold px-2.5 py-0.5 whitespace-nowrap">
+              {api.getActiveCompany()?.legal_name || api.getActiveCompany()?.trade_name || dailyData?.companyName || 'Active Organization'}
             </Badge>
             <span className="text-slate-300">•</span>
             <span className="text-slate-500 font-medium text-[11px]">Period: {targetDate}</span>
@@ -926,16 +926,18 @@ export const AttendanceReportsView: React.FC = () => {
             Email Report
           </Button>
 
-          {/* Secondary Action: WhatsApp Report */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsWhatsAppModalOpen(true)}
-            className="gap-1.5 text-xs h-8.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-50 shadow-2xs cursor-pointer"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-            WhatsApp Report
-          </Button>
+          {/* Secondary Action: WhatsApp Report (hidden for orgs without WhatsApp plan, e.g. Jawin) */}
+          {!isJawinWeeklyWagesEnabled(misSourceDataset.organizationId) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsWhatsAppModalOpen(true)}
+              className="gap-1.5 text-xs h-8.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-50 shadow-2xs cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+              WhatsApp Report
+            </Button>
+          )}
 
           {/* Primary Action: Download PDF */}
           <Button
