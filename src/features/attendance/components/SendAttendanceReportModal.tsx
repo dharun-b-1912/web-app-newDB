@@ -871,9 +871,19 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
     }
   };
 
+  // Safe wrapper: never crashes UI render if an employee has a 9-digit/typo phone number
+  const safeNormalizePhone = (rawPhone: string | null | undefined): string => {
+    if (!rawPhone) return '';
+    try {
+      return normalizeIndianPhone(rawPhone);
+    } catch {
+      return '';
+    }
+  };
+
   // Mask phone number for security display
   const maskPhoneNumber = (rawPhone: string): string => {
-    const norm = normalizeIndianPhone(rawPhone);
+    const norm = safeNormalizePhone(rawPhone);
     if (!norm || norm.length < 10) return rawPhone;
     const last4 = norm.slice(-4);
     const prefix = norm.startsWith('91') ? '+91 ' : '';
@@ -887,7 +897,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
       showToast(`No registered phone number for ${contact.name}`, 'warning');
       return;
     }
-    const norm = normalizeIndianPhone(contact.phone);
+    const norm = safeNormalizePhone(contact.phone);
     if (!norm) {
       showToast(`Invalid phone format for ${contact.name}: ${contact.phone}`, 'error');
       return;
@@ -913,7 +923,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
   const handleAddManualWhatsApp = () => {
     const trimmed = whatsAppPhoneInput.trim();
     if (!trimmed) return;
-    const norm = normalizeIndianPhone(trimmed);
+    const norm = safeNormalizePhone(trimmed);
     if (!norm || norm.length < 10) {
       showToast('Please enter a valid 10-digit Indian phone number (e.g. 9840209900 or +91 98402 09900)', 'error');
       return;
@@ -923,7 +933,7 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
       setWhatsAppPhoneInput('');
       return;
     }
-    const matchedContact = contacts.find((c) => c.phone && normalizeIndianPhone(c.phone) === norm);
+    const matchedContact = contacts.find((c) => c.phone && safeNormalizePhone(c.phone) === norm);
     const name = matchedContact?.name || 'Authorized Recipient';
     const role = matchedContact?.designation || (matchedContact?.isHr ? 'HR Leadership' : 'Manual Entry');
 
@@ -2536,9 +2546,10 @@ export const SendAttendanceReportModal: React.FC<SendAttendanceReportModalProps>
                     filteredContacts.map(contact => {
                       const isAdded = recipients.includes(contact.email);
                       const isCc = ccEmail.toLowerCase() === contact.email.toLowerCase();
+                      const normContactPhone = contact.phone ? safeNormalizePhone(contact.phone) : '';
                       const isWhatsAppAdded = Boolean(
-                        contact.phone && whatsAppRecipientList.some(
-                          w => normalizeIndianPhone(contact.phone || '') === w.phone
+                        normContactPhone && whatsAppRecipientList.some(
+                          w => w.phone === normContactPhone
                         )
                       );
 
