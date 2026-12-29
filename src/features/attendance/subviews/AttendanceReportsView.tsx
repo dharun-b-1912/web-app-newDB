@@ -82,11 +82,14 @@ import {
 } from '../../../services/attendance/misReportExportEngine';
 import { attendanceMisDeliveryService } from '../../../services/attendance/attendanceMisDeliveryService';
 import { supabase } from '../../../lib/supabase';
+import { isJawinWeeklyWagesEnabled } from '../utils/jawinWeeklyWagesConfig';
+import { JawinWeeklyWagesReportView } from '../components/JawinWeeklyWagesReportView';
 
 export type MisActiveTab =
   | 'overview'
   | 'daily'
   | 'weekly'
+  | 'jawin_weekly_wages'
   | 'monthly'
   | 'overtime'
   | 'departments'
@@ -824,6 +827,9 @@ export const AttendanceReportsView: React.FC = () => {
     { id: 'overview', label: 'Overview', icon: BarChart2, tooltip: 'Key workforce KPIs, executive summary and attendance ledger' },
     { id: 'daily', label: 'Daily MIS', icon: Clock, tooltip: 'Daily attendance, punch reconciliation and scalable employee ledger' },
     { id: 'weekly', label: 'Weekly MIS', icon: CalendarDays, tooltip: 'Weekly workforce trends, lateness and overtime distributions' },
+    ...(isJawinWeeklyWagesEnabled(misSourceDataset.organizationId)
+      ? [{ id: 'jawin_weekly_wages', label: 'Weekly Wages (Double Shift)', icon: Layers, tooltip: 'Jawin-exclusive Day, Night, Double-Shift & Sunday Special OT preview and 4-sheet Excel export', badge: 'Jawin' }]
+      : []),
     { id: 'monthly', label: 'Monthly HR MIS', icon: Calendar, tooltip: 'Monthly headcount movements, attrition and department matrices' },
     { id: 'overtime', label: 'Overtime Governance', icon: TrendingUp, tooltip: '20h 4-month allocation thresholds and individual governance ledger', badge: overtimeSummary?.employeesExceededCount ? `${overtimeSummary.employeesExceededCount} Exceeded` : undefined },
     { id: 'departments', label: 'Departments & Shifts', icon: Building, tooltip: 'Department capacity comparison and shift turnout analysis' },
@@ -2370,6 +2376,11 @@ export const AttendanceReportsView: React.FC = () => {
             </div>
           </Card>
         </div>
+      )}
+
+      {/* ── JAWIN-ONLY: WEEKLY WAGES & DOUBLE-SHIFT REPORT ── */}
+      {activeTab === 'jawin_weekly_wages' && isJawinWeeklyWagesEnabled(misSourceDataset.organizationId) && (
+        <JawinWeeklyWagesReportView />
       )}
 
       {/* ── TAB 9: REPORT HISTORY ── */}
