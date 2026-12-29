@@ -937,7 +937,7 @@ export const attendanceApi = {
                              (dbStatusUpper === 'LATE') ? 'Late' : 'Present';
           } else if (dbStatusUpper === 'LATE' || calc.status === 'Late') {
             resolvedStatus = 'Late';
-          } else if (dbStatusUpper === 'MISSING_PUNCH' || calc.status === 'Missing Punch') {
+          } else if (dbStatusUpper === 'MISSING_PUNCH' || dbStatusUpper === 'MISSED_PUNCH' || calc.status === 'Missing Punch') {
             resolvedStatus = 'Missing Punch';
           } else if (dbStatusUpper === 'HALF_DAY' || calc.status === 'Half Day') {
             resolvedStatus = (hasAnyPunch && rawLastOut && calc.status !== 'Half Day' && netMins >= 210)
