@@ -16,15 +16,71 @@ export interface StudioLetterDefinition {
   body: string;
 }
 
+export type EntityType =
+  | 'PRIVATE_LIMITED'
+  | 'PUBLIC_LIMITED'
+  | 'LLP'
+  | 'PARTNERSHIP'
+  | 'PROPRIETORSHIP'
+  | 'TRUST'
+  | 'OTHER';
+
+export interface LetterHeaderVisibility {
+  logo: boolean;
+  company_name: boolean;
+  tagline: boolean;
+  address: boolean;
+  phone: boolean;
+  email: boolean;
+  website: boolean;
+}
+
+export interface LetterFooterVisibility {
+  registered_office: boolean;
+  cin: boolean;
+  phone: boolean;
+  email: boolean;
+  website: boolean;
+  branches: boolean;
+  confidentiality: boolean;
+  page_numbers: boolean;
+}
+
 export interface CompanyLetterSettings {
+  id?: string;
   organization_id: string;
+  label?: string;
+  is_default?: boolean;
   company_name: string;
+  trade_name?: string;
+  entity_type?: EntityType;
   company_address: string;
+  registered_address_line1?: string;
+  registered_address_line2?: string;
+  city?: string;
+  state?: string;
+  pin?: string;
+  corporate_address?: string;
   phone: string;
+  fax?: string;
   email: string;
   website: string;
   cin: string;
   gstin: string;
+  pan?: string;
+  tan?: string;
+  show_pan?: boolean;
+  show_tan?: boolean;
+  tagline?: string;
+  logo_position?: 'left' | 'center' | 'right';
+  font_family?: string;
+  divider_style?: 'solid' | 'double' | 'dashed' | 'none';
+  header_visibility?: LetterHeaderVisibility;
+  footer_visibility?: LetterFooterVisibility;
+  branch_addresses?: string;
+  pre_printed_mode?: boolean;
+  top_margin_mm?: number;
+  bottom_margin_mm?: number;
   ref_prefix: string;
   signatory_name: string;
   signatory_designation: string;
@@ -33,6 +89,66 @@ export interface CompanyLetterSettings {
   logo_data_url?: string | null;
   signature_data_url?: string | null;
   stamp_data_url?: string | null;
+}
+
+export const DEFAULT_HEADER_VISIBILITY: LetterHeaderVisibility = {
+  logo: true,
+  company_name: true,
+  tagline: true,
+  address: true,
+  phone: true,
+  email: true,
+  website: true,
+};
+
+export const DEFAULT_FOOTER_VISIBILITY: LetterFooterVisibility = {
+  registered_office: true,
+  cin: true,
+  phone: true,
+  email: true,
+  website: true,
+  branches: false,
+  confidentiality: true,
+  page_numbers: true,
+};
+
+export const ENTITY_TYPE_OPTIONS: { value: EntityType; label: string }[] = [
+  { value: 'PRIVATE_LIMITED', label: 'Private Limited' },
+  { value: 'PUBLIC_LIMITED', label: 'Public Limited' },
+  { value: 'LLP', label: 'LLP' },
+  { value: 'PARTNERSHIP', label: 'Partnership' },
+  { value: 'PROPRIETORSHIP', label: 'Proprietorship' },
+  { value: 'TRUST', label: 'Trust' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+export const LETTER_FONT_OPTIONS: { value: string; label: string }[] = [
+  { value: 'Calibri, "Segoe UI", system-ui, sans-serif', label: 'Calibri / Segoe UI (Modern)' },
+  { value: 'Georgia, "Times New Roman", serif', label: 'Georgia / Serif (Formal)' },
+  { value: 'Arial, Helvetica, sans-serif', label: 'Arial / Helvetica (Clean)' },
+  { value: '"Noto Sans", "Segoe UI", system-ui, sans-serif', label: 'Noto Sans (Crisp ₹)' },
+];
+
+export function formatRegisteredAddress(c: CompanyLetterSettings): string {
+  const parts = [
+    c.registered_address_line1,
+    c.registered_address_line2,
+    [c.city, c.state, c.pin].filter(Boolean).join(', '),
+  ].filter((x) => x && x.trim().length > 0);
+  if (parts.length > 0) return parts.join('\n');
+  return c.company_address || '';
+}
+
+/** Companies Act, 2013 (Sec. 12) missing-field check for Indian business letters */
+export function getSec12ComplianceWarnings(c: CompanyLetterSettings): string[] {
+  const warnings: string[] = [];
+  if (!c.company_name?.trim()) warnings.push('Legal company name');
+  if (!formatRegisteredAddress(c).trim()) warnings.push('Registered office address');
+  const isCompanyOrLlp = !c.entity_type || ['PRIVATE_LIMITED', 'PUBLIC_LIMITED', 'LLP'].includes(c.entity_type);
+  if (isCompanyOrLlp && !c.cin?.trim()) warnings.push(c.entity_type === 'LLP' ? 'LLPIN' : 'CIN');
+  if (!c.phone?.trim()) warnings.push('Telephone number');
+  if (!c.email?.trim()) warnings.push('HR / official email');
+  return warnings;
 }
 
 const head = (subject: string, greet = 'Dear {{first_name}},') => `
@@ -315,13 +431,38 @@ const lsWordingKey = (orgId: string) => `joy_ls_wording_${orgId}`;
 export function defaultCompanyLetterSettings(orgId: string, orgName: string): CompanyLetterSettings {
   return {
     organization_id: orgId,
+    label: 'Head Office',
+    is_default: true,
     company_name: orgName || 'Your Company',
+    trade_name: '',
+    entity_type: 'PRIVATE_LIMITED',
     company_address: '',
+    registered_address_line1: '',
+    registered_address_line2: '',
+    city: '',
+    state: '',
+    pin: '',
+    corporate_address: '',
     phone: '',
+    fax: '',
     email: '',
     website: '',
     cin: '',
     gstin: '',
+    pan: '',
+    tan: '',
+    show_pan: false,
+    show_tan: false,
+    tagline: '',
+    logo_position: 'left',
+    font_family: 'Calibri, "Segoe UI", system-ui, sans-serif',
+    divider_style: 'solid',
+    header_visibility: { ...DEFAULT_HEADER_VISIBILITY },
+    footer_visibility: { ...DEFAULT_FOOTER_VISIBILITY },
+    branch_addresses: '',
+    pre_printed_mode: false,
+    top_margin_mm: 12,
+    bottom_margin_mm: 14,
     ref_prefix: (orgName || 'CO').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'CO',
     signatory_name: 'HR Head',
     signatory_designation: 'HR Manager',
@@ -331,6 +472,37 @@ export function defaultCompanyLetterSettings(orgId: string, orgName: string): Co
     signature_data_url: null,
     stamp_data_url: null,
   };
+}
+
+function hydrateLetterhead(row: any, orgId: string, orgName: string): CompanyLetterSettings {
+  const base = defaultCompanyLetterSettings(orgId, orgName);
+  return {
+    ...base,
+    ...row,
+    header_visibility: { ...DEFAULT_HEADER_VISIBILITY, ...(row?.header_visibility || {}) },
+    footer_visibility: { ...DEFAULT_FOOTER_VISIBILITY, ...(row?.footer_visibility || {}) },
+  };
+}
+
+export async function fetchAllLetterheads(
+  orgId: string,
+  orgName: string
+): Promise<CompanyLetterSettings[]> {
+  if (isSupabaseEnabled && orgId) {
+    try {
+      const { data, error } = await supabase
+        .from('letter_company_settings')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('is_default', { ascending: false })
+        .order('created_at', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data.map((r) => hydrateLetterhead(r, orgId, orgName));
+      }
+    } catch (_) {}
+  }
+  const single = await fetchCompanyLetterSettings(orgId, orgName);
+  return [single];
 }
 
 export async function fetchCompanyLetterSettings(
@@ -343,32 +515,119 @@ export async function fetchCompanyLetterSettings(
         .from('letter_company_settings')
         .select('*')
         .eq('organization_id', orgId)
+        .order('is_default', { ascending: false })
+        .limit(1)
         .maybeSingle();
-      if (!error && data) return data as CompanyLetterSettings;
+      if (!error && data) return hydrateLetterhead(data, orgId, orgName);
     } catch (_) {}
   }
   try {
     const raw = localStorage.getItem(lsCompanyKey(orgId));
-    if (raw) return { ...defaultCompanyLetterSettings(orgId, orgName), ...JSON.parse(raw) };
+    if (raw) return hydrateLetterhead(JSON.parse(raw), orgId, orgName);
   } catch (_) {}
   return defaultCompanyLetterSettings(orgId, orgName);
 }
 
 export async function saveCompanyLetterSettings(
   settings: CompanyLetterSettings
-): Promise<{ savedToDb: boolean }> {
+): Promise<{ savedToDb: boolean; saved?: CompanyLetterSettings; error?: string }> {
+  const normalized: CompanyLetterSettings = {
+    ...settings,
+    company_address: formatRegisteredAddress(settings) || settings.company_address || '',
+  };
   try {
-    localStorage.setItem(lsCompanyKey(settings.organization_id), JSON.stringify(settings));
+    localStorage.setItem(lsCompanyKey(normalized.organization_id), JSON.stringify(normalized));
   } catch (_) {}
-  if (isSupabaseEnabled && settings.organization_id) {
+
+  if (isSupabaseEnabled && normalized.organization_id) {
     try {
-      const { error } = await supabase
-        .from('letter_company_settings')
-        .upsert({ ...settings, updated_at: new Date().toISOString() }, { onConflict: 'organization_id' });
-      if (!error) return { savedToDb: true };
-    } catch (_) {}
+      const payload: any = {
+        ...normalized,
+        updated_at: new Date().toISOString(),
+      };
+      if (normalized.id && !String(normalized.id).startsWith('local-')) {
+        const { data, error } = await supabase
+          .from('letter_company_settings')
+          .update(payload)
+          .eq('id', normalized.id)
+          .eq('organization_id', normalized.organization_id)
+          .select()
+          .single();
+        if (!error && data) return { savedToDb: true, saved: hydrateLetterhead(data, normalized.organization_id, normalized.company_name) };
+        if (error) return { savedToDb: false, error: error.message };
+      } else {
+        delete payload.id;
+        // Try multi-branch insert first; fall back to legacy org-level upsert if Phase 1 SQL isn't applied yet
+        const { data, error } = await supabase
+          .from('letter_company_settings')
+          .insert(payload)
+          .select()
+          .single();
+        if (!error && data) return { savedToDb: true, saved: hydrateLetterhead(data, normalized.organization_id, normalized.company_name) };
+        // Fallback for pre-Phase-1 schema
+        const legacyPayload = {
+          organization_id: normalized.organization_id,
+          company_name: normalized.company_name,
+          company_address: normalized.company_address,
+          phone: normalized.phone,
+          email: normalized.email,
+          website: normalized.website,
+          cin: normalized.cin,
+          gstin: normalized.gstin,
+          ref_prefix: normalized.ref_prefix,
+          signatory_name: normalized.signatory_name,
+          signatory_designation: normalized.signatory_designation,
+          footer_note: normalized.footer_note,
+          accent: normalized.accent,
+          logo_data_url: normalized.logo_data_url ?? null,
+          signature_data_url: normalized.signature_data_url ?? null,
+          stamp_data_url: normalized.stamp_data_url ?? null,
+          updated_at: new Date().toISOString(),
+        };
+        const { data: legacyData, error: legacyErr } = await supabase
+          .from('letter_company_settings')
+          .upsert(legacyPayload, { onConflict: 'organization_id' })
+          .select()
+          .single();
+        if (!legacyErr && legacyData) {
+          return { savedToDb: true, saved: hydrateLetterhead(legacyData, normalized.organization_id, normalized.company_name) };
+        }
+        return { savedToDb: false, error: error?.message || legacyErr?.message };
+      }
+    } catch (e: any) {
+      return { savedToDb: false, error: e?.message };
+    }
   }
   return { savedToDb: false };
+}
+
+export async function setDefaultLetterhead(id: string, orgId: string): Promise<boolean> {
+  if (!isSupabaseEnabled || !id || !orgId) return false;
+  try {
+    await supabase.from('letter_company_settings').update({ is_default: false }).eq('organization_id', orgId);
+    const { error } = await supabase
+      .from('letter_company_settings')
+      .update({ is_default: true, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .eq('organization_id', orgId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteLetterhead(id: string, orgId: string): Promise<boolean> {
+  if (!isSupabaseEnabled || !id || !orgId) return false;
+  try {
+    const { error } = await supabase
+      .from('letter_company_settings')
+      .delete()
+      .eq('id', id)
+      .eq('organization_id', orgId);
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchStudioWordings(
@@ -451,6 +710,21 @@ export async function saveStudioWording(
     } catch (_) {}
   }
   return { savedToDb: false };
+}
+
+export function findUnknownPlaceholders(html: string): string[] {
+  const allowed = new Set([...ALL_STUDIO_FIELDS, ...COMPANY_KEYS, ...AUTO_KEYS]);
+  return fieldsInHtml(html).filter((k) => !allowed.has(k));
+}
+
+/** Allow-list HTML sanitizer: removes scripts, event handlers, iframes & unsafe URLs */
+export function sanitizeLetterHtml(html: string): string {
+  const str = String(html || '');
+  return str
+    .replace(/<\s*(script|style|iframe|object|embed|form|input|button)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|style|iframe|object|embed|form|input|button)[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*(['"])\s*javascript:[^'"]*\2/gi, '$1="#"');
 }
 
 export function clearLocalStudioWording(orgId: string, letterType: LetterTemplateType) {

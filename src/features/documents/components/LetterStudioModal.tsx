@@ -26,9 +26,11 @@ import {
   clearLocalStudioWording,
   defaultCompanyLetterSettings,
   escHtml,
+  fetchAllLetterheads,
   fetchCompanyLetterSettings,
   fetchStudioWordings,
   fillStudioTemplate,
+  formatRegisteredAddress,
   inputFieldsForHtml,
   saveCompanyLetterSettings,
   saveStudioWording,
@@ -36,7 +38,17 @@ import {
   studioFieldLabel,
   uploadLetterAssetToBucket,
   resolveLetterAssetUrl,
+  DEFAULT_HEADER_VISIBILITY,
+  DEFAULT_FOOTER_VISIBILITY,
+  findUnknownPlaceholders,
+  sanitizeLetterHtml,
 } from '../../../services/letters/hrLetterStudioEngine';
+import { LetterheadSettingsPanel } from './LetterheadSettingsPanel';
+import { SigningAuthoritiesPanel } from './SigningAuthoritiesPanel';
+import { IssuedLettersPanel } from './IssuedLettersPanel';
+import { LetterWorkflowSettingsPanel } from './LetterWorkflowSettingsPanel';
+import { issuedLettersService } from '../../../services/letters/issuedLettersService';
+import { ShieldCheck, FileCheck2, Send, Settings } from 'lucide-react';
 import {
   X,
   Printer,
@@ -83,12 +95,18 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
   const [letterType, setLetterType] = useState<LetterTemplateType>(initialType);
   const [editing, setEditing] = useState(false);
   const [showCompanyModal, setShowCompanyModal] = useState(false);
+  const [showAuthoritiesModal, setShowAuthoritiesModal] = useState(false);
+  const [showIssuedModal, setShowIssuedModal] = useState(false);
+  const [showWorkflowModal, setShowWorkflowModal] = useState(false);
+  const [isIssuingSnapshot, setIsIssuingSnapshot] = useState(false);
   const [isSavingWording, setIsSavingWording] = useState(false);
   const [isSavingCompany, setIsSavingCompany] = useState(false);
 
   const [company, setCompany] = useState<CompanyLetterSettings>(() =>
     defaultCompanyLetterSettings(orgId, 'Your Organization')
   );
+  const [letterheads, setLetterheads] = useState<CompanyLetterSettings[]>([]);
+  const [orgDisplayName, setOrgDisplayName] = useState<string>('Your Organization');
   const [resolvedAssets, setResolvedAssets] = useState<{
     logo: string | null;
     signature: string | null;
@@ -152,16 +170,19 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
         }
       }
 
-      const [cSettings, wMap] = await Promise.all([
-        fetchCompanyLetterSettings(orgId, orgName),
+      setOrgDisplayName(orgName);
+      const [allLh, wMap] = await Promise.all([
+        fetchAllLetterheads(orgId, orgName),
         fetchStudioWordings(orgId),
       ]);
-      setCompany(cSettings);
+      const activeLh = allLh.find((x) => x.is_default) || allLh[0] || defaultCompanyLetterSettings(orgId, orgName);
+      setLetterheads(allLh.length ? allLh : [activeLh]);
+      setCompany(activeLh);
       setWordings(wMap);
       const [logo, signature, stamp] = await Promise.all([
-        resolveLetterAssetUrl(cSettings.logo_data_url),
-        resolveLetterAssetUrl(cSettings.signature_data_url),
-        resolveLetterAssetUrl(cSettings.stamp_data_url),
+        resolveLetterAssetUrl(activeLh.logo_data_url),
+        resolveLetterAssetUrl(activeLh.signature_data_url),
+        resolveLetterAssetUrl(activeLh.stamp_data_url),
       ]);
       setResolvedAssets({ logo, signature, stamp });
     })();
@@ -243,7 +264,13 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
   };
 
   const handleSaveWording = async () => {
-    const html = editing && letterRef.current ? letterRef.current.innerHTML : currentBodyHtml;
+    const rawHtml = editing && letterRef.current ? letterRef.current.innerHTML : currentBodyHtml;
+    const unknown = findUnknownPlaceholders(rawHtml);
+    if (unknown.length > 0) {
+      showToast(`Unknown merge field(s): ${unknown.map((k) => `{{${k}}}`).join(', ')}. Fix before saving.`, 'error');
+      return;
+    }
+    const html = sanitizeLetterHtml(rawHtml);
     setIsSavingWording(true);
     try {
       setWordings((prev) => ({ ...prev, [letterType]: html }));
@@ -375,11 +402,44 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
     popup.document.close();
   };
 
+  const handleIssueSnapshot = async () => {
+    const filled = fillStudioTemplate(currentBodyHtml, allMergedValues, { signature: null, stamp: null });
+    const blanks = (filled.match(/class="ls-blank"/g) || []).length;
+    if (blanks > 0) {
+      showToast(`Complete all ${blanks} blank field(s) before issuing an official letter.`, 'error');
+      return;
+    }
+    setIsIssuingSnapshot(true);
+    try {
+      const res = await issuedLettersService.issueImmutableSnapshot({
+        orgId,
+        employeeId: selectedEmpId || null,
+        employeeCode: String(allMergedValues.employee_id || ''),
+        employeeName: String(allMergedValues.employee_name || ''),
+        letterType,
+        prefix: company.ref_prefix || 'CO',
+        yearMode: 'CALENDAR',
+        snapshotHtml: filled,
+        snapshotValues: { ...values, ...allMergedValues },
+        snapshotLetterhead: company,
+      });
+      if (!res.savedToDb) {
+        showToast(res.error || 'Run Phase 3 SQL migration to issue immutable snapshots.', 'error');
+        return;
+      }
+      showToast(`Issued immutable letter ${res.refNo}!`);
+      setShowIssuedModal(true);
+    } finally {
+      setIsIssuingSnapshot(false);
+    }
+  };
+
   if (!isOpen && !embedded) return null;
 
+  // Draft/preview security rule: signatures & company stamps appear ONLY after approval.
   const filledPreview = fillStudioTemplate(currentBodyHtml, allMergedValues, {
-    signature: resolvedAssets.signature,
-    stamp: resolvedAssets.stamp,
+    signature: null,
+    stamp: null,
   });
 
   const joinHead = (parts: (string | undefined)[]) =>
@@ -401,13 +461,69 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-2">
+          {letterheads.length > 1 && (
+            <select
+              value={company.id || ''}
+              onChange={async (e) => {
+                const picked = letterheads.find((l) => l.id === e.target.value);
+                if (!picked) return;
+                setCompany(picked);
+                const [logo, signature, stamp] = await Promise.all([
+                  resolveLetterAssetUrl(picked.logo_data_url),
+                  resolveLetterAssetUrl(picked.signature_data_url),
+                  resolveLetterAssetUrl(picked.stamp_data_url),
+                ]);
+                setResolvedAssets({ logo, signature, stamp });
+              }}
+              className="bg-emerald-900/80 text-white text-xs font-semibold px-2 py-1.5 rounded-lg border border-emerald-700"
+            >
+              {letterheads.map((l) => (
+                <option key={l.id || l.label} value={l.id || ''}>
+                  {l.label || 'Head Office'} {l.is_default ? '★' : ''}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowIssuedModal(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20"
+          >
+            <FileCheck2 className="w-3.5 h-3.5" />
+            Issued Letters
+          </button>
+          <button
+            type="button"
+            onClick={handleIssueSnapshot}
+            disabled={isIssuingSnapshot}
+            className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white"
+          >
+            <Send className="w-3.5 h-3.5" />
+            {isIssuingSnapshot ? 'Issuing...' : 'Issue Snapshot'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowWorkflowModal(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            Workflow & Salary
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAuthoritiesModal(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            Signing Authorities
+          </button>
           <button
             type="button"
             onClick={() => setShowCompanyModal(true)}
             className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20"
           >
             <Building2 className="w-3.5 h-3.5" />
-            Company Letterhead
+            Letterhead Settings
           </button>
           <button
             type="button"
@@ -563,6 +679,9 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
               <p className="text-[11px] text-slate-500">
                 Click directly on the A4 letter on the right to edit wording. Then click <strong>Save Template</strong> to persist for your organization.
               </p>
+              <p className="text-[10.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                Default wording is a starting point and should be reviewed by your company&apos;s HR or legal adviser.
+              </p>
 
               <button
                 type="button"
@@ -647,118 +766,50 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
         </main>
       </div>
 
-      {/* Company Letterhead Branding Modal */}
+      {/* Phase 1: Full Multi-Branch Letterhead Settings Panel */}
       {showCompanyModal && (
-        <div className="fixed inset-0 z-[90] bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-extrabold text-slate-900">Company Letterhead & Branding</h3>
-              <button type="button" onClick={() => setShowCompanyModal(false)} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        <LetterheadSettingsPanel
+          orgId={orgId}
+          orgName={orgDisplayName}
+          letterheads={letterheads.length ? letterheads : [company]}
+          activeId={company.id}
+          onChange={async (updatedList, newActive) => {
+            setLetterheads(updatedList);
+            setCompany(newActive);
+            const [logo, signature, stamp] = await Promise.all([
+              resolveLetterAssetUrl(newActive.logo_data_url),
+              resolveLetterAssetUrl(newActive.signature_data_url),
+              resolveLetterAssetUrl(newActive.stamp_data_url),
+            ]);
+            setResolvedAssets({ logo, signature, stamp });
+          }}
+          onClose={() => setShowCompanyModal(false)}
+        />
+      )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                ['company_name', 'Company Name'],
-                ['ref_prefix', 'Ref Prefix (e.g. JTC)'],
-                ['phone', 'Phone'],
-                ['email', 'HR Email'],
-                ['website', 'Website'],
-                ['cin', 'CIN'],
-                ['gstin', 'GSTIN'],
-                ['signatory_name', 'Signatory Name'],
-                ['signatory_designation', 'Signatory Designation'],
-              ].map(([k, label]) => (
-                <div key={k}>
-                  <label className="block font-bold text-slate-700 mb-1">{label}</label>
-                  <input
-                    type="text"
-                    value={(company as any)[k] || ''}
-                    onChange={(e) => setCompany({ ...company, [k]: e.target.value })}
-                    className="w-full p-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-              ))}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Letterhead Accent Color</label>
-                <input
-                  type="color"
-                  value={company.accent || '#07563D'}
-                  onChange={(e) => setCompany({ ...company, accent: e.target.value })}
-                  className="w-full h-9 p-1 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Registered Address</label>
-                <textarea
-                  rows={2}
-                  value={company.company_address || ''}
-                  onChange={(e) => setCompany({ ...company, company_address: e.target.value })}
-                  className="w-full p-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Footer Note</label>
-                <input
-                  type="text"
-                  value={company.footer_note || ''}
-                  onChange={(e) => setCompany({ ...company, footer_note: e.target.value })}
-                  className="w-full p-2 border border-slate-300 rounded-lg"
-                />
-              </div>
+      {/* Phase 2: Signing Authorities Panel */}
+      {showAuthoritiesModal && (
+        <SigningAuthoritiesPanel
+          orgId={orgId}
+          onClose={() => setShowAuthoritiesModal(false)}
+        />
+      )}
 
-              {(
-                [
-                  ['logo_data_url', 'Company Logo'],
-                  ['signature_data_url', 'Authorized Signature'],
-                  ['stamp_data_url', 'Company Stamp'],
-                ] as const
-              ).map(([field, label]) => (
-                <div key={field} className="p-2.5 border border-dashed border-slate-300 rounded-lg bg-slate-50 space-y-1.5">
-                  <div className="font-bold text-slate-700">{label}</div>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleCompanyImage(field, e.target.files?.[0])}
-                    className="w-full text-[11px]"
-                  />
-                  {company[field] && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const kind = field === 'logo_data_url' ? 'logo' : field === 'signature_data_url' ? 'signature' : 'stamp';
-                        setCompany({ ...company, [field]: null });
-                        setResolvedAssets((prev) => ({ ...prev, [kind]: null }));
-                      }}
-                      className="text-[11px] font-semibold text-red-600 hover:underline"
-                    >
-                      Remove {label.toLowerCase()}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
+      {/* Phase 3: Issued Letters Register */}
+      {showIssuedModal && (
+        <IssuedLettersPanel
+          orgId={orgId}
+          onClose={() => setShowIssuedModal(false)}
+        />
+      )}
 
-            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowCompanyModal(false)}
-                className="px-4 py-2 rounded-lg border border-slate-300 font-semibold"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveCompany}
-                disabled={isSavingCompany}
-                className="px-4 py-2 rounded-lg bg-[#07563D] hover:bg-[#064a34] text-white font-bold"
-              >
-                {isSavingCompany ? 'Saving...' : 'Save Letterhead'}
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Phases 4 & 6: Workflow, Approvals, Numbering & Salary Settings */}
+      {showWorkflowModal && (
+        <LetterWorkflowSettingsPanel
+          orgId={orgId}
+          refPrefix={company.ref_prefix || 'CO'}
+          onClose={() => setShowWorkflowModal(false)}
+        />
       )}
     </div>
   );
