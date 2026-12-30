@@ -682,17 +682,17 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
             statusLabel = 'Work From Home';
             totalWfh++;
             totalPresent++;
+          } else if (isElectraTenant && d.isSunday && (hasWork || isSundayWorkRecord)) {
+            // Electra EV special rule: MUST run BEFORE isCompOff so any Sunday reason mentioning Comp-Off / c/o still renders as SW.
+            // Sundays are Paid Weekly Offs (5 per cycle); working on Sunday stays in Paid Sundays (never double-counted in Present).
+            statusCode = 'SW';
+            statusLabel = 'Sunday Worked (Paid Off · Comp-Off Earned)';
+            totalSundayWorked++;
           } else if (isCompOff) {
             statusCode = 'CO';
             statusLabel = 'Comp-Off (c/o)';
             totalCompOffTaken++;
             totalPresent++;
-          } else if (isElectraTenant && d.isSunday && (hasWork || isSundayWorkRecord)) {
-            // Electra EV special rule: Sundays are Paid Weekly Offs (5 per cycle).
-            // Working on Sunday earns a Comp-Off (CO) on a weekday, so Sunday itself stays in Paid Sundays (not double-counted in Present).
-            statusCode = 'SW';
-            statusLabel = 'Sunday Worked (Paid Off · Comp-Off Earned)';
-            totalSundayWorked++;
           } else if (normStatus === 'HALF_DAY' || normStatus === 'HALF DAY' || normStatus === 'HD') {
             statusCode = 'HD';
             statusLabel = 'Half Day';
