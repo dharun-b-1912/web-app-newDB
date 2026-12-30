@@ -21,6 +21,7 @@ import {
   X,
   Users,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { attendanceApi } from '../../../services/attendanceApi';
 import { api } from '../../../services/api';
 import { useToast } from '../../../components/ui/Toast';
@@ -84,6 +85,9 @@ interface MatrixEmployeeRow {
     late: number;
     early: number;
     missingPunch: number;
+    compOffTaken?: number;
+    sundayWorked?: number;
+    paidSundays?: number;
     otMinutes: number;
     otHoursFormatted: string;
     workedHoursFormatted: string;
@@ -601,6 +605,8 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
       let totalLate = 0;
       let totalEarly = 0;
       let totalMissingPunch = 0;
+      let totalCompOffTaken = 0;
+      let totalSundayWorked = 0;
       let totalOtMinutes = 0;
       let totalWorkedMinutes = 0;
 
@@ -674,7 +680,14 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
           } else if (isCompOff) {
             statusCode = 'CO';
             statusLabel = 'Comp-Off (c/o)';
+            totalCompOffTaken++;
             totalPresent++;
+          } else if (isElectraTenant && d.isSunday && hasWork) {
+            // Electra EV special rule: Sundays are Paid Weekly Offs (5 per cycle).
+            // Working on Sunday earns a Comp-Off (CO) on a weekday, so Sunday itself stays in Paid Sundays (not double-counted in Present).
+            statusCode = 'SW';
+            statusLabel = 'Sunday Worked (Paid Off · Comp-Off Earned)';
+            totalSundayWorked++;
           } else if (normStatus === 'HALF_DAY' || normStatus === 'HALF DAY' || normStatus === 'HD') {
             statusCode = 'HD';
             statusLabel = 'Half Day';
@@ -783,6 +796,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
       // Count roster-derived weekly offs (supports 5-day, 6-day, and rotational shift rosters)
       let weeklyOffsElapsed = 0;
       let scheduledWorkDaysElapsed = 0;
+      let paidSundaysElapsed = 0;
 
       daysArray.forEach(d => {
         const entry = dayMap[d.dateStr] || dayMap[d.dayNum];
@@ -790,7 +804,11 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         const sCode = entry?.statusCode;
         const isElapsed = isCurrentCycle ? (d.dateStr <= todayStr) : (endDateStr < todayStr);
         if (isElapsed) {
-          if (isOff && sCode === 'WO') {
+          if (isElectraTenant && d.isSunday) {
+            // Electra EV rule: every elapsed Sunday is a Paid Off, even if employee worked (SW)
+            paidSundaysElapsed++;
+            weeklyOffsElapsed++;
+          } else if (isOff && sCode === 'WO') {
             weeklyOffsElapsed++;
           } else if (!isOff) {
             scheduledWorkDaysElapsed++;
@@ -798,7 +816,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         }
       });
 
-      // Month-to-date Paid Days = Present + (HalfDay * 0.5) + Approved Leaves + Statutory Paid Holidays + Weekly Offs (Elapsed)
+      // Month-to-date Paid Days = Present (Mon–Sat incl. CO) + (HalfDay * 0.5) + Approved Leaves + Statutory Paid Holidays + Weekly Offs / Paid Sundays (Elapsed)
       const mtdPaidDays = Math.max(0, totalPresent + (totalHalfDay * 0.5) + totalLeave + totalHoliday + weeklyOffsElapsed);
       // Full Month Projected Paid Days (Standard monthly salary base if active and 0 LOP)
       const fullMonthPaidDays = Math.min(totalDaysInCycle, Math.max(0, totalDaysInCycle - totalAbsent - (totalHalfDay * 0.5)));
@@ -821,6 +839,9 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
           late: totalLate,
           early: totalEarly,
           missingPunch: totalMissingPunch,
+          compOffTaken: totalCompOffTaken,
+          sundayWorked: totalSundayWorked,
+          paidSundays: isElectraTenant ? paidSundaysElapsed : weeklyOffsElapsed,
           otMinutes: totalOtMinutes,
           otHoursFormatted: formatMinutesToHoursStr(totalOtMinutes),
           workedHoursFormatted: formatMinutesToHoursStr(totalWorkedMinutes),
@@ -831,7 +852,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         },
       };
     });
-  }, [scopedEmployees, dailyRecords, daysArray, currentYear, currentMonthIndex, daysInMonth, totalDaysInCycle, currentDayLimit, holidayMap, isCurrentCycle, todayStr, endDateStr]);
+  }, [scopedEmployees, dailyRecords, daysArray, currentYear, currentMonthIndex, daysInMonth, totalDaysInCycle, currentDayLimit, holidayMap, isCurrentCycle, todayStr, endDateStr, isElectraTenant]);
 
   // Group matrix rows by department
   const departmentGroups = useMemo<Record<string, MatrixEmployeeRow[]>>(() => {
@@ -883,7 +904,106 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
   }, [scopedEmployees, matrixData, currentDayLimit]);
 
   const handleExport = () => {
-    showToast(`✓ Exported ${scopedEmployees.length} employee attendance records for ${monthName} ${currentYear}.`);
+    try {
+      const headers = [
+        'S.No',
+        'Employee Code',
+        'Employee Name',
+        'Department',
+        'Vendor',
+        ...daysArray.map(d => `${d.dayNum}-${d.monthShort}`),
+        'TOTAL PRESENT',
+        'HALF DAY',
+        'ABSENT',
+        'COMP-OFF (CO)',
+        'SUNDAY WORKED (SW)',
+        'CO BALANCE (SW-CO)',
+        'NFH / HOLIDAY',
+        isElectraTenant ? 'SUNDAY (PAID)' : 'WEEKLY OFF (PAID)',
+        'TOTAL PAID DAYS',
+        'OT HOURS',
+      ];
+
+      const sheetRows = matrixData.map((m, idx) => {
+        const dayVals = daysArray.map(d => {
+          const entry = m.dayMap[d.dateStr] || m.dayMap[d.dayNum];
+          const sc = entry?.statusCode || '';
+          if (sc === 'P' || sc === 'LP' || sc === 'OD' || sc === 'WFH' || sc === 'MP') return 'X';
+          if (sc === 'CO') return 'c/o';
+          if (sc === 'HD') return 'x/a';
+          if (sc === 'SW') return 'SW';
+          if (sc === 'WO') return '';
+          if (sc === 'A') return 'A';
+          return sc;
+        });
+        const sw = m.totals.sundayWorked || 0;
+        const co = m.totals.compOffTaken || 0;
+        const paidSun = m.totals.paidSundays ?? m.totals.weeklyOffsElapsed ?? 0;
+        return [
+          idx + 1,
+          m.empCode,
+          m.empName,
+          m.dept,
+          m.vendor,
+          ...dayVals,
+          m.totals.present + m.totals.halfDay * 0.5,
+          m.totals.halfDay,
+          m.totals.absent,
+          co,
+          sw,
+          sw - co,
+          m.totals.holiday,
+          paidSun,
+          m.totals.paidDays,
+          m.totals.otHoursFormatted,
+        ];
+      });
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet([headers, ...sheetRows]);
+      XLSX.utils.book_append_sheet(wb, ws, 'Attendance Ledger');
+
+      // Second sheet: Sunday Work vs Comp-Off Audit
+      const auditHeaders = [
+        'Employee Code',
+        'Employee Name',
+        'Department',
+        'Sunday Worked Count (SW)',
+        'Sunday Worked Dates',
+        'Comp-Off Taken Count (CO)',
+        'Comp-Off Dates',
+        'CO Balance (SW - CO)',
+        'Status',
+      ];
+      const auditRows = matrixData
+        .filter(m => (m.totals.sundayWorked || 0) > 0 || (m.totals.compOffTaken || 0) > 0)
+        .map(m => {
+          const swDates = daysArray.filter(d => (m.dayMap[d.dateStr]?.statusCode) === 'SW').map(d => d.dateStr);
+          const coDates = daysArray.filter(d => (m.dayMap[d.dateStr]?.statusCode) === 'CO').map(d => d.dateStr);
+          const bal = swDates.length - coDates.length;
+          return [
+            m.empCode,
+            m.empName,
+            m.dept,
+            swDates.length,
+            swDates.join(', '),
+            coDates.length,
+            coDates.join(', '),
+            bal,
+            bal === 0 ? 'Matched' : bal > 0 ? 'CO Pending' : 'Extra CO (No Sun Punch)',
+          ];
+        });
+      const auditWs = XLSX.utils.aoa_to_sheet([auditHeaders, ...auditRows]);
+      XLSX.utils.book_append_sheet(wb, auditWs, 'Comp-Off Audit');
+
+      const safePeriod = `${startDateStr}_to_${endDateStr}`;
+      const prefix = isElectraTenant ? 'Electra_EV' : 'Joy_PeopleHR';
+      XLSX.writeFile(wb, `${prefix}_Attendance_Ledger_${safePeriod}.xlsx`);
+      showToast(`✓ Downloaded Excel ledger (${matrixData.length} employees, ${startDateStr} to ${endDateStr}).`);
+    } catch (err) {
+      console.error('Export failed:', err);
+      showToast('Failed to export Excel ledger.', 'warning');
+    }
   };
 
   const handlePrint = () => {
@@ -1019,6 +1139,8 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-bold text-sky-800 bg-sky-50">HD</span>;
       case 'CO':
         return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[9px] font-black text-blue-900 bg-blue-100 border border-blue-300">CO</span>;
+      case 'SW':
+        return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[9px] font-black text-teal-900 bg-teal-100 border border-teal-400">SW</span>;
       case 'H':
         return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-black text-purple-900 bg-purple-100 border border-purple-300 shadow-2xs">H</span>;
       case 'HP':
@@ -1064,7 +1186,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
           </div>
           <p className="text-xs text-gray-500 mt-1">
             {isElectraTenant
-              ? 'Electra EV official working month ledger (21st of previous month to 20th of current month) for biometric reconciliation & payroll.'
+              ? 'Electra EV Cycle (21st – 20th) · Special Rule: Sundays are Paid Off (5/cycle) · Working on Sunday (SW) earns 1 Comp-Off (CO) on a weekday.'
               : 'Multi-tenant employee attendance ledger for review, reconciliation and payroll preparation.'}
           </p>
         </div>
@@ -1516,6 +1638,13 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
             <span className="text-[11px] text-gray-700">Comp-Off</span>
           </div>
 
+          {isElectraTenant && (
+            <div className="inline-flex items-center gap-1" title="Electra EV Rule: Working on Sunday stays in Paid Sundays and earns a Comp-Off (CO) on a weekday">
+              <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[9px] font-black text-teal-900 bg-teal-100 border border-teal-400">SW</span>
+              <span className="text-[11px] text-teal-900 font-semibold">Sun Work → CO</span>
+            </div>
+          )}
+
           <div className="inline-flex items-center gap-1">
             <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-black text-purple-900 bg-purple-100 border border-purple-300">H</span>
             <span className="text-[11px] text-gray-700 font-medium">Holiday</span>
@@ -1625,6 +1754,9 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
                   <th className="p-1.5 text-center bg-gray-50 text-gray-800 font-bold border-r border-gray-200 min-w-[34px]" title="Leave Days">L</th>
                   <th className="p-1.5 text-center bg-gray-50 text-gray-800 font-bold border-r border-gray-200 min-w-[34px]" title="Half Days">HD</th>
                   <th className="p-1.5 text-center bg-purple-50 text-purple-900 font-bold border-r border-purple-200 min-w-[34px]" title="Statutory Paid Holidays">H</th>
+                  {isElectraTenant && (
+                    <th className="p-1.5 text-center bg-teal-50 text-teal-900 font-bold border-r border-teal-200 min-w-[38px]" title="Electra EV Paid Sundays (includes Sunday Worked days)">Sun</th>
+                  )}
                   <th className="p-1.5 text-center bg-gray-50 text-gray-800 font-bold border-r border-gray-200 min-w-[36px]" title="Late Marks">Late</th>
                   <th className="p-1.5 text-center bg-gray-50 text-gray-800 font-bold border-r border-gray-200 min-w-[48px]" title="Overtime Hours">OT</th>
                   <th className="p-1.5 text-center bg-gray-100 text-gray-900 font-black border-l border-gray-300 min-w-[44px]" title="Paid Days for Payroll">Paid</th>
@@ -1635,7 +1767,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
               <tbody className="divide-y divide-gray-100">
                 {Object.keys(departmentGroups).length === 0 ? (
                   <tr>
-                    <td colSpan={daysArray.length + 9} className="text-center py-12 text-gray-400">
+                    <td colSpan={daysArray.length + (isElectraTenant ? 10 : 9)} className="text-center py-12 text-gray-400">
                       <p className="font-semibold text-gray-600">No employees match your filters.</p>
                       <p className="text-xs text-gray-400 mt-0.5">Try selecting another department or clearing filters.</p>
                       <button onClick={handleResetFilters} className="mt-2 text-xs text-emerald-700 font-semibold hover:underline">
@@ -1654,7 +1786,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
                         {/* Lightweight Department Group Row */}
                         <tr className="bg-gray-50/70 font-semibold text-gray-700 text-xs hover:bg-gray-100/70 transition-colors">
                           <td
-                            colSpan={daysArray.length + 9}
+                            colSpan={daysArray.length + (isElectraTenant ? 10 : 9)}
                             onClick={() => toggleDeptCollapse(deptName)}
                             className="p-2 pl-3 cursor-pointer select-none border-y border-gray-200/60"
                           >
@@ -1761,6 +1893,14 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
                               <td className="p-1.5 text-center font-mono font-bold text-purple-900 bg-purple-50/50 border-r border-purple-200">
                                 {row.totals.holiday}
                               </td>
+                              {isElectraTenant && (
+                                <td
+                                  className="p-1.5 text-center font-mono font-bold text-teal-900 bg-teal-50/60 border-r border-teal-200 cursor-help"
+                                  title={`Paid Sundays: ${row.totals.paidSundays ?? 0} | Sunday Worked (SW): ${row.totals.sundayWorked ?? 0} | Comp-Off Taken (CO): ${row.totals.compOffTaken ?? 0}`}
+                                >
+                                  {row.totals.paidSundays ?? row.totals.weeklyOffsElapsed ?? 0}
+                                </td>
+                              )}
                               <td className="p-1.5 text-center font-mono font-semibold text-amber-800 border-r border-gray-200">
                                 {row.totals.late}
                               </td>
@@ -1769,7 +1909,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
                               </td>
                               <td
                                 className="p-1.5 text-center font-mono font-bold text-gray-900 bg-gray-50 border-l border-gray-300 cursor-help"
-                                title={`Month-to-Date Paid Days: ${row.totals.paidDays} (Present: ${row.totals.present} + Approved Leaves: ${row.totals.leave} + Paid Holidays: ${row.totals.holiday} + Weekly Offs Elapsed: ${row.totals.weeklyOffsElapsed || 6} - LOP: ${row.totals.absent}) | Full Month Projected: ${row.totals.fullMonthPaidDays || 31} Days`}
+                                title={`Paid Days: ${row.totals.paidDays} = Present (${row.totals.present}, incl. CO ${row.totals.compOffTaken ?? 0}) + Half (${row.totals.halfDay} × 0.5) + Leave (${row.totals.leave}) + Holiday (${row.totals.holiday}) + ${isElectraTenant ? `Paid Sundays (${row.totals.paidSundays ?? 0})` : `Weekly Offs (${row.totals.weeklyOffsElapsed ?? 0})`}${isElectraTenant ? ` | SW (Sun Work): ${row.totals.sundayWorked ?? 0}` : ''}`}
                               >
                                 {row.totals.paidDays}
                               </td>
