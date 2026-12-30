@@ -650,6 +650,14 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         }
 
         if (record) {
+          const isCompOff =
+            normStatus === 'COMP_OFF' ||
+            normStatus === 'COMP-OFF' ||
+            normStatus === 'COMPOFF' ||
+            normStatus === 'CO' ||
+            Boolean((record as any)?.is_comp_off) ||
+            /comp[- ]?off|\bc\/o\b/i.test(String((record as any)?.remarks || (record as any)?.unauthorized_checkout_reason || ''));
+
           if (normStatus === 'HOLIDAY' || normStatus === 'H' || (isHol && !hasWork)) {
             statusCode = 'H';
             statusLabel = `Holiday: ${hol?.name || (record as any)?.holiday_name || 'Corporate Holiday'} (${hol?.category || (record as any)?.holiday_category || 'National Gazetted'}${hol?.type ? ' - ' + hol.type : ''})`;
@@ -662,6 +670,10 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
             statusCode = 'WFH';
             statusLabel = 'Work From Home';
             totalWfh++;
+            totalPresent++;
+          } else if (isCompOff) {
+            statusCode = 'CO';
+            statusLabel = 'Comp-Off (c/o)';
             totalPresent++;
           } else if (normStatus === 'HALF_DAY' || normStatus === 'HALF DAY' || normStatus === 'HD') {
             statusCode = 'HD';
@@ -1005,6 +1017,8 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
         return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-bold text-rose-800 bg-rose-50">A</span>;
       case 'HD':
         return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-bold text-sky-800 bg-sky-50">HD</span>;
+      case 'CO':
+        return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[9px] font-black text-blue-900 bg-blue-100 border border-blue-300">CO</span>;
       case 'H':
         return <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-black text-purple-900 bg-purple-100 border border-purple-300 shadow-2xs">H</span>;
       case 'HP':
@@ -1495,6 +1509,11 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
           <div className="inline-flex items-center gap-1">
             <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-bold text-sky-800 bg-sky-50 border border-sky-200">HD</span>
             <span className="text-[11px] text-gray-700">Half</span>
+          </div>
+
+          <div className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center justify-center w-5 h-5 rounded text-[9px] font-black text-blue-900 bg-blue-100 border border-blue-300">CO</span>
+            <span className="text-[11px] text-gray-700">Comp-Off</span>
           </div>
 
           <div className="inline-flex items-center gap-1">

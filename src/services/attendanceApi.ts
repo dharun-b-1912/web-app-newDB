@@ -484,6 +484,9 @@ export const attendanceApi = {
             late_minutes: lateMins,
             early_checkout_minutes: d.early_exit_minutes || calc.earlyMinutes || 0,
             overtime_minutes: d.overtime_minutes || calc.overtimeMinutes || 0,
+            is_comp_off: /comp[- ]?off|\bc\/o\b/i.test(String(d.unauthorized_checkout_reason || '')) || String(d.status || '').toUpperCase().includes('COMP'),
+            unauthorized_checkout_reason: d.unauthorized_checkout_reason || undefined,
+            remarks: d.unauthorized_checkout_reason || undefined,
             source,
             check_in_source: checkInSource,
             check_out_source: checkOutSource,
@@ -954,7 +957,12 @@ export const attendanceApi = {
 
           let resolvedStatus = calc.status;
           const dbStatusUpper = String(d.status || '').trim().toUpperCase();
-          if (isLeaveStatus || (!hasAnyPunch && (dbStatusUpper === 'ON_LEAVE' || dbStatusUpper === 'LEAVE'))) {
+          const reasonText = String(d.unauthorized_checkout_reason || '');
+          const isCompOffRow = dbStatusUpper === 'COMP_OFF' || dbStatusUpper === 'COMPOFF' || dbStatusUpper === 'COMP-OFF' || /comp[- ]?off|\bc\/o\b/i.test(reasonText);
+
+          if (isCompOffRow) {
+            resolvedStatus = 'Comp-Off';
+          } else if (isLeaveStatus || (!hasAnyPunch && (dbStatusUpper === 'ON_LEAVE' || dbStatusUpper === 'LEAVE'))) {
             resolvedStatus = 'On Leave';
           } else if (hasAnyPunch && (dbStatusUpper === 'ON_LEAVE' || dbStatusUpper === 'LEAVE' || isLeaveStatus)) {
             resolvedStatus = calc.status === 'Absent' ? 'Present' : calc.status;
@@ -1012,6 +1020,9 @@ export const attendanceApi = {
             late_minutes: lateMins,
             early_checkout_minutes: d.early_exit_minutes || calc.earlyMinutes || 0,
             overtime_minutes: d.overtime_minutes || calc.overtimeMinutes || 0,
+            is_comp_off: /comp[- ]?off|\bc\/o\b/i.test(String(d.unauthorized_checkout_reason || '')) || String(d.status || '').toUpperCase().includes('COMP'),
+            unauthorized_checkout_reason: d.unauthorized_checkout_reason || undefined,
+            remarks: d.unauthorized_checkout_reason || undefined,
             source,
             check_in_source: checkInSource,
             check_out_source: checkOutSource,

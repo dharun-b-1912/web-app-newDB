@@ -72,7 +72,9 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
       // Determine initial status based on existing record
       if (existingRecord?.status) {
         const s = String(existingRecord.status).toUpperCase();
-        if (s.includes('HALF') || s === 'HD') setSelectedStatus('HALF_DAY');
+        const reasonStr = String(existingRecord?.remarks || existingRecord?.unauthorized_checkout_reason || existingRecord?.reason || '');
+        if (s.includes('COMP') || s === 'CO' || existingRecord?.is_comp_off || /comp[- ]?off|\bc\/o\b/i.test(reasonStr)) setSelectedStatus('COMP_OFF');
+        else if (s.includes('HALF') || s === 'HD') setSelectedStatus('HALF_DAY');
         else if (s.includes('LEAVE') || s === 'L') setSelectedStatus('ON_LEAVE');
         else if (s.includes('WFH') || s.includes('REMOTE')) setSelectedStatus('WORK_FROM_HOME');
         else if (s === 'ABSENT' || s === 'A') setSelectedStatus('ABSENT');
@@ -177,6 +179,9 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
       } else if (selectedStatus === 'ON_DUTY') {
         payableStatus = 1.0;
         dbStatus = 'PRESENT';
+      } else if (selectedStatus === 'COMP_OFF') {
+        payableStatus = 1.0;
+        dbStatus = 'PRESENT';
       }
 
       // Check-in and check-out ISO strings
@@ -204,7 +209,9 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
           early_exit_minutes: 0,
           overtime_minutes: 0,
           is_regularized: dbStatus !== 'ABSENT',
-          unauthorized_checkout_reason: reason.trim() ? `Manual Override: ${reason.trim()}` : 'Manual Override',
+          unauthorized_checkout_reason: selectedStatus === 'COMP_OFF'
+            ? (reason.trim() ? `Manual Override: Comp-Off (c/o) — ${reason.trim()}` : 'Manual Override: Comp-Off (c/o)')
+            : (reason.trim() ? `Manual Override: ${reason.trim()}` : 'Manual Override'),
           updated_at: new Date().toISOString(),
         };
 
@@ -352,6 +359,7 @@ export const ManualAttendanceOverrideModal: React.FC<ManualAttendanceOverrideMod
                 { code: 'PRESENT', label: 'Present (P)', desc: '1.0 Paid Day', color: 'border-emerald-500 bg-emerald-50/60 text-emerald-900 font-bold' },
                 { code: 'ABSENT', label: 'Absent / LOP (A)', desc: '0.0 Paid Day', color: 'border-rose-500 bg-rose-50/60 text-rose-900 font-bold' },
                 { code: 'HALF_DAY', label: 'Half Day (HD)', desc: '0.5 Paid Day', color: 'border-amber-500 bg-amber-50/60 text-amber-900 font-bold' },
+                { code: 'COMP_OFF', label: 'Comp-Off (CO)', desc: '1.0 Paid Day (c/o)', color: 'border-blue-500 bg-blue-50/80 text-blue-900 font-bold' },
                 { code: 'ON_DUTY', label: 'On Duty (OD)', desc: '1.0 Paid Day (Field)', color: 'border-indigo-500 bg-indigo-50/60 text-indigo-900 font-bold' },
                 { code: 'WORK_FROM_HOME', label: 'WFH', desc: '1.0 Paid Day', color: 'border-teal-500 bg-teal-50/60 text-teal-900 font-bold' },
                 { code: 'ON_LEAVE', label: 'Paid Leave (PL)', desc: '1.0 Paid Day', color: 'border-purple-500 bg-purple-50/60 text-purple-900 font-bold' },
