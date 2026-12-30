@@ -1974,7 +1974,7 @@ serve(async (req: Request) => {
           recipient_target: waRes.phone,
           recipient_name: recipientRecord?.name || "Authorized WhatsApp Recipient",
           dispatch_mode: body.mode || "AUTOMATED_SCHEDULE",
-          status: waRes.success ? "DELIVERED" : "FAILED",
+          status: waRes.success ? "QUEUED" : "FAILED",
           provider: "META_WHATSAPP_CLOUD",
           provider_message_id: waRes.messageId || null,
           sha256_checksum: pdfRes.sha256Checksum || null,

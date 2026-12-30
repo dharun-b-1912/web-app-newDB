@@ -1,0 +1,153 @@
+/* Scoped A4 Letter Studio styles — matched to Joy PeopleHR */
+.ls-sheet {
+  --ls-accent: #07563d;
+  width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 10mm 16mm 12mm;
+  background: #fff;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  font: 10.5pt/1.52 Calibri, Carlito, "Segoe UI", system-ui, sans-serif;
+  color: #111;
+  transform-origin: top center;
+}
+.ls-sheet.ls-editing .ls-letter {
+  outline: 2px dashed var(--ls-accent);
+  outline-offset: 6px;
+}
+.ls-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 8px;
+  border-bottom: 3px solid var(--ls-accent);
+  background: #fff;
+}
+.ls-head-text {
+  text-align: right;
+  font-size: 9pt;
+  line-height: 1.4;
+}
+.ls-head-text strong {
+  font-size: 15pt;
+  color: var(--ls-accent);
+  display: block;
+}
+.ls-head-text p,
+.ls-foot p {
+  margin: 0;
+}
+.ls-logo {
+  max-height: 20mm;
+  max-width: 52mm;
+  object-fit: contain;
+}
+.ls-logo-placeholder {
+  border: 1px dashed #94a3b8;
+  padding: 5mm 7mm;
+  color: #64748b;
+  font-size: 8.5pt;
+  border-radius: 4px;
+}
+.ls-foot {
+  border-top: 1px solid var(--ls-accent);
+  padding-top: 6px;
+  text-align: center;
+  font-size: 8pt;
+  color: #475569;
+  background: #fff;
+  margin-top: auto;
+}
+.ls-letter {
+  padding: 6mm 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.ls-letter p {
+  margin: 0 0 9px;
+}
+.ls-letter ol,
+.ls-letter ul {
+  margin: 0 0 10px 18px;
+  padding: 0;
+}
+.ls-letter ol {
+  list-style: decimal;
+}
+.ls-letter ul {
+  list-style: disc;
+}
+.ls-letter li {
+  margin-bottom: 4px;
+}
+.ls-letter .ls-split {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ls-letter .ls-title {
+  text-align: center;
+  font-weight: 700;
+  font-size: 12.5pt;
+  margin: 14px 0;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.ls-letter .ls-subject {
+  margin: 12px 0 10px;
+}
+.ls-sign,
+.ls-accept,
+.ls-salary {
+  break-inside: avoid;
+}
+.ls-sign {
+  margin-top: 18px;
+}
+.ls-accept {
+  margin-top: 22px;
+  border-top: 1px dashed #64748b;
+  padding-top: 10px;
+}
+.ls-signature {
+  max-height: 16mm;
+  max-width: 46mm;
+  vertical-align: middle;
+  display: inline-block;
+}
+.ls-stamp {
+  max-height: 24mm;
+  max-width: 28mm;
+  vertical-align: middle;
+  margin-left: 12px;
+  display: inline-block;
+}
+.ls-salary {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6px;
+}
+.ls-salary th,
+.ls-salary td {
+  border: 1px solid #94a3b8;
+  padding: 4px 8px;
+  text-align: right;
+  font-size: 9.5pt;
+}
+.ls-salary th:first-child,
+.ls-salary td:first-child {
+  text-align: left;
+}
+.ls-salary th {
+  background: #f1f5f9;
+  font-weight: 700;
+}
+.ls-blank {
+  background: #fef08a;
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 2px;
+}

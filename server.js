@@ -2959,6 +2959,19 @@ app.post('/api/webhooks/whatsapp', async (req, res) => {
                     method: 'PATCH',
                     body: JSON.stringify(updateData),
                   }).catch(e => console.warn('[WhatsApp Status DB update err]:', e.message));
+
+                  // Keep mis_delivery_audit_logs in sync with real Meta webhook status (never leave failed 130429 as DELIVERED)
+                  const auditUpdateData = {
+                    status: s.status.toUpperCase(),
+                    updated_at: new Date().toISOString(),
+                  };
+                  if (s.errors && s.errors.length > 0) {
+                    auditUpdateData.error_message = `Meta ${s.errors[0].code}: ${s.errors[0].title || ''} ${s.errors[0].message || ''} ${JSON.stringify(s.errors[0].error_data || '')}`.trim();
+                  }
+                  supabaseFetch(`mis_delivery_audit_logs?provider_message_id=eq.${encodeURIComponent(s.id)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify(auditUpdateData),
+                  }).catch(e => console.warn('[WhatsApp Audit Status DB update err]:', e.message));
                 } catch (dbErr) {
                   console.warn('[WhatsApp Status DB sync err]:', dbErr.message);
                 }

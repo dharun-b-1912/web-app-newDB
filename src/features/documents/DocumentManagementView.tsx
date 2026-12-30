@@ -69,6 +69,8 @@ import { CreateEsignModal } from './components/CreateEsignModal';
 import { ShareDocumentModal } from './components/ShareDocumentModal';
 import { RequestDocumentModal } from './components/RequestDocumentModal';
 import { IssueLetterModal } from './components/IssueLetterModal';
+import { LetterTemplatesManager } from './components/LetterTemplatesManager';
+import { LetterTemplate } from '../../services/letters/letterTemplateService';
 import { digitalLetterService, DigitalLetter } from '../../services/letters/digitalLetterService';
 
 export const DocumentManagementView: React.FC = () => {
@@ -80,6 +82,7 @@ export const DocumentManagementView: React.FC = () => {
     | 'my_documents'
     | 'employee_documents'
     | 'digital_letters'
+    | 'letter_templates'
     | 'vendor_documents'
     | 'mobile_requests'
     | 'verification_queue'
@@ -117,6 +120,7 @@ export const DocumentManagementView: React.FC = () => {
   const [isEsignModalOpen, setIsEsignModalOpen] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
   const [isIssueLetterModalOpen, setIsIssueLetterModalOpen] = useState<boolean>(false);
+  const [selectedLetterTemplate, setSelectedLetterTemplate] = useState<LetterTemplate | null>(null);
 
   const [activeDocument, setActiveDocument] = useState<DocumentMaster | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -439,6 +443,7 @@ export const DocumentManagementView: React.FC = () => {
               { id: 'my_documents', label: 'My Documents' },
               { id: 'employee_documents', label: 'Employee Files' },
               { id: 'digital_letters', label: `Digital Letters (${digitalLetters.length})` },
+              { id: 'letter_templates', label: 'Letter Templates' },
               { id: 'mobile_requests', label: `Mobile Requests (${requirements.length})` },
               { id: 'vendor_documents', label: 'Vendor & Worker Files' },
               { id: 'verification_queue', label: `Verification Queue (${metrics?.pending_verification ?? 0})` },
@@ -713,6 +718,18 @@ export const DocumentManagementView: React.FC = () => {
               </div>
             </div>
           </Card>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB: LETTER TEMPLATES (ORG-ISOLATED OFFER / INCENTIVE / EXPERIENCE)       */}
+        {/* ========================================================================= */}
+        {activeTab === 'letter_templates' && (
+          <LetterTemplatesManager
+            onIssueFromTemplate={(tpl) => {
+              setSelectedLetterTemplate(tpl);
+              setIsIssueLetterModalOpen(true);
+            }}
+          />
         )}
 
         {/* ========================================================================= */}
@@ -1321,8 +1338,12 @@ export const DocumentManagementView: React.FC = () => {
       {/* Issue & Upload Digital Letter Modal */}
       <IssueLetterModal
         isOpen={isIssueLetterModalOpen}
-        onClose={() => setIsIssueLetterModalOpen(false)}
+        onClose={() => {
+          setIsIssueLetterModalOpen(false);
+          setSelectedLetterTemplate(null);
+        }}
         onSuccess={loadData}
+        initialTemplate={selectedLetterTemplate}
       />
     </div>
   );
