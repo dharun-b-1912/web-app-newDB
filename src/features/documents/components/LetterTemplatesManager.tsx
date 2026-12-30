@@ -15,8 +15,7 @@ export const LetterTemplatesManager: React.FC<LetterTemplatesManagerProps> = ({ 
       onOpenStudio();
       return;
     }
-    window.history.pushState({}, '', '/documents/letters');
-    window.dispatchEvent(new PopStateEvent('popstate'));
+    window.dispatchEvent(new CustomEvent('navigate', { detail: { route: 'letter-studio' } }));
   };
 
   return (
