@@ -1563,10 +1563,12 @@ class AttendanceRosterService {
       DEFAULT_SHIFTS[0];
 
     const dayOfWeek = new Date(date).getDay(); // 0 = Sun, 6 = Sat
-    const isJoyCorpOrg = orgId === '0c621892-e938-4707-9957-13534ea32c19';
+    const isSixDayWeekOrg =
+      orgId === '0c621892-e938-4707-9957-13534ea32c19' ||
+      orgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
     const isWeekend = dbAssignment
       ? dbAssignment.weekly_offs.includes(dayOfWeek)
-      : (match ? match.is_weekly_off : (isJoyCorpOrg ? dayOfWeek === 0 : (dayOfWeek === 0 || dayOfWeek === 6)));
+      : (match ? match.is_weekly_off : (isSixDayWeekOrg ? dayOfWeek === 0 : (dayOfWeek === 0 || dayOfWeek === 6)));
 
     const empName = employeeObj?.display_name || employeeObj?.name || `${employeeObj?.first_name || ''} ${employeeObj?.last_name || ''}`.trim() || dbAssignment?.employee_name || match?.employee_name || 'Employee';
     const empCode = employeeObj?.employee_code || dbAssignment?.employee_code || match?.employee_code || (digits ? `JCS-${digits.padStart(3, '0')}` : `EMP-001`);
