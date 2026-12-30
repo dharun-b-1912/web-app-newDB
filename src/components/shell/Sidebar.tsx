@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ChevronDown,
   FileText,
+  ScrollText,
   HelpCircle,
   KeyRound,
   Sparkles,
@@ -285,6 +286,7 @@ const isItemActive = (itemId: string, currentNav: string): boolean => {
   if (itemId === 'organization' && (currentNav === 'organization' || currentNav === 'departments' || currentNav === 'designations')) return true;
   if (itemId === 'storage-admin' && (currentNav === 'storage-admin' || currentNav === 'storage' || currentNav === 'storage/vault' || currentNav === 'vendor-storage' || currentNav === 'vendor/storage')) return true;
   if (itemId === 'documents' && (currentNav === 'documents')) return true;
+  if (itemId === 'letter-studio' && (currentNav === 'letter-studio')) return true;
   if (itemId === 'assets' && (currentNav === 'assets' || currentNav === 'company-asset-master' || currentNav === 'asset-master' || currentNav === 'company-assets')) return true;
   if (itemId === 'onboarding' && (currentNav === 'onboarding')) return true;
   if (itemId === 'offboarding' && (currentNav === 'offboarding')) return true;
@@ -692,6 +694,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'organization', label: 'Organization Architecture', icon: GitFork },
         { id: 'storage-admin', label: 'Document Vault & Storage', icon: Lock, badge: 'Vault' },
         { id: 'documents', label: 'Documents & E-Sign', icon: FileCheck2 },
+        { id: 'letter-studio', label: 'Letter Studio', icon: ScrollText, badge: 'A4' },
         { id: 'assets', label: 'Asset Management', icon: Laptop },
         { id: 'offboarding', label: 'Offboarding & Exit', icon: UserMinus },
       ],
@@ -993,6 +996,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeNav, onSelectNav }) => {
         { id: 'id-cards', label: 'ID Card Press', icon: CreditCard, badge: 'CMYK' },
         { id: 'organization', label: 'Organization Architecture', icon: GitFork },
         { id: 'documents', label: 'Documents & E-Sign', icon: FileCheck2 },
+        { id: 'letter-studio', label: 'Letter Studio', icon: ScrollText, badge: 'A4' },
         { id: 'assets', label: 'Asset Management', icon: Laptop },
         { id: 'offboarding', label: 'Offboarding & Exit', icon: UserMinus },
       ],

@@ -48,7 +48,7 @@ import {
   Underline,
   List,
   ListOrdered,
-  FileText,
+  ScrollText,
 } from 'lucide-react';
 import './letterStudio.css';
 
@@ -56,6 +56,7 @@ interface LetterStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialType?: LetterTemplateType;
+  embedded?: boolean;
 }
 
 interface OrgEmployeeRow {
@@ -75,6 +76,7 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
   isOpen,
   onClose,
   initialType = 'OFFER',
+  embedded = false,
 }) => {
   const { showToast } = useToast();
   const orgId = useMemo(() => getActiveOrgId(), [isOpen]);
@@ -373,7 +375,7 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
     popup.document.close();
   };
 
-  if (!isOpen) return null;
+  if (!isOpen && !embedded) return null;
 
   const filledPreview = fillStudioTemplate(currentBodyHtml, allMergedValues, {
     signature: resolvedAssets.signature,
@@ -383,13 +385,17 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
   const joinHead = (parts: (string | undefined)[]) =>
     parts.filter(Boolean).join('  |  ');
 
+  const containerClass = embedded
+    ? 'w-full h-[calc(100vh-140px)] min-h-[680px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm flex flex-col bg-white'
+    : 'fixed inset-0 z-[80] bg-slate-900/70 flex flex-col';
+
   return (
-    <div className="fixed inset-0 z-[80] bg-slate-900/70 flex flex-col">
+    <div className={containerClass}>
       {/* Top Bar */}
       <div className="h-12 bg-[#07563D] text-white px-4 flex items-center justify-between shrink-0 border-b border-emerald-900">
         <div className="flex items-center gap-2.5 text-sm font-extrabold">
-          <FileText className="w-4 h-4 text-emerald-200" />
-          <span>HR Letter Studio — {company.company_name}</span>
+          <ScrollText className="w-4 h-4 text-emerald-200" />
+          <span>Letter Studio — {company.company_name}</span>
           <span className="text-[10px] font-semibold bg-emerald-800/80 px-2 py-0.5 rounded-full text-emerald-100">
             A4 • Org-Isolated
           </span>
@@ -411,9 +417,11 @@ export const LetterStudioModal: React.FC<LetterStudioModalProps> = ({
             <Printer className="w-3.5 h-3.5" />
             Print / Save PDF
           </button>
-          <button type="button" onClick={onClose} className="p-1.5 hover:bg-white/15 rounded-lg" title="Close Studio">
-            <X className="w-4 h-4" />
-          </button>
+          {!embedded && (
+            <button type="button" onClick={onClose} className="p-1.5 hover:bg-white/15 rounded-lg" title="Close Studio">
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
