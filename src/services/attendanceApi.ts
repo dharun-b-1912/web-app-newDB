@@ -558,23 +558,42 @@ export const attendanceApi = {
       try {
         await ensureSupabaseSession();
         const client = supabaseAdmin || supabase;
-        let q = client
-          .from('attendance_daily')
-          .select('*, shifts:shift_id(id, code, name, start_time, end_time, is_overnight)')
-          .gte('attendance_date', startDate)
-          .lte('attendance_date', endDate);
+        // Paginate attendance_daily to bypass PostgREST's 1000-row max-rows cap
+        const data: any[] = [];
+        let dailyError: any = null;
+        const PAGE_SIZE = 1000;
+        let dailyOffset = 0;
+        const MAX_DAILY_PAGES = 20; // safety cap: 20,000 rows
+        for (let page = 0; page < MAX_DAILY_PAGES; page++) {
+          let q = client
+            .from('attendance_daily')
+            .select('*, shifts:shift_id(id, code, name, start_time, end_time, is_overnight)')
+            .gte('attendance_date', startDate)
+            .lte('attendance_date', endDate)
+            .order('attendance_date', { ascending: true })
+            .order('employee_id', { ascending: true })
+            .range(dailyOffset, dailyOffset + PAGE_SIZE - 1);
 
-        if (tenantId && tenantId !== 'platform-root') {
-          q = q.eq('organization_id', tenantId);
+          if (tenantId && tenantId !== 'platform-root') {
+            q = q.eq('organization_id', tenantId);
+          }
+
+          if (employeeId) {
+            q = q.eq('employee_id', employeeId);
+          }
+
+          const { data: batch, error } = await q;
+          if (error) {
+            dailyError = error;
+            break;
+          }
+          if (!batch || batch.length === 0) break;
+          data.push(...batch);
+          if (batch.length < PAGE_SIZE) break;
+          dailyOffset += PAGE_SIZE;
         }
-
-        if (employeeId) {
-          q = q.eq('employee_id', employeeId);
-        }
-
-        const { data, error } = await q;
-        if (error) {
-          console.warn('[attendanceApi] getDailyAttendanceForPeriodAsync DB notice:', error);
+        if (dailyError) {
+          console.warn('[attendanceApi] getDailyAttendanceForPeriodAsync DB notice:', dailyError);
         }
 
         // Fetch employee details
@@ -592,31 +611,45 @@ export const attendanceApi = {
           }
         } catch {}
 
-        // Fetch punch events for this date range with buffer
+        // Fetch punch events for this date range with buffer (paginated past PostgREST 1000-row cap)
         const startRange = new Date(`${startDate}T00:00:00Z`);
         startRange.setHours(startRange.getHours() - 14);
         const endRange = new Date(`${endDate}T23:59:59Z`);
         endRange.setHours(endRange.getHours() + 14);
 
         const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), 12000);
+        const tid = setTimeout(() => ctrl.abort(), 25000);
 
-        let pq = client
-          .from('attendance_punches')
-          .select('employee_id, organization_id, punch_type, verification_mode, punch_source, device_id, punch_time, attendance_date')
-          .eq('organization_id', tenantId)
-          .gte('punch_time', startRange.toISOString())
-          .lte('punch_time', endRange.toISOString())
-          .order('punch_time', { ascending: true })
-          .limit(5000)
-          .abortSignal(ctrl.signal);
+        const punches: any[] = [];
+        try {
+          let punchOffset = 0;
+          const MAX_PUNCH_PAGES = 20; // safety cap: 20,000 punches
+          for (let page = 0; page < MAX_PUNCH_PAGES; page++) {
+            let pq = client
+              .from('attendance_punches')
+              .select('employee_id, organization_id, punch_type, verification_mode, punch_source, device_id, punch_time, attendance_date')
+              .gte('punch_time', startRange.toISOString())
+              .lte('punch_time', endRange.toISOString())
+              .order('punch_time', { ascending: true })
+              .range(punchOffset, punchOffset + PAGE_SIZE - 1)
+              .abortSignal(ctrl.signal);
 
-        if (employeeId) {
-          pq = pq.eq('employee_id', employeeId);
+            if (tenantId && tenantId !== 'platform-root') {
+              pq = pq.eq('organization_id', tenantId);
+            }
+            if (employeeId) {
+              pq = pq.eq('employee_id', employeeId);
+            }
+
+            const { data: pBatch, error: pErr } = await pq;
+            if (pErr || !pBatch || pBatch.length === 0) break;
+            punches.push(...pBatch);
+            if (pBatch.length < PAGE_SIZE) break;
+            punchOffset += PAGE_SIZE;
+          }
+        } finally {
+          clearTimeout(tid);
         }
-
-        const { data: punches } = await pq;
-        clearTimeout(tid);
         const punchMap = new Map<string, {
           employeeId: string;
           punchDate: string;
