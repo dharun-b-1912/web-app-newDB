@@ -664,6 +664,11 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
             Boolean((record as any)?.is_comp_off) ||
             /comp[- ]?off|\bc\/o\b/i.test(String((record as any)?.remarks || (record as any)?.unauthorized_checkout_reason || ''));
 
+          const isSundayWorkRecord =
+            normStatus === 'SUNDAY_WORK' ||
+            normStatus === 'SW' ||
+            /sunday worked|sunday work|\bsw\b/i.test(String((record as any)?.remarks || (record as any)?.unauthorized_checkout_reason || ''));
+
           if (normStatus === 'HOLIDAY' || normStatus === 'H' || (isHol && !hasWork)) {
             statusCode = 'H';
             statusLabel = `Holiday: ${hol?.name || (record as any)?.holiday_name || 'Corporate Holiday'} (${hol?.category || (record as any)?.holiday_category || 'National Gazetted'}${hol?.type ? ' - ' + hol.type : ''})`;
@@ -682,7 +687,7 @@ export const AttendanceHistoryView: React.FC<AttendanceHistoryViewProps> = ({
             statusLabel = 'Comp-Off (c/o)';
             totalCompOffTaken++;
             totalPresent++;
-          } else if (isElectraTenant && d.isSunday && hasWork) {
+          } else if (isElectraTenant && d.isSunday && (hasWork || isSundayWorkRecord)) {
             // Electra EV special rule: Sundays are Paid Weekly Offs (5 per cycle).
             // Working on Sunday earns a Comp-Off (CO) on a weekday, so Sunday itself stays in Paid Sundays (not double-counted in Present).
             statusCode = 'SW';
