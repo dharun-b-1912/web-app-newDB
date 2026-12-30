@@ -369,15 +369,22 @@ export const AttendanceDashboardView: React.FC<AttendanceDashboardViewProps> = (
       let isEarlyOut = false;
 
       if (firstIn) {
-        const isFixedShiftOnlyOrg =
-          emp.organization_id === '0c621892-e938-4707-9957-13534ea32c19' ||
-          emp.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+        const isJawinOrg = emp.organization_id === '0c621892-e938-4707-9957-13534ea32c19';
+        const isElectraOrg = emp.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
+        const empDeptNorm = String(emp.department_name || emp.department || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const isElectraFixedDept =
+          isElectraOrg &&
+          (emp.department_id === '4960fafa-2f47-4893-98c7-5ae5077e797a' ||
+            emp.department_id === '2d7e30b7-4aad-4c9a-9d91-dba1ba226824' ||
+            empDeptNorm === 'bpack' ||
+            empDeptNorm === 'bess');
+        const isFixedShiftOnly = isJawinOrg || isElectraFixedDept;
         const adaptiveRes = smartShiftResolutionService.resolveShiftDeterministic({
           assignedShift: shiftDef,
           activeShifts: activeShiftsList,
           firstPunchTime: firstIn,
           lastPunchTime: lastOut,
-          mode: isFixedShiftOnlyOrg ? 'FIXED_SHIFT' : 'ADAPTIVE_SHIFT',
+          mode: isFixedShiftOnly ? 'FIXED_SHIFT' : 'ADAPTIVE_SHIFT',
         });
 
         const shiftStartTime = adaptiveRes?.startTime || shiftDef?.start_time || '09:00';

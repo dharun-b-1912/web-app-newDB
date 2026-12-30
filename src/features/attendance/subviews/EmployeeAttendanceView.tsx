@@ -809,11 +809,20 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       let isAdaptiveInferred = false;
       let adaptiveReason = '';
       const empOrgId = (emp as any)?.organization_id || activeComp?.organization_id || activeComp?.id;
-      const isFixedShiftOnlyOrg =
-        empOrgId === '0c621892-e938-4707-9957-13534ea32c19' ||
+      const isJawinOrg = empOrgId === '0c621892-e938-4707-9957-13534ea32c19';
+      const isElectraOrg =
         empOrgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' ||
         Boolean(isElectraEvEmp) ||
         activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342';
+      const empDeptNorm = String(emp.department_name || emp.department || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const empDeptId = (emp as any)?.department_id;
+      const isElectraFixedDept =
+        isElectraOrg &&
+        (empDeptId === '4960fafa-2f47-4893-98c7-5ae5077e797a' ||
+          empDeptId === '2d7e30b7-4aad-4c9a-9d91-dba1ba226824' ||
+          empDeptNorm === 'bpack' ||
+          empDeptNorm === 'bess');
+      const isFixedShiftOnlyOrg = isJawinOrg || isElectraFixedDept;
       const activeShiftsList = (isElectraEvEmp || activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342')
         ? ELECTRA_EV_SHIFTS
         : (shifts && shifts.length > 0 ? shifts : DEFAULT_SHIFTS);

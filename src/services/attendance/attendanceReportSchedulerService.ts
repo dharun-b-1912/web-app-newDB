@@ -865,10 +865,16 @@ class AttendanceReportSchedulerService {
         let checkOutSrc = resolvedRecord?.check_out_source;
 
         const activeShiftsList = isElectra ? ELECTRA_EV_SHIFTS : DEFAULT_SHIFTS;
-        const isFixedShiftOnlyOrg =
-          emp.organization_id === '0c621892-e938-4707-9957-13534ea32c19' ||
-          emp.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' ||
-          isElectra;
+        const isJawinOrg = emp.organization_id === '0c621892-e938-4707-9957-13534ea32c19';
+        const isElectraOrg = emp.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' || isElectra;
+        const empDeptNorm = String(emp.department_name || emp.department || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const isElectraFixedDept =
+          isElectraOrg &&
+          (emp.department_id === '4960fafa-2f47-4893-98c7-5ae5077e797a' ||
+            emp.department_id === '2d7e30b7-4aad-4c9a-9d91-dba1ba226824' ||
+            empDeptNorm === 'bpack' ||
+            empDeptNorm === 'bess');
+        const isFixedShiftOnlyOrg = isJawinOrg || isElectraFixedDept;
         if (firstIn && !roster?.is_override && !isFixedShiftOnlyOrg) {
           const adaptiveRes = smartShiftResolutionService.resolveShiftDeterministic({
             assignedShift: shift,
