@@ -263,6 +263,7 @@ export const ROUTE_MANIFEST: RouteDefinition[] = [
   { id: 'designations', label: 'Designations', canonicalPath: '/designations', section: 'PEOPLE & CORE HR' },
   { id: 'locations', label: 'Locations', canonicalPath: '/locations', section: 'PEOPLE & CORE HR' },
   { id: 'documents', label: 'Documents & E-Sign', canonicalPath: '/documents', section: 'PEOPLE & CORE HR' },
+  { id: 'letter-studio', label: 'Letter Studio', canonicalPath: '/documents/letters', section: 'PEOPLE & CORE HR', aliases: ['/documents/letters', '/letter-studio', '/letters'] },
   { id: 'assets', label: 'Asset Management', canonicalPath: '/assets', section: 'PEOPLE & CORE HR' },
   { id: 'onboarding', label: 'Onboarding Engine', canonicalPath: '/onboarding', section: 'PEOPLE & CORE HR' },
   { id: 'offboarding', label: 'Offboarding & Exit', canonicalPath: '/offboarding', section: 'PEOPLE & CORE HR' },

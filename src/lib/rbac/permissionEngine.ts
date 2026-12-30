@@ -53,6 +53,7 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'vendor-audit-reports',
   'vendor',
   'documents',
+  'letter-studio',
   'assets',
   'onboarding',
   'offboarding',
@@ -536,6 +537,7 @@ export const ROLE_PROFILES: Record<string, RoleAccessProfile> = {
       'late-early',
       'leave',
       'documents',
+      'letter-studio',
       'assets',
       'vendors',
       'organization-vendors',
@@ -862,6 +864,11 @@ export function canViewModule(user: User | null, module: ModuleId | string): boo
     if (profile.hierarchyLevel <= 2 || profile.allowedModules.includes('people')) return true;
   }
 
+  // ── Letter Studio (full-screen HR letter editor) ───────────────────────────
+  if (module === 'letter-studio' || module === 'documents/letters' || module === 'letters') {
+    if (profile.hierarchyLevel <= 2 || profile.allowedModules.includes('documents') || profile.allowedModules.includes('people')) return true;
+  }
+
   // ── All other roles/modules: check explicit allowedModules list ──────────────
   if (profile.allowedModules.includes(module as ModuleId)) return true;
 
@@ -965,9 +972,12 @@ export function hasPermission(
     return true;
   }
 
-  // ── Employee: ESS self-service only ──────────────────────────────────────
+  // ── Employee: ESS self-service + Delegated HR Authorizations (when granted) ──
   if (roleName === 'Employee') {
     if (!canViewModule(user, module)) return false;
+    if (user.email && hrAuthorizationService.canEmployeeAccessModule(user.email, module)) {
+      return hrAuthorizationService.canEmployeePerformAction(user.email, module, action);
+    }
     const ESS_MODULES = [
       'my-workspace', 'ess-dashboard', 'ess-attendance', 'ess-leave',
       'ess-payroll', 'ess-requests', 'ess-performance', 'ess-learning',
@@ -999,7 +1009,11 @@ export function canAccessEmployee(user: User | null, targetEmployee: Employee): 
   if (
     roleName === 'Super Admin' ||
     roleName === 'Company Admin' ||
-    roleName === 'HR Head'
+    roleName === 'HR Head' ||
+    (user.email && (
+      hrAuthorizationService.canEmployeeAccessModule(user.email, 'people') ||
+      hrAuthorizationService.canEmployeeAccessModule(user.email, 'attendance')
+    ))
   ) {
     return true;
   }

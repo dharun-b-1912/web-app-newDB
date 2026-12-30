@@ -52,14 +52,28 @@ export const MODULE_DESCRIPTIONS: Record<
     description: 'Daily Attendance Matrix, Attendance History, Regularization Desk, Late/Early Tracking, Exceptions Queue, Biometric Logs',
     submodules: [
       'attendance',
+      'attendance-dashboard',
       'attendance-employees',
       'history',
       'regularization',
       'exceptions',
       'late-early',
       'biometric',
+      'biometric-rules',
       'face-attendance',
       'gps',
+      'manual-punch',
+      'live-tracking',
+      'geofence',
+      'field-travel',
+      'shifts',
+      'adaptive-shifts',
+      'shift-roster',
+      'shift-calendar',
+      'attendance-policies',
+      'permissions',
+      'mis-reports',
+      'mis-recipients',
     ],
   },
   leave: {
@@ -74,18 +88,28 @@ export const MODULE_DESCRIPTIONS: Record<
       'leave-approval',
       'leave-compoff',
       'leave-holidays',
+      'approvals',
     ],
   },
   people: {
     label: 'People & Core HR Operations',
     description: 'Employee Directory, Profile Edit, Documents & E-Sign, Asset Management, Onboarding Engine, Offboarding & Exit',
     submodules: [
+      'dashboard',
+      'workforce-overview',
+      'executive-overview',
       'people',
+      'id-cards',
       'organization',
+      'storage-admin',
       'documents',
+      'letter-studio',
+      'documents/letters',
       'assets',
       'onboarding',
       'offboarding',
+      'vendors',
+      'vendor-governance',
     ],
   },
   work_overtime: {
@@ -102,10 +126,20 @@ export const MODULE_DESCRIPTIONS: Record<
     label: 'Payroll Inputs & Expense Claims',
     description: 'Expense Claims Desk, Digital Payslips, Salary Structures & Deductions',
     submodules: [
+      'payroll',
       'payroll-claims',
       'payroll-documents',
       'payroll-salary',
       'payroll-dashboard',
+      'payroll-processing',
+      'payroll-earnings',
+      'payroll-incentives',
+      'payroll-deductions',
+      'payroll-statutory',
+      'payroll-reports',
+      'payroll-bank',
+      'payroll-fnf',
+      'claims',
     ],
   },
   helpdesk_communication: {
@@ -115,6 +149,8 @@ export const MODULE_DESCRIPTIONS: Record<
       'helpdesk',
       'other-communication',
       'requests',
+      'reports',
+      'analytics',
     ],
   },
 };
@@ -410,6 +446,12 @@ class HrAuthorizationService {
     return true;
   }
 
+  hasActiveAuthorization(workEmail: string): boolean {
+    const auth = this.getAuthorizationByEmail(workEmail);
+    if (!auth || !auth.is_active) return false;
+    return Object.values(auth.module_permissions || {}).some((p) => Boolean(p?.can_view));
+  }
+
   canEmployeeAccessModule(workEmail: string, moduleId: string): boolean {
     const auth = this.getAuthorizationByEmail(workEmail);
     if (!auth || !auth.is_active) return false;
@@ -418,6 +460,27 @@ class HrAuthorizationService {
       if (config.submodules.includes(moduleId) || modKey === moduleId) {
         const perms = auth.module_permissions[modKey as HrOperationalModule];
         return perms ? perms.can_view : false;
+      }
+    }
+    return false;
+  }
+
+  canEmployeePerformAction(
+    workEmail: string,
+    moduleId: string,
+    action: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' | 'manage' | 'configure'
+  ): boolean {
+    const auth = this.getAuthorizationByEmail(workEmail);
+    if (!auth || !auth.is_active) return false;
+
+    for (const [modKey, config] of Object.entries(MODULE_DESCRIPTIONS)) {
+      if (config.submodules.includes(moduleId) || modKey === moduleId) {
+        const perms = auth.module_permissions[modKey as HrOperationalModule];
+        if (!perms || !perms.can_view) return false;
+        if (action === 'view') return perms.can_view;
+        if (action === 'approve') return perms.can_approve;
+        if (action === 'export') return perms.can_export;
+        return perms.can_edit;
       }
     }
     return false;
