@@ -809,7 +809,11 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
       let isAdaptiveInferred = false;
       let adaptiveReason = '';
       const empOrgId = (emp as any)?.organization_id || activeComp?.organization_id || activeComp?.id;
-      const isFixedShiftOnlyOrg = empOrgId === '0c621892-e938-4707-9957-13534ea32c19';
+      const isFixedShiftOnlyOrg =
+        empOrgId === '0c621892-e938-4707-9957-13534ea32c19' ||
+        empOrgId === 'c5ab6b03-adde-47cc-a033-064f4c39b21e' ||
+        Boolean(isElectraEvEmp) ||
+        activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342';
       const activeShiftsList = (isElectraEvEmp || activeComp?.id === 'c0bbfb28-1500-4ebb-aba8-453b3681f342')
         ? ELECTRA_EV_SHIFTS
         : (shifts && shifts.length > 0 ? shifts : DEFAULT_SHIFTS);

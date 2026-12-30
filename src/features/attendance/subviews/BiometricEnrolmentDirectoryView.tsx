@@ -663,11 +663,17 @@ export const BiometricEnrolmentDirectoryView: React.FC<BiometricEnrolmentDirecto
     };
   }, [loadEnrolmentData]);
 
+  // Helper: exclude exited/terminated staff from "Pending Enrolment" counts & views
+  const isTerminatedOrInactive = (status?: string) => {
+    const s = String(status || '').trim().toUpperCase();
+    return s === 'TERMINATED' || s === 'INACTIVE' || s === 'EXITED' || s === 'RESIGNED' || s === 'SEPARATED';
+  };
+
   // Executive KPI summary
   const kpis = useMemo(() => {
     const total = records.length;
     const enrolled = records.filter((r) => r.isEnrolled).length;
-    const pending = total - enrolled;
+    const pending = records.filter((r) => !r.isEnrolled && !isTerminatedOrInactive(r.employmentStatus)).length;
     const activeToday = records.filter((r) => r.activeToday).length;
     const currentlyWorking = records.filter((r) => r.currentlyWorking).length;
     const checkedOutToday = records.filter((r) => r.shiftCompleted).length;
@@ -712,7 +718,7 @@ export const BiometricEnrolmentDirectoryView: React.FC<BiometricEnrolmentDirecto
       .filter((r) => {
         // Tab filter (enrolment & live shift floor presence)
         if (activeTab === 'ENROLLED' && !r.isEnrolled) return false;
-        if (activeTab === 'PENDING' && r.isEnrolled) return false;
+        if (activeTab === 'PENDING' && (r.isEnrolled || isTerminatedOrInactive(r.employmentStatus))) return false;
         if (activeTab === 'WORKING' && !r.currentlyWorking) return false;
         if (activeTab === 'CHECKED_OUT' && !r.shiftCompleted) return false;
 
@@ -1181,7 +1187,7 @@ export const BiometricEnrolmentDirectoryView: React.FC<BiometricEnrolmentDirecto
         const item = deptMap.get(d)!;
         item.total += 1;
         if (r.isEnrolled) item.enrolled += 1;
-        else item.pending += 1;
+        else if (!isTerminatedOrInactive(r.employmentStatus)) item.pending += 1;
         if (r.activeToday) item.activeToday += 1;
         item.otMins += r.totalOtMinutesNov20to24;
       });
@@ -1616,7 +1622,7 @@ export const BiometricEnrolmentDirectoryView: React.FC<BiometricEnrolmentDirecto
       });
 
       records
-        .filter((r) => !r.isEnrolled)
+        .filter((r) => !r.isEnrolled && !isTerminatedOrInactive(r.employmentStatus))
         .forEach((r, idx) => {
           const row = pendingSheet.addRow([
             idx + 1,

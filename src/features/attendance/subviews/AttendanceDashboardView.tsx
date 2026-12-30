@@ -369,12 +369,15 @@ export const AttendanceDashboardView: React.FC<AttendanceDashboardViewProps> = (
       let isEarlyOut = false;
 
       if (firstIn) {
+        const isFixedShiftOnlyOrg =
+          emp.organization_id === '0c621892-e938-4707-9957-13534ea32c19' ||
+          emp.organization_id === 'c5ab6b03-adde-47cc-a033-064f4c39b21e';
         const adaptiveRes = smartShiftResolutionService.resolveShiftDeterministic({
           assignedShift: shiftDef,
           activeShifts: activeShiftsList,
           firstPunchTime: firstIn,
           lastPunchTime: lastOut,
-          mode: 'ADAPTIVE_SHIFT',
+          mode: isFixedShiftOnlyOrg ? 'FIXED_SHIFT' : 'ADAPTIVE_SHIFT',
         });
 
         const shiftStartTime = adaptiveRes?.startTime || shiftDef?.start_time || '09:00';
