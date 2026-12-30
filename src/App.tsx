@@ -345,7 +345,7 @@ const AppContent: React.FC = () => {
         '/admin', '/people', '/employees', '/attendance', '/payroll',
         '/vendor', '/vendors', '/dashboard', '/workforce', '/workspace',
         '/profile', '/organization', '/departments', '/designations',
-        '/locations', '/documents', '/letter-studio', '/assets', '/onboarding', '/offboarding',
+        '/locations', '/documents', '/documents/letters', '/letter-studio', '/assets', '/onboarding', '/offboarding',
         '/recruitment', '/talent', '/performance', '/lms', '/client-billing',
         '/platform', '/superadmin', '/login', '/ess', '/tl', '/auth'
       ];
@@ -927,12 +927,11 @@ const AppContent: React.FC = () => {
         return <ResourcesWorkspace initialTab="documents" onNavigate={handleNavigate} />;
       case 'documents':
         return <ResourcesWorkspace initialTab="documents" onNavigate={handleNavigate} />;
+      case 'documents/letters':
       case 'letter-studio':
         return (
-          <React.Suspense fallback={<div className="p-8 text-xs text-slate-500">Loading Letter Studio...</div>}>
-            <div className="p-4">
-              <LetterStudioView isOpen={true} onClose={() => handleNavigate('documents')} embedded={true} initialType="OFFER" />
-            </div>
+          <React.Suspense fallback={<div className="h-screen flex items-center justify-center text-xs text-slate-500">Loading Letter Studio...</div>}>
+            <LetterStudioView isOpen={true} onClose={() => handleNavigate('documents')} initialType="OFFER" />
           </React.Suspense>
         );
       case 'assets':

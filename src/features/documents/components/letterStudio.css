@@ -1,60 +1,66 @@
-/* Scoped A4 Letter Studio styles — matched to Joy PeopleHR */
+/* Scoped A4 Letter Studio styles — Joy PeopleHR Design System */
 .ls-sheet {
   --ls-accent: #07563d;
+  position: relative;
   width: 210mm;
   min-height: 297mm;
   margin: 0 auto;
-  padding: 10mm 16mm 12mm;
-  background: #fff;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.16);
+  padding: 12mm 16mm 14mm;
+  background: #ffffff;
+  box-shadow: 0 4px 24px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.08);
+  border-radius: 2px;
   display: flex;
   flex-direction: column;
-  font: 10.5pt/1.52 Calibri, Carlito, "Segoe UI", system-ui, sans-serif;
-  color: #111;
+  font: 10.5pt/1.55 "Inter", "Segoe UI", Calibri, system-ui, sans-serif;
+  color: #111827;
   transform-origin: top center;
 }
 .ls-sheet.ls-editing .ls-letter {
   outline: 2px dashed var(--ls-accent);
   outline-offset: 6px;
+  border-radius: 4px;
 }
 .ls-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  padding-bottom: 8px;
-  border-bottom: 3px solid var(--ls-accent);
+  padding-bottom: 10px;
+  border-bottom: 2.5px solid var(--ls-accent);
   background: #fff;
 }
 .ls-head-text {
   text-align: right;
   font-size: 9pt;
-  line-height: 1.4;
+  line-height: 1.42;
 }
 .ls-head-text strong {
-  font-size: 15pt;
+  font-size: 14.5pt;
   color: var(--ls-accent);
   display: block;
+  margin-bottom: 2px;
 }
 .ls-head-text p,
 .ls-foot p {
   margin: 0;
 }
 .ls-logo {
-  max-height: 20mm;
-  max-width: 52mm;
+  max-height: 19mm;
+  max-width: 50mm;
   object-fit: contain;
 }
 .ls-logo-placeholder {
-  border: 1px dashed #94a3b8;
-  padding: 5mm 7mm;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  padding: 4mm 6mm;
   color: #64748b;
   font-size: 8.5pt;
-  border-radius: 4px;
+  border-radius: 6px;
+  cursor: pointer;
 }
 .ls-foot {
   border-top: 1px solid var(--ls-accent);
-  padding-top: 6px;
+  padding-top: 7px;
   text-align: center;
   font-size: 8pt;
   color: #475569;
@@ -62,16 +68,16 @@
   margin-top: auto;
 }
 .ls-letter {
-  padding: 6mm 0;
+  padding: 7mm 0;
   overflow-wrap: anywhere;
   flex: 1;
 }
 .ls-letter p {
-  margin: 0 0 9px;
+  margin: 0 0 10px;
 }
 .ls-letter ol,
 .ls-letter ul {
-  margin: 0 0 10px 18px;
+  margin: 0 0 11px 20px;
   padding: 0;
 }
 .ls-letter ol {
@@ -81,7 +87,7 @@
   list-style: disc;
 }
 .ls-letter li {
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 .ls-letter .ls-split {
   display: flex;
@@ -91,13 +97,13 @@
 .ls-letter .ls-title {
   text-align: center;
   font-weight: 700;
-  font-size: 12.5pt;
+  font-size: 12pt;
   margin: 14px 0;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.5px;
 }
 .ls-letter .ls-subject {
-  margin: 12px 0 10px;
+  margin: 14px 0 10px;
 }
 .ls-sign,
 .ls-accept,
@@ -105,10 +111,10 @@
   break-inside: avoid;
 }
 .ls-sign {
-  margin-top: 18px;
+  margin-top: 20px;
 }
 .ls-accept {
-  margin-top: 22px;
+  margin-top: 24px;
   border-top: 1px dashed #64748b;
   padding-top: 10px;
 }
@@ -128,12 +134,12 @@
 .ls-salary {
   width: 100%;
   border-collapse: collapse;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .ls-salary th,
 .ls-salary td {
   border: 1px solid #94a3b8;
-  padding: 4px 8px;
+  padding: 5px 9px;
   text-align: right;
   font-size: 9.5pt;
 }
@@ -147,7 +153,55 @@
 }
 .ls-blank {
   background: #fef08a;
-  color: inherit;
-  padding: 0 2px;
-  border-radius: 2px;
+  color: #713f12;
+  padding: 0 3px;
+  border-radius: 3px;
+  cursor: pointer;
+  border-bottom: 1.5px solid #eab308;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.ls-blank:hover {
+  background: #fde047;
+}
+.ls-field-active {
+  background: #d1fae5 !important;
+  color: #064e3b !important;
+  outline: 2px solid #07563d;
+  border-radius: 3px;
+  padding: 0 3px;
+}
+.ls-chip {
+  display: inline-block;
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 9pt;
+  font-weight: 600;
+  user-select: all;
+  white-space: nowrap;
+}
+.ls-draft-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ls-draft-watermark span {
+  font-size: 84pt;
+  font-weight: 800;
+  letter-spacing: 12px;
+  color: rgba(15, 23, 42, 0.045);
+  transform: rotate(-32deg);
+  user-select: none;
+}
+@media print {
+  .ls-logo-placeholder,
+  .ls-blank {
+    display: none !important;
+  }
 }
