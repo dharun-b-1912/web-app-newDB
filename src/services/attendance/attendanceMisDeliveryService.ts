@@ -1140,7 +1140,9 @@ export class AttendanceMisDeliveryService {
             mode: 'UNIFIED_DISPATCH_WHATSAPP',
             recipients: [recipient.phone],
             headcount: rows.length,
-            message: `WhatsApp MIS Document [${artifact.filename}] delivered to ${recipient.phone} (SHA-256: ${artifact.sha256Checksum.slice(0, 12)}...)`,
+            message: dispatchRes.success
+              ? `WhatsApp MIS Document [${artifact.filename}] delivered to ${recipient.phone} (SHA-256: ${artifact.sha256Checksum.slice(0, 12)}...)`
+              : `WhatsApp MIS Document [${artifact.filename}] FAILED for ${recipient.phone}: ${dispatchRes.error || 'WhatsApp dispatch error'}`,
           });
         } catch (waErr: any) {
           allPassed = false;
