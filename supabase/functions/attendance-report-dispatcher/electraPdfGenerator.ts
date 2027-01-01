@@ -85,12 +85,13 @@ function getShiftCode(r?: AttendanceReportRow | null, fallback?: string): string
   return n;
 }
 
-function getStatusCode(rec: any): "P" | "L" | "HD" | "A" | "-" {
+function getStatusCode(rec: any): "P" | "L" | "HD" | "A" | "LV" | "-" {
   if (!rec) return "-";
-  const raw = String(rec.status || "").toUpperCase();
+  const raw = String(rec.status || "").trim().toUpperCase();
   const lateMins = Number(rec.late_minutes || rec.late_entry_minutes || 0);
-  if (raw === "HALF_DAY" || raw === "HALF DAY") return "HD";
-  if (raw === "LATE" || (lateMins > 0 && (raw === "PRESENT" || !!rec.first_check_in))) return "L";
+  if (raw === "ON_LEAVE" || raw === "ON LEAVE" || raw === "LEAVE" || raw === "WEEKLY_OFF" || raw === "WEEK_OFF" || raw === "WO" || raw === "HOLIDAY" || raw === "COMP_OFF" || raw === "COMP-OFF" || raw === "CO") return "LV";
+  if (raw === "HALF_DAY" || raw === "HALF DAY" || raw === "HD") return "HD";
+  if (raw === "LATE" || raw === "LATE (WORKING)" || (lateMins > 0 && (raw === "PRESENT" || !!rec.first_check_in))) return "L";
   if (raw === "PRESENT" || raw === "CHECKED OUT" || raw === "WORKING" || !!rec.first_check_in) return "P";
   if (raw === "ABSENT") return "A";
   return "-";
@@ -271,6 +272,7 @@ export async function generateElectraPdfDocument(
   let totLeft = 0;
   let totPresent = 0;
   let totAbsent = 0;
+  let totLeave = 0;
   let totLate = 0;
   let totOtMins = 0;
 
@@ -282,6 +284,7 @@ export async function generateElectraPdfDocument(
 
     let present = 0;
     let absent = 0;
+    let leave = 0;
     let late = 0;
     let otMins = 0;
 
@@ -289,6 +292,7 @@ export async function generateElectraPdfDocument(
       for (const p of dPeriod) {
         present += Number(p.presentDays || 0);
         absent += Number(p.absentDays || 0);
+        leave += Number((p as any).leaveDays || 0);
         late += Number(p.lateDays || 0);
         otMins += Number(p.totalOtMinutes || 0);
       }
@@ -296,6 +300,7 @@ export async function generateElectraPdfDocument(
       for (const r of dDaily) {
         const st = getStatusCode(r.record);
         if (st === "P" || st === "L" || st === "HD") present++;
+        else if (st === "LV") leave++;
         else if (st === "A" || st === "-") absent++;
         if (st === "L") late++;
         otMins += Number(r.record?.overtime_minutes || 0);
@@ -306,6 +311,7 @@ export async function generateElectraPdfDocument(
     totLeft += left;
     totPresent += present;
     totAbsent += absent;
+    totLeave += leave;
     totLate += late;
     totOtMins += otMins;
 
@@ -315,6 +321,7 @@ export async function generateElectraPdfDocument(
       left,
       present,
       absent,
+      leave,
       late,
       otHrs: (otMins / 60).toFixed(1),
       recipients: DEPT_RECIPIENTS[dept] || "Bavithra@electraev.com, Meganathan@electraev.com",
@@ -354,13 +361,14 @@ export async function generateElectraPdfDocument(
   y += 3;
 
   const secACols = [
-    { label: "Department", w: 42, align: "left" as const },
-    { label: "Active", w: 17, align: "center" as const },
-    { label: "Left", w: 15, align: "center" as const },
-    { label: "Present Days", w: 24, align: "center" as const },
-    { label: "Absent Days", w: 24, align: "center" as const },
-    { label: "Late Marks", w: 22, align: "center" as const },
-    { label: "Total OT (Hrs)", w: 24, align: "center" as const },
+    { label: "Department", w: 40, align: "left" as const },
+    { label: "Active", w: 16, align: "center" as const },
+    { label: "Left", w: 14, align: "center" as const },
+    { label: "Present", w: 20, align: "center" as const },
+    { label: "Absent", w: 20, align: "center" as const },
+    { label: "Leave/WO", w: 20, align: "center" as const },
+    { label: "Late", w: 18, align: "center" as const },
+    { label: "OT (Hrs)", w: 20, align: "center" as const },
     { label: "Report Recipients", w: 113, align: "left" as const },
   ]; // sum = 281mm
 
@@ -391,6 +399,7 @@ export async function generateElectraPdfDocument(
       String(dr.left),
       String(dr.present),
       String(dr.absent),
+      String(dr.leave),
       String(dr.late),
       dr.otHrs,
       trunc(dr.recipients, 68),
@@ -418,6 +427,7 @@ export async function generateElectraPdfDocument(
     String(totLeft),
     String(totPresent),
     String(totAbsent),
+    String(totLeave),
     String(totLate),
     (totOtMins / 60).toFixed(1),
     "All HR & Department Heads",
