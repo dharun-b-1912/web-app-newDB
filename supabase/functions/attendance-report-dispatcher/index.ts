@@ -814,6 +814,10 @@ serve(async (req: Request) => {
     const absentCount = rows.filter(
       (r) => (r.record?.status === "Absent" || r.record?.status === "Not Checked In" || !r.record?.status) && !r.record?.first_check_in
     ).length;
+    const leaveOrWoCount = rows.filter((r) => {
+      const st = String(r.record?.status || "").trim().toUpperCase();
+      return st === "ON_LEAVE" || st === "LEAVE" || st === "ON LEAVE" || st === "WEEKLY_OFF" || st === "WEEK_OFF" || st === "WO" || st === "HOLIDAY" || st === "COMP_OFF" || st === "COMP-OFF";
+    }).length;
     const turnoutPct = totalHeadcount > 0 ? Math.round((presentCount / totalHeadcount) * 100) : 0;
 
     // 14. Weekly Data Aggregation (When slot is WEEKLY)
@@ -1691,8 +1695,9 @@ serve(async (req: Request) => {
           `• *Reporting Date:* ${formattedDateForTemplate}\n` +
           `• *Total Workforce:* ${totalHeadcount} Staff\n` +
           `• *Present Turnout:* ${presentCount} Staff (${turnoutPct}%)\n` +
+          `• *Absent / Not In:* ${absentCount} Staff\n` +
           `• *Late Arrivals:* ${lateCount} Staff\n` +
-          `• *Weekly Off / Leave:* ${absentCount} Staff\n` +
+          `• *Weekly Off / Leave:* ${leaveOrWoCount} Staff\n` +
           `• *Shift Status:* ${shiftStatusStr}\n\n` +
           `📄 *Please open the attached PDF above* to review the verified attendance ledger and biometric audit timestamps.\n\n` +
           `_JOY PeopleHR | Workforce Management_`;
@@ -1795,9 +1800,9 @@ serve(async (req: Request) => {
                         { type: "text", text: cleanParam(formattedDateForTemplate) },
                         { type: "text", text: cleanParam(companyName, "Organization") },
                         { type: "text", text: cleanParam(totalHeadcount, "0") },
-                        { type: "text", text: cleanParam(`${presentCount} Staff (${turnoutPct}% Turnout)`) },
+                        { type: "text", text: cleanParam(`${presentCount} Staff (${turnoutPct}%) | Absent: ${absentCount}`) },
                         { type: "text", text: cleanParam(lateCount, "0") },
-                        { type: "text", text: cleanParam(absentCount, "0") },
+                        { type: "text", text: cleanParam(leaveOrWoCount, "0") },
                         { type: "text", text: cleanParam(shiftStatusStr, "Active") },
                       ],
                     },
