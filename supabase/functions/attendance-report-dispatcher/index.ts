@@ -397,6 +397,7 @@ serve(async (req: Request) => {
       const reqPhoneClean = String(body.requesterPhone || "").replace(/\D/g, "");
       const reqRec = authorizedRecipients.find((r) => {
         const p = String(r.phone || "").replace(/\D/g, "");
+        if (p.length < 10 || reqPhoneClean.length < 10) return false;
         return p === reqPhoneClean || p.endsWith(reqPhoneClean.slice(-10)) || reqPhoneClean.endsWith(p.slice(-10));
       });
       if (reqRec && reqRec.email && (Array.isArray(reqRec.delivery_channels) ? reqRec.delivery_channels.includes("EMAIL") : true)) {
