@@ -1241,19 +1241,38 @@ export const EmployeeAttendanceView: React.FC<EmployeeAttendanceViewProps> = ({
   const notCheckedInCount = safeFilteredData.filter(
     d => d?.record?.status === 'Not Checked In'
   ).length;
-  const lateCount = safeFilteredData.filter(d => Boolean(d?.record?.first_check_in) && ((d?.record?.late_minutes || 0) > 0 || d?.record?.status === 'Late') && !isRowWorking(d)).length;
-  const halfDayCount = safeFilteredData.filter(d => d?.record?.status === 'Half Day').length;
-  const absentCount = safeFilteredData.filter(d => d?.record?.status === 'Absent' || d?.record?.status === 'Absent (Pending Finalization)').length;
+  const lateCount = safeFilteredData.filter(d => {
+    const hasIn = Boolean(d?.record?.first_check_in);
+    const st = String(d?.record?.status || '').toUpperCase();
+    return hasIn && ((d?.record?.late_minutes || 0) > 0 || st === 'LATE' || st === 'LATE PRESENT' || st === 'LATE_PRESENT' || st === 'LATE (WORKING)');
+  }).length;
+  const halfDayCount = safeFilteredData.filter(d => {
+    const st = String(d?.record?.status || '').toUpperCase();
+    return st === 'HALF DAY' || st === 'HALF_DAY' || st === 'HD';
+  }).length;
+  const absentCount = safeFilteredData.filter(d => {
+    const st = String(d?.record?.status || '').toUpperCase();
+    return st === 'ABSENT' || st === 'ABSENT (PENDING FINALIZATION)';
+  }).length;
   const onLeaveCount = safeFilteredData.filter(
-    d => (d?.record?.status === 'On Leave' || (d?.record?.status as any) === 'ON_LEAVE') &&
-         !d?.record?.first_check_in &&
-         !d?.record?.last_check_out &&
-         !isRowWorking(d)
+    d => {
+      const st = String(d?.record?.status || '').toUpperCase();
+      return (st === 'ON LEAVE' || st === 'ON_LEAVE' || st === 'LEAVE') &&
+             !d?.record?.first_check_in &&
+             !d?.record?.last_check_out &&
+             !isRowWorking(d);
+    }
   ).length;
   const holidayCount = safeFilteredData.filter(
-    d => d?.record?.status === 'Holiday' || (d?.record?.status as any) === 'HOLIDAY' || (isHolidayDate && !d?.record?.first_check_in)
+    d => {
+      const st = String(d?.record?.status || '').toUpperCase();
+      return st === 'HOLIDAY' || (isHolidayDate && !d?.record?.first_check_in);
+    }
   ).length;
-  const missingPunchCount = safeFilteredData.filter(d => d?.isMissingPunch || d?.record?.status === 'Missing Punch').length;
+  const missingPunchCount = safeFilteredData.filter(d => {
+    const st = String(d?.record?.status || '').toUpperCase();
+    return Boolean(d?.isMissingPunch) || st === 'MISSING PUNCH' || st === 'MISSING_PUNCH' || st === 'MP';
+  }).length;
 
   const hasActiveFilters =
     deptFilter !== 'ALL' ||
