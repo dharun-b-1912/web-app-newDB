@@ -488,6 +488,23 @@ serve(async (req: Request) => {
       }
     });
 
+    // 7b. Query Active Employee Shift Assignments (authoritative roster for todayStr)
+    const { data: assignData } = await supabase
+      .from("employee_shift_assignments")
+      .select("employee_id, shift_id, valid_from, valid_to, effective_from, effective_to, created_at")
+      .eq("organization_id", orgId)
+      .order("created_at", { ascending: true });
+
+    const assignedShiftMap = new Map<string, string>();
+    (assignData || []).forEach((a: any) => {
+      if (!a?.employee_id || !a?.shift_id || !shiftMap.has(a.shift_id)) return;
+      const fromDt = String(a.valid_from || a.effective_from || "").slice(0, 10);
+      const toDt = String(a.valid_to || a.effective_to || "").slice(0, 10);
+      if (fromDt && fromDt > todayStr) return;
+      if (toDt && toDt < todayStr) return;
+      assignedShiftMap.set(a.employee_id, a.shift_id);
+    });
+
     // 8. Query Daily Attendance for Today
     const { data: dailyRecords, error: dErr } = await supabase
       .from("attendance_daily")
@@ -606,11 +623,11 @@ serve(async (req: Request) => {
       const deptName = (emp.department_id && deptMap.get(emp.department_id)) || "General";
       const desigTitle = (emp.designation_id && desigMap.get(emp.designation_id)) || "Staff";
 
-      // 1. Resolve Authentic Shift Assignment from DB
-      const shiftId = rec.shift_id || emp.shift_id;
-      const shift = (shiftId && shiftMap.get(shiftId)) || Array.from(shiftMap.values())[0] || {
-        shift_code: "GEN-09",
-        shift_name: "General Corporate Shift",
+      // 1. Resolve Authentic Shift Assignment from DB (daily record -> active assignment roster -> employee default)
+      const shiftId = rec.shift_id || assignedShiftMap.get(emp.id) || emp.shift_id;
+      const shift = (shiftId && shiftMap.get(shiftId)) || {
+        shift_code: "UNASSIGNED",
+        shift_name: "Adaptive / Unassigned",
         start_time: "09:00",
         end_time: "18:00",
         grace_entry_minutes: 15,
