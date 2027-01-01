@@ -99,7 +99,7 @@ serve(async (req: Request) => {
       : istTime.toISOString().split("T")[0];
     const istHour = istTime.getUTCHours();
     const istMin = istTime.getUTCMinutes();
-    const istTimeFormatted = istTime.toLocaleTimeString("en-IN", {
+    const istTimeFormatted = nowUtc.toLocaleTimeString("en-IN", {
       timeZone: "Asia/Kolkata",
       hour: "2-digit",
       minute: "2-digit",
